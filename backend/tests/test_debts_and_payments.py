@@ -218,6 +218,7 @@ def test_debts_and_payments_tenant_isolation(client: TestClient) -> None:
     assert client.get("/api/debts").json() == []
     assert client.get("/api/payments").json() == []
     assert client.get(f"/api/debts/{alice_debt['id']}").status_code == 404
+    assert client.patch(f"/api/debts/{alice_debt['id']}", json={"name": "Hacked Patch"}).status_code == 404
     assert client.put(f"/api/debts/{alice_debt['id']}", json={"name": "Hacked"}).status_code == 404
     assert client.delete(f"/api/debts/{alice_debt['id']}").status_code == 404
     assert client.get(f"/api/debts/{alice_debt['id']}/payments").status_code == 404
@@ -228,6 +229,8 @@ def test_debts_and_payments_tenant_isolation(client: TestClient) -> None:
         ).status_code
         == 404
     )
+    assert client.get(f"/api/payments/{alice_payment['id']}").status_code == 404
+    assert client.patch(f"/api/payments/{alice_payment['id']}", json={"amount": 10.0}).status_code == 404
     assert client.put(f"/api/payments/{alice_payment['id']}", json={"amount": 10.0}).status_code == 404
     assert client.delete(f"/api/payments/{alice_payment['id']}").status_code == 404
 
@@ -241,3 +244,62 @@ def test_debts_and_payments_tenant_isolation(client: TestClient) -> None:
     assert alice_check["name"] == "Alice Card"
     assert alice_check["balance"] == 700.00
     assert len(client.get(f"/api/debts/{alice_debt['id']}/payments").json()) == 1
+
+
+def test_payment_edit_upward_flooring_note_only_edit_and_debt_delete_cascade(
+    client: TestClient,
+) -> None:
+    _register_and_login(client, "edge_payer", "edge_payer@example.com")
+
+    debt = client.post(
+        "/api/debts",
+        json={
+            "name": "Penny Loan",
+            "category": "personal_loan",
+            "balance": 100.00,
+            "apr": 9.5,
+            "min_payment": 25.00,
+            "due_day": 12,
+        },
+    ).json()
+    debt_id = debt["id"]
+
+    # Log $0.01 payment -> exact penny balance 99.99
+    p1 = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={"amount": 0.01, "payment_date": "2026-11-01", "note": "Penny test"},
+    ).json()
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 99.99
+
+    # Edit note & payment_date only (no amount) -> balance stays 99.99
+    meta_edit = client.patch(
+        f"/api/payments/{p1['id']}",
+        json={"payment_date": "2026-11-02", "note": "Updated note"},
+    )
+    assert meta_edit.status_code == 200
+    assert meta_edit.json()["payment_date"] == "2026-11-02"
+    assert meta_edit.json()["note"] == "Updated note"
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 99.99
+
+    # Log a second partial payment ($40.00 -> balance 59.99), then delete it -> restores 99.99
+    p2 = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={"amount": 40.00, "payment_date": "2026-11-05"},
+    ).json()
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 59.99
+    assert client.delete(f"/api/payments/{p2['id']}").status_code == 200
+    restored = client.get(f"/api/debts/{debt_id}").json()
+    assert restored["balance"] == 99.99
+    assert restored["is_active"] is True
+
+    # Edit p1 upward past remaining balance (0.01 -> 200.00) -> floors at 0.00 and auto-deactivates
+    up_edit = client.patch(f"/api/payments/{p1['id']}", json={"amount": 200.00})
+    assert up_edit.status_code == 200
+    floored = client.get(f"/api/debts/{debt_id}").json()
+    assert floored["balance"] == 0.00
+    assert floored["is_active"] is False
+
+    # Deleting the debt cascades and removes its payment history
+    assert client.delete(f"/api/debts/{debt_id}").status_code == 200
+    assert client.get("/api/payments").json() == []
+    assert client.get(f"/api/payments/{p1['id']}").status_code == 404
