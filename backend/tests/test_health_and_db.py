@@ -73,11 +73,14 @@ EXPECTED_TABLES = {
         "asset_account_id",
         "to_asset_account_id",
         "linked_debt_id",
+        "linked_payment_id",
         "scheduled_id",
         "title",
         "flow_type",
         "amount",
         "posted_date",
+        "is_reversed",
+        "reversed_entry_id",
     },
     "payoff_plans": {
         "id",
@@ -450,6 +453,9 @@ def test_idempotent_sqlite_migration_upgrades_legacy_database(tmp_path: Path) ->
             assert conn.execute(text("SELECT name FROM asset_accounts WHERE id = 30")).scalar() == "Legacy Checking"
             assert conn.execute(text("SELECT title FROM scheduled_cashflows WHERE id = 40")).scalar() == "Legacy Autopay"
             assert conn.execute(text("SELECT title FROM cashflow_ledger WHERE id = 50")).scalar() == "Legacy Paycheck"
+            assert conn.execute(text("SELECT is_reversed FROM cashflow_ledger WHERE id = 50")).scalar() == 0
+            assert conn.execute(text("SELECT linked_payment_id FROM cashflow_ledger WHERE id = 50")).scalar() is None
+            assert conn.execute(text("SELECT reversed_entry_id FROM cashflow_ledger WHERE id = 50")).scalar() is None
 
             # New enum values and columns now work on the migrated DB
             conn.execute(
@@ -526,7 +532,10 @@ def test_openapi_file_matches_live_schema(client: TestClient) -> None:
         "ScheduledCashflowUpdate",
         "ScheduledCashflowResponse",
         "CashflowLedgerCreate",
+        "CashflowLedgerUpdate",
         "CashflowLedgerResponse",
+        "CashflowLedgerReverseRequest",
+        "CashflowLedgerReverseResponse",
         "PayoffSimulationRequest",
         "PayoffSimulationResponse",
         "PayoffComparisonResponse",

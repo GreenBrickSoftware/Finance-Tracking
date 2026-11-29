@@ -1,0 +1,532 @@
+import { useMemo, useState, type FormEvent } from "react";
+import {
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowRight,
+  ArrowUpRight,
+  CheckCircle2,
+  X,
+} from "lucide-react";
+import { ApiError, api } from "../api/client";
+import type {
+  AssetAccountResponse,
+  CashflowExecuteRequest,
+  CashflowExecuteResponse,
+  CashflowType,
+  DebtAccountResponse,
+} from "../types/api";
+import {
+  ASSET_TYPE_LABELS,
+  CASHFLOW_TYPE_LABELS,
+  DEBT_CATEGORY_LABELS,
+  formatCurrency,
+  formatShortDate,
+  toIsoDate,
+} from "../utils/format";
+
+export interface PostTransactionCandidate {
+  id: number;
+  title: string;
+  flow_type: CashflowType;
+  amount: number;
+  next_date: string;
+  asset_account_id: number;
+  to_asset_account_id: number | null;
+  linked_debt_id: number | null;
+}
+
+interface PostTransactionModalProps {
+  cashflow: PostTransactionCandidate;
+  assets: AssetAccountResponse[];
+  debts: DebtAccountResponse[];
+  onClose: () => void;
+  onSuccess: (result: CashflowExecuteResponse) => void;
+}
+
+function parseDestinationKey(
+  key: string
+): { to_asset_account_id: number | null; linked_debt_id: number | null } {
+  if (key.startsWith("asset:")) {
+    const id = Number.parseInt(key.slice(6), 10);
+    return { to_asset_account_id: Number.isInteger(id) ? id : null, linked_debt_id: null };
+  }
+  if (key.startsWith("debt:")) {
+    const id = Number.parseInt(key.slice(5), 10);
+    return { to_asset_account_id: null, linked_debt_id: Number.isInteger(id) ? id : null };
+  }
+  return { to_asset_account_id: null, linked_debt_id: null };
+}
+
+export function PostTransactionModal({
+  cashflow,
+  assets,
+  debts,
+  onClose,
+  onSuccess,
+}: PostTransactionModalProps) {
+  const isTransfer = cashflow.flow_type === "transfer";
+  const isDeposit = cashflow.flow_type === "deposit";
+  const scheduledDateIso = cashflow.next_date.slice(0, 10);
+  const todayIso = toIsoDate();
+
+  const initialDestKey =
+    cashflow.to_asset_account_id != null
+      ? `asset:${cashflow.to_asset_account_id}`
+      : cashflow.linked_debt_id != null
+        ? `debt:${cashflow.linked_debt_id}`
+        : "";
+
+  const [title, setTitle] = useState(cashflow.title);
+  const [amount, setAmount] = useState(cashflow.amount.toFixed(2));
+  const [postedDate, setPostedDate] = useState(todayIso);
+  const [assetAccountId, setAssetAccountId] = useState(String(cashflow.asset_account_id));
+  const [destinationKey, setDestinationKey] = useState(isTransfer ? initialDestKey : "");
+  const [debitLinkedDebtId, setDebitLinkedDebtId] = useState(
+    !isTransfer && cashflow.linked_debt_id != null ? String(cashflow.linked_debt_id) : ""
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const assetsById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
+  const debtsById = useMemo(() => new Map(debts.map((d) => [d.id, d])), [debts]);
+
+  const parsedAmount = Number.parseFloat(amount);
+  const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 0;
+  const sourceAssetIdNum = Number.parseInt(assetAccountId, 10);
+  const sourceAsset = Number.isInteger(sourceAssetIdNum)
+    ? assetsById.get(sourceAssetIdNum)
+    : undefined;
+
+  const destinationAssets = useMemo(
+    () => assets.filter((a) => a.id !== sourceAssetIdNum),
+    [assets, sourceAssetIdNum]
+  );
+
+  const selectableDebts = useMemo(() => {
+    const list = debts.filter((d) => d.is_active);
+    if (
+      cashflow.linked_debt_id != null &&
+      !list.some((d) => d.id === cashflow.linked_debt_id)
+    ) {
+      const existing = debtsById.get(cashflow.linked_debt_id);
+      if (existing) list.push(existing);
+    }
+    return list;
+  }, [debts, debtsById, cashflow.linked_debt_id]);
+
+  const parsedTransferDest = isTransfer
+    ? parseDestinationKey(destinationKey)
+    : {
+        to_asset_account_id: null,
+        linked_debt_id:
+          !isDeposit && debitLinkedDebtId ? Number.parseInt(debitLinkedDebtId, 10) : null,
+      };
+
+  const destAsset =
+    parsedTransferDest.to_asset_account_id != null
+      ? assetsById.get(parsedTransferDest.to_asset_account_id)
+      : undefined;
+  const destDebt =
+    parsedTransferDest.linked_debt_id != null
+      ? debtsById.get(parsedTransferDest.linked_debt_id)
+      : undefined;
+
+  const projectedSourceBalance =
+    sourceAsset != null
+      ? isDeposit
+        ? sourceAsset.balance + validAmount
+        : sourceAsset.balance - validAmount
+      : null;
+  const projectedDestAssetBalance =
+    destAsset != null ? destAsset.balance + validAmount : null;
+  const projectedDebtBalance =
+    destDebt != null ? Math.max(0, destDebt.balance - validAmount) : null;
+
+  function handleSourceAccountChange(nextIdStr: string) {
+    setAssetAccountId(nextIdStr);
+    if (isTransfer && destinationKey === `asset:${nextIdStr}`) {
+      setDestinationKey("");
+    }
+  }
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    setErrorMsg(null);
+
+    const cleanedTitle = title.trim();
+    if (!cleanedTitle) {
+      setErrorMsg("Title cannot be blank.");
+      return;
+    }
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setErrorMsg("Amount must be greater than $0.00.");
+      return;
+    }
+    if (!Number.isInteger(sourceAssetIdNum)) {
+      setErrorMsg("Please select an account.");
+      return;
+    }
+
+    let payload: CashflowExecuteRequest;
+
+    if (isTransfer) {
+      const { to_asset_account_id, linked_debt_id } = parseDestinationKey(destinationKey);
+      if (to_asset_account_id == null && linked_debt_id == null) {
+        setErrorMsg("Please choose a destination account or debt for this transfer.");
+        return;
+      }
+      if (to_asset_account_id === sourceAssetIdNum) {
+        setErrorMsg("Destination account must differ from source account.");
+        return;
+      }
+      payload = {
+        title: cleanedTitle,
+        amount: Number(parsedAmount.toFixed(2)),
+        posted_date: postedDate,
+        asset_account_id: sourceAssetIdNum,
+        to_asset_account_id,
+        linked_debt_id,
+      };
+    } else {
+      const linkedDebtId =
+        !isDeposit && debitLinkedDebtId ? Number.parseInt(debitLinkedDebtId, 10) : null;
+      payload = {
+        title: cleanedTitle,
+        amount: Number(parsedAmount.toFixed(2)),
+        posted_date: postedDate,
+        asset_account_id: sourceAssetIdNum,
+        to_asset_account_id: null,
+        linked_debt_id: Number.isInteger(linkedDebtId) ? linkedDebtId : null,
+      };
+    }
+
+    setSubmitting(true);
+    try {
+      const result = await api.executeCashflow(cashflow.id, payload);
+      onSuccess(result);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to post transaction.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="post-tx-modal-title"
+    >
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+        {/* Header */}
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                isTransfer
+                  ? "bg-sky-500/15 text-sky-600 dark:text-sky-400"
+                  : isDeposit
+                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                    : "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+              }`}
+            >
+              {isTransfer ? (
+                <ArrowLeftRight className="h-5 w-5" />
+              ) : isDeposit ? (
+                <ArrowDownLeft className="h-5 w-5" />
+              ) : (
+                <ArrowUpRight className="h-5 w-5" />
+              )}
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2
+                  id="post-tx-modal-title"
+                  className="text-lg font-semibold text-slate-900 dark:text-white"
+                >
+                  Confirm &amp; Post Transaction
+                </h2>
+                <span
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                    isTransfer
+                      ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                      : isDeposit
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                  }`}
+                >
+                  {CASHFLOW_TYPE_LABELS[cashflow.flow_type]}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Review or edit details before posting to ledger and advancing the schedule
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Live Balance Impact Preview */}
+        {sourceAsset && projectedSourceBalance !== null && (
+          <div className="mb-4 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-slate-600 dark:text-slate-300">
+                {sourceAsset.name}
+              </span>
+              <span className="inline-flex items-center gap-1.5 font-semibold tabular-nums text-slate-900 dark:text-white">
+                <span className="text-slate-500 dark:text-slate-400">
+                  {formatCurrency(sourceAsset.balance)}
+                </span>
+                <ArrowRight className="h-3 w-3 text-slate-400" />
+                <span
+                  className={
+                    projectedSourceBalance < 0
+                      ? "text-rose-600 dark:text-rose-400"
+                      : isDeposit
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-slate-900 dark:text-white"
+                  }
+                >
+                  {formatCurrency(projectedSourceBalance)}
+                </span>
+              </span>
+            </div>
+
+            {destAsset && projectedDestAssetBalance !== null && (
+              <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-2 dark:border-slate-800">
+                <span className="font-medium text-slate-600 dark:text-slate-300">
+                  {destAsset.name}
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-semibold tabular-nums">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {formatCurrency(destAsset.balance)}
+                  </span>
+                  <ArrowRight className="h-3 w-3 text-slate-400" />
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    {formatCurrency(projectedDestAssetBalance)}
+                  </span>
+                </span>
+              </div>
+            )}
+
+            {destDebt && projectedDebtBalance !== null && (
+              <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-2 dark:border-slate-800">
+                <span className="font-medium text-slate-600 dark:text-slate-300">
+                  {destDebt.name} (Debt)
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-semibold tabular-nums">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {formatCurrency(destDebt.balance)}
+                  </span>
+                  <ArrowRight className="h-3 w-3 text-slate-400" />
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    {formatCurrency(projectedDebtBalance)}
+                  </span>
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {errorMsg && (
+          <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+            {errorMsg}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label
+              htmlFor="post-tx-title"
+              className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+            >
+              Title
+            </label>
+            <input
+              id="post-tx-title"
+              type="text"
+              required
+              maxLength={150}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="post-tx-amount"
+                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+              >
+                Amount ($)
+              </label>
+              <input
+                id="post-tx-amount"
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-1">
+                <label
+                  htmlFor="post-tx-date"
+                  className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                >
+                  Posted Date
+                </label>
+                <div className="flex gap-2">
+                  {postedDate !== todayIso && (
+                    <button
+                      type="button"
+                      onClick={() => setPostedDate(todayIso)}
+                      className="text-[11px] font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+                    >
+                      Today
+                    </button>
+                  )}
+                  {postedDate !== scheduledDateIso && (
+                    <button
+                      type="button"
+                      onClick={() => setPostedDate(scheduledDateIso)}
+                      className="text-[11px] font-medium text-sky-600 hover:underline dark:text-sky-400"
+                    >
+                      Scheduled ({formatShortDate(scheduledDateIso)})
+                    </button>
+                  )}
+                </div>
+              </div>
+              <input
+                id="post-tx-date"
+                type="date"
+                required
+                value={postedDate}
+                onChange={(e) => setPostedDate(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              />
+            </div>
+          </div>
+
+          <div className={isTransfer ? "grid gap-4 sm:grid-cols-2" : "space-y-4"}>
+            <div>
+              <label
+                htmlFor="post-tx-source"
+                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+              >
+                {isTransfer ? "From Account" : "Account"}
+              </label>
+              <select
+                id="post-tx-source"
+                required
+                value={assetAccountId}
+                onChange={(e) => handleSourceAccountChange(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              >
+                {assets.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
+                    {formatCurrency(acc.balance)})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {isTransfer ? (
+              <div>
+                <label
+                  htmlFor="post-tx-dest"
+                  className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                >
+                  To Account or Debt
+                </label>
+                <select
+                  id="post-tx-dest"
+                  required
+                  value={destinationKey}
+                  onChange={(e) => setDestinationKey(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                >
+                  <option value="">Select destination...</option>
+                  {destinationAssets.length > 0 && (
+                    <optgroup label="Asset Accounts">
+                      {destinationAssets.map((acc) => (
+                        <option key={`asset-${acc.id}`} value={`asset:${acc.id}`}>
+                          {acc.name} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
+                          {formatCurrency(acc.balance)})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {selectableDebts.length > 0 && (
+                    <optgroup label="Debts & Mortgages">
+                      {selectableDebts.map((debt) => (
+                        <option key={`debt-${debt.id}`} value={`debt:${debt.id}`}>
+                          {debt.name} ({DEBT_CATEGORY_LABELS[debt.category]} •{" "}
+                          {formatCurrency(debt.balance)} bal)
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+            ) : !isDeposit && selectableDebts.length > 0 ? (
+              <div>
+                <label
+                  htmlFor="post-tx-linked-debt"
+                  className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                >
+                  Linked Debt (Optional)
+                </label>
+                <select
+                  id="post-tx-linked-debt"
+                  value={debitLinkedDebtId}
+                  onChange={(e) => setDebitLinkedDebtId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                >
+                  <option value="">None (Standard Expense)</option>
+                  {selectableDebts.map((debt) => (
+                    <option key={debt.id} value={debt.id}>
+                      {debt.name} ({formatCurrency(debt.balance)} bal)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              {submitting ? "Posting..." : "Confirm & Post"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

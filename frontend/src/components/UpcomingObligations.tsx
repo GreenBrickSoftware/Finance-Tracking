@@ -18,8 +18,7 @@ interface UpcomingObligationsProps {
   items: UpcomingObligationItem[];
   assetsById: Map<number, AssetAccountResponse>;
   debtsById: Map<number, DebtAccountResponse>;
-  executingId: string | null;
-  onPostCashflow: (cashflowId: number, itemId: string) => Promise<void> | void;
+  onPostCashflow: (item: UpcomingObligationItem) => void;
   onLogDebtPayment: (debt: DebtAccountResponse) => void;
 }
 
@@ -27,7 +26,6 @@ export function UpcomingObligations({
   items,
   assetsById,
   debtsById,
-  executingId,
   onPostCashflow,
   onLogDebtPayment,
 }: UpcomingObligationsProps) {
@@ -80,7 +78,6 @@ export function UpcomingObligations({
 
             const isDeposit = item.flow_type === "deposit";
             const isTransfer = item.flow_type === "transfer";
-            const isBusy = executingId === item.id;
 
             return (
               <li key={item.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
@@ -175,12 +172,11 @@ export function UpcomingObligations({
                   {item.source === "scheduled_cashflow" && item.scheduled_cashflow_id != null ? (
                     <button
                       type="button"
-                      disabled={isBusy}
-                      onClick={() => void onPostCashflow(item.scheduled_cashflow_id!, item.id)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300"
+                      onClick={() => onPostCashflow(item)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
                     >
                       <Play className="h-3 w-3" />
-                      {isBusy ? "Posting..." : "Post Now"}
+                      Post Now
                     </button>
                   ) : debt ? (
                     <button
