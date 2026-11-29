@@ -11,6 +11,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -270,6 +271,9 @@ class CashflowLedger(Base):
     linked_debt_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("debt_accounts.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    linked_payment_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("debt_payments.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     scheduled_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey("scheduled_cashflows.id", ondelete="SET NULL"),
@@ -280,6 +284,10 @@ class CashflowLedger(Base):
     flow_type: Mapped[str] = mapped_column(String(16), nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     posted_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    is_reversed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0")
+    )
+    reversed_entry_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
 
     user: Mapped["User"] = relationship(back_populates="cashflow_ledger_entries")
     asset_account: Mapped["AssetAccount"] = relationship(
@@ -293,6 +301,9 @@ class CashflowLedger(Base):
     linked_debt: Mapped["DebtAccount | None"] = relationship(
         back_populates="linked_ledger_entries",
         foreign_keys=[linked_debt_id],
+    )
+    linked_payment: Mapped["DebtPayment | None"] = relationship(
+        foreign_keys=[linked_payment_id],
     )
     scheduled: Mapped["ScheduledCashflow | None"] = relationship(back_populates="ledger_entries")
 

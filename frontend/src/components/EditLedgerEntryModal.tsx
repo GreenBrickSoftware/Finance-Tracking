@@ -1,0 +1,395 @@
+import { useMemo, useState, type FormEvent } from "react";
+import {
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
+  Edit3,
+  X,
+} from "lucide-react";
+import { ApiError, api } from "../api/client";
+import type {
+  AssetAccountResponse,
+  CashflowLedgerResponse,
+  CashflowLedgerUpdate,
+  DebtAccountResponse,
+} from "../types/api";
+import {
+  ASSET_TYPE_LABELS,
+  CASHFLOW_TYPE_LABELS,
+  DEBT_CATEGORY_LABELS,
+  formatCurrency,
+} from "../utils/format";
+
+interface EditLedgerEntryModalProps {
+  entry: CashflowLedgerResponse;
+  assets: AssetAccountResponse[];
+  debts: DebtAccountResponse[];
+  onClose: () => void;
+  onSuccess: (updated: CashflowLedgerResponse) => void;
+}
+
+function parseDestinationKey(
+  key: string
+): { to_asset_account_id: number | null; linked_debt_id: number | null } {
+  if (key.startsWith("asset:")) {
+    const id = Number.parseInt(key.slice(6), 10);
+    return { to_asset_account_id: Number.isInteger(id) ? id : null, linked_debt_id: null };
+  }
+  if (key.startsWith("debt:")) {
+    const id = Number.parseInt(key.slice(5), 10);
+    return { to_asset_account_id: null, linked_debt_id: Number.isInteger(id) ? id : null };
+  }
+  return { to_asset_account_id: null, linked_debt_id: null };
+}
+
+export function EditLedgerEntryModal({
+  entry,
+  assets,
+  debts,
+  onClose,
+  onSuccess,
+}: EditLedgerEntryModalProps) {
+  const isTransfer = entry.flow_type === "transfer";
+  const isDeposit = entry.flow_type === "deposit";
+
+  const initialDestKey =
+    entry.to_asset_account_id != null
+      ? `asset:${entry.to_asset_account_id}`
+      : entry.linked_debt_id != null
+        ? `debt:${entry.linked_debt_id}`
+        : "";
+
+  const [title, setTitle] = useState(entry.title);
+  const [amount, setAmount] = useState(entry.amount.toFixed(2));
+  const [postedDate, setPostedDate] = useState(entry.posted_date.slice(0, 10));
+  const [assetAccountId, setAssetAccountId] = useState(String(entry.asset_account_id));
+  const [destinationKey, setDestinationKey] = useState(isTransfer ? initialDestKey : "");
+  const [debitLinkedDebtId, setDebitLinkedDebtId] = useState(
+    !isTransfer && entry.linked_debt_id != null ? String(entry.linked_debt_id) : ""
+  );
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const debtsById = useMemo(() => new Map(debts.map((d) => [d.id, d])), [debts]);
+  const sourceAssetIdNum = Number.parseInt(assetAccountId, 10);
+
+  const destinationAssets = useMemo(
+    () => assets.filter((a) => a.id !== sourceAssetIdNum),
+    [assets, sourceAssetIdNum]
+  );
+
+  const selectableDebts = useMemo(() => {
+    const list = debts.filter((d) => d.is_active);
+    if (entry.linked_debt_id != null && !list.some((d) => d.id === entry.linked_debt_id)) {
+      const existing = debtsById.get(entry.linked_debt_id);
+      if (existing) list.push(existing);
+    }
+    return list;
+  }, [debts, debtsById, entry.linked_debt_id]);
+
+  function handleSourceAccountChange(nextIdStr: string) {
+    setAssetAccountId(nextIdStr);
+    if (isTransfer && destinationKey === `asset:${nextIdStr}`) {
+      setDestinationKey("");
+    }
+  }
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    setErrorMsg(null);
+
+    const cleanedTitle = title.trim();
+    const parsedAmount = Number.parseFloat(amount);
+
+    if (!cleanedTitle) {
+      setErrorMsg("Title cannot be blank.");
+      return;
+    }
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setErrorMsg("Amount must be greater than $0.00.");
+      return;
+    }
+    if (!Number.isInteger(sourceAssetIdNum)) {
+      setErrorMsg("Please select an account.");
+      return;
+    }
+
+    let payload: CashflowLedgerUpdate;
+
+    if (isTransfer) {
+      const { to_asset_account_id, linked_debt_id } = parseDestinationKey(destinationKey);
+      if (to_asset_account_id == null && linked_debt_id == null) {
+        setErrorMsg("Please choose a destination account or debt for this transfer.");
+        return;
+      }
+      if (to_asset_account_id === sourceAssetIdNum) {
+        setErrorMsg("Destination account must differ from source account.");
+        return;
+      }
+      payload = {
+        title: cleanedTitle,
+        amount: Number(parsedAmount.toFixed(2)),
+        posted_date: postedDate,
+        asset_account_id: sourceAssetIdNum,
+        to_asset_account_id,
+        linked_debt_id,
+      };
+    } else {
+      const linkedDebtId =
+        !isDeposit && debitLinkedDebtId ? Number.parseInt(debitLinkedDebtId, 10) : null;
+      payload = {
+        title: cleanedTitle,
+        amount: Number(parsedAmount.toFixed(2)),
+        posted_date: postedDate,
+        asset_account_id: sourceAssetIdNum,
+        to_asset_account_id: null,
+        linked_debt_id: Number.isInteger(linkedDebtId) ? linkedDebtId : null,
+      };
+    }
+
+    setSaving(true);
+    try {
+      const updated = await api.updateLedgerEntry(entry.id, payload);
+      onSuccess(updated);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to update ledger transaction.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="edit-ledger-modal-title"
+    >
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                isTransfer
+                  ? "bg-sky-500/15 text-sky-600 dark:text-sky-400"
+                  : isDeposit
+                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                    : "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+              }`}
+            >
+              {isTransfer ? (
+                <ArrowLeftRight className="h-5 w-5" />
+              ) : isDeposit ? (
+                <ArrowDownLeft className="h-5 w-5" />
+              ) : (
+                <ArrowUpRight className="h-5 w-5" />
+              )}
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2
+                  id="edit-ledger-modal-title"
+                  className="text-lg font-semibold text-slate-900 dark:text-white"
+                >
+                  Edit Recorded Transaction
+                </h2>
+                <span
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                    isTransfer
+                      ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                      : isDeposit
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                  }`}
+                >
+                  {CASHFLOW_TYPE_LABELS[entry.flow_type]}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Changes atomically roll back the previous balance impact and apply your updated
+                values
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {errorMsg && (
+          <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+            {errorMsg}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label
+              htmlFor="edit-ledger-title"
+              className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+            >
+              Title
+            </label>
+            <input
+              id="edit-ledger-title"
+              type="text"
+              required
+              maxLength={150}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="edit-ledger-amount"
+                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+              >
+                Amount ($)
+              </label>
+              <input
+                id="edit-ledger-amount"
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="edit-ledger-date"
+                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+              >
+                Posted Date
+              </label>
+              <input
+                id="edit-ledger-date"
+                type="date"
+                required
+                value={postedDate}
+                onChange={(e) => setPostedDate(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              />
+            </div>
+          </div>
+
+          <div className={isTransfer ? "grid gap-4 sm:grid-cols-2" : "space-y-4"}>
+            <div>
+              <label
+                htmlFor="edit-ledger-source"
+                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+              >
+                {isTransfer ? "From Account" : "Account"}
+              </label>
+              <select
+                id="edit-ledger-source"
+                required
+                value={assetAccountId}
+                onChange={(e) => handleSourceAccountChange(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              >
+                {assets.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
+                    {formatCurrency(acc.balance)})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {isTransfer ? (
+              <div>
+                <label
+                  htmlFor="edit-ledger-dest"
+                  className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                >
+                  To Account or Debt
+                </label>
+                <select
+                  id="edit-ledger-dest"
+                  required
+                  value={destinationKey}
+                  onChange={(e) => setDestinationKey(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                >
+                  <option value="">Select destination...</option>
+                  {destinationAssets.length > 0 && (
+                    <optgroup label="Asset Accounts">
+                      {destinationAssets.map((acc) => (
+                        <option key={`asset-${acc.id}`} value={`asset:${acc.id}`}>
+                          {acc.name} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
+                          {formatCurrency(acc.balance)})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {selectableDebts.length > 0 && (
+                    <optgroup label="Debts & Mortgages">
+                      {selectableDebts.map((debt) => (
+                        <option key={`debt-${debt.id}`} value={`debt:${debt.id}`}>
+                          {debt.name} ({DEBT_CATEGORY_LABELS[debt.category]} •{" "}
+                          {formatCurrency(debt.balance)} bal)
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+            ) : !isDeposit && selectableDebts.length > 0 ? (
+              <div>
+                <label
+                  htmlFor="edit-ledger-linked-debt"
+                  className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                >
+                  Linked Debt (Optional)
+                </label>
+                <select
+                  id="edit-ledger-linked-debt"
+                  value={debitLinkedDebtId}
+                  onChange={(e) => setDebitLinkedDebtId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                >
+                  <option value="">None (Standard Expense)</option>
+                  {selectableDebts.map((debt) => (
+                    <option key={debt.id} value={debt.id}>
+                      {debt.name} ({formatCurrency(debt.balance)} bal)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-60 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              {saving ? "Saving..." : "Save & Reconcile"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
