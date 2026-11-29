@@ -7,10 +7,17 @@ import { AuthPage } from "./pages/AuthPage";
 import { BankingPage } from "./pages/BankingPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DebtsPage } from "./pages/DebtsPage";
+import { PayoffPlanPage } from "./pages/PayoffPlanPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import type { UserResponse } from "./types/api";
 
-const VALID_SECTIONS: NavSection[] = ["dashboard", "debts", "banking", "settings"];
+const VALID_SECTIONS: NavSection[] = [
+  "dashboard",
+  "debts",
+  "payoff-plan",
+  "banking",
+  "settings",
+];
 
 function parseHashSection(): NavSection {
   if (typeof window === "undefined") return "dashboard";
@@ -120,7 +127,8 @@ export default function App() {
       onLogout={handleLogout}
     >
       {activeSection === "dashboard" && <DashboardPage onNavigate={handleSelectSection} />}
-      {activeSection === "debts" && <DebtsPage />}
+      {activeSection === "debts" && <DebtsPage onNavigate={handleSelectSection} />}
+      {activeSection === "payoff-plan" && <PayoffPlanPage onNavigate={handleSelectSection} />}
       {activeSection === "banking" && <BankingPage />}
       {activeSection === "settings" && (
         <SettingsPage user={user} onAccountDeleted={handleAccountDeleted} />

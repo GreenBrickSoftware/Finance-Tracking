@@ -2,7 +2,6 @@
 .git/
 .gitignore
 docs/
-MASTER_PROJECT_SPECS.md
 AGENTS.md
 
 # Local environment & SQLite data
