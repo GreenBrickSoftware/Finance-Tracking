@@ -83,6 +83,7 @@ def get_asset(
     return AssetAccountResponse.model_validate(asset)
 
 
+@router.patch("/{asset_id}", response_model=AssetAccountResponse)
 @router.put("/{asset_id}", response_model=AssetAccountResponse)
 def update_asset(
     asset_id: int,

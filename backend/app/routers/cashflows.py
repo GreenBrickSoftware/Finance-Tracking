@@ -96,7 +96,7 @@ def _get_owned_cashflow_or_404(db: Session, cashflow_id: int, user_id: int) -> S
 def list_cashflow_ledger(
     asset_account_id: int | None = Query(default=None),
     flow_type: CashflowType | None = Query(default=None),
-    limit: int = Query(default=100, ge=1, le=500),
+    limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -164,6 +164,7 @@ def create_manual_ledger_entry(
 
 @router.get("", response_model=list[ScheduledCashflowResponse])
 def list_scheduled_cashflows(
+    include_inactive: bool = Query(default=True),
     is_active: bool | None = Query(default=None),
     asset_account_id: int | None = Query(default=None),
     flow_type: CashflowType | None = Query(default=None),
@@ -174,6 +175,8 @@ def list_scheduled_cashflows(
     stmt = select(ScheduledCashflow).where(ScheduledCashflow.user_id == current_user.id)
     if is_active is not None:
         stmt = stmt.where(ScheduledCashflow.is_active == is_active)
+    elif not include_inactive:
+        stmt = stmt.where(ScheduledCashflow.is_active.is_(True))
     if asset_account_id is not None:
         stmt = stmt.where(ScheduledCashflow.asset_account_id == asset_account_id)
     if flow_type is not None:
@@ -228,6 +231,7 @@ def get_scheduled_cashflow(
     return ScheduledCashflowResponse.model_validate(cashflow)
 
 
+@router.patch("/{cashflow_id}", response_model=ScheduledCashflowResponse)
 @router.put("/{cashflow_id}", response_model=ScheduledCashflowResponse)
 def update_scheduled_cashflow(
     cashflow_id: int,

@@ -103,4 +103,5 @@ class DashboardSummaryResponse(BaseModel):
     active_debt_count: int
     asset_account_count: int
     upcoming_cashflows_count: int
+    upcoming_14d_obligations_amount: MoneyDecimal = Decimal("0.00")
     estimated_debt_free_date: date | None = None

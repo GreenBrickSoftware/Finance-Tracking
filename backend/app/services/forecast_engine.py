@@ -290,21 +290,44 @@ def compute_dashboard_summary(
     debt_summary = compute_debt_summary(debts)
     net_worth = quantize_money(total_assets - debt_summary.total_debt)
 
-    window_end = ref_date + timedelta(days=30)
-    upcoming_cashflows_count = sum(
-        1
-        for cf in scheduled_cashflows
-        if cf.is_active
-        and bool(
-            iter_cashflow_occurrences(
-                cf.next_date,
-                cf.frequency,
-                cf.end_date,
-                ref_date,
-                window_end,
-            )
+    window_end = ref_date + timedelta(days=14)
+    active_cashflows = [cf for cf in scheduled_cashflows if cf.is_active]
+    linked_debt_ids = {
+        cf.linked_debt_id for cf in active_cashflows if cf.linked_debt_id is not None
+    }
+
+    upcoming_cashflows_count = 0
+    upcoming_14d_obligations = ZERO
+    for cf in active_cashflows:
+        occs = iter_cashflow_occurrences(
+            cf.next_date,
+            cf.frequency,
+            cf.end_date,
+            ref_date,
+            window_end,
         )
-    )
+        if occs:
+            upcoming_cashflows_count += len(occs)
+            if cf.flow_type == "debit":
+                upcoming_14d_obligations = quantize_money(
+                    upcoming_14d_obligations + (_to_money(cf.amount) * len(occs))
+                )
+
+    year_months = _iter_year_months(ref_date, window_end)
+    for debt in debts:
+        if not debt.is_active or debt.id in linked_debt_ids:
+            continue
+        bal = _to_money(debt.balance)
+        min_pay = _to_money(debt.min_payment)
+        if bal <= ZERO or min_pay <= ZERO:
+            continue
+        for year, month in year_months:
+            due_day = min(debt.due_day, calendar.monthrange(year, month)[1])
+            due_date = date(year, month, due_day)
+            if ref_date <= due_date <= window_end:
+                upcoming_14d_obligations = quantize_money(
+                    upcoming_14d_obligations + min(min_pay, bal)
+                )
 
     avalanche_sim = simulate_payoff(
         debts,
@@ -324,5 +347,6 @@ def compute_dashboard_summary(
         active_debt_count=debt_summary.active_debt_count,
         asset_account_count=len(assets),
         upcoming_cashflows_count=upcoming_cashflows_count,
+        upcoming_14d_obligations_amount=upcoming_14d_obligations,
         estimated_debt_free_date=avalanche_sim.debt_free_date,
     )

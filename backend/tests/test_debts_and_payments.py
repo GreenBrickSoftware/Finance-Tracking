@@ -69,19 +69,29 @@ def test_debt_crud_all_categories_and_validation_refusals(client: TestClient) ->
         assert client.post("/api/debts", json=bad).status_code == 422
     assert len(client.get("/api/debts").json()) == 5
 
-    # Update debt & explicitly clear nullable credit_limit
+    # Update debt via PATCH (primary) & explicitly clear nullable credit_limit
     first_id = created_ids[0]
-    assert client.put(f"/api/debts/{first_id}", json={"balance": None}).status_code == 422
+    assert client.patch(f"/api/debts/{first_id}", json={"balance": None}).status_code == 422
     assert client.get(f"/api/debts/{first_id}").json()["balance"] == 1000.55
 
-    upd = client.put(
+    upd = client.patch(
         f"/api/debts/{first_id}",
-        json={"name": "Updated Card", "balance": 1234.56, "credit_limit": None},
+        json={"name": "Updated Card", "balance": 1234.56, "credit_limit": None, "is_active": False},
     )
     assert upd.status_code == 200
     assert upd.json()["name"] == "Updated Card"
     assert upd.json()["balance"] == 1234.56
     assert upd.json()["credit_limit"] is None
+    assert upd.json()["is_active"] is False
+
+    # Verify include_inactive query parameter
+    assert len(client.get("/api/debts?include_inactive=true").json()) == 5
+    assert len(client.get("/api/debts?include_inactive=false").json()) == 4
+
+    # Also verify PUT still works cleanly
+    put_upd = client.put(f"/api/debts/{first_id}", json={"is_active": True})
+    assert put_upd.status_code == 200
+    assert put_upd.json()["is_active"] is True
 
     # Delete debt
     del_resp = client.delete(f"/api/debts/{first_id}")
@@ -128,8 +138,8 @@ def test_atomic_payment_logging_edit_delete_flooring_and_deactivation(client: Te
     assert debt_after_p1["balance"] == 666.67
     assert debt_after_p1["is_active"] is True
 
-    # Edit payment upward: 333.33 -> 400.00 (delta +66.67 -> balance 600.00)
-    p1_edit = client.put(
+    # Edit payment upward via PATCH (primary): 333.33 -> 400.00 (delta +66.67 -> balance 600.00)
+    p1_edit = client.patch(
         f"/api/payments/{p1_id}",
         json={"amount": 400.00, "note": "Adjusted payment"},
     )
