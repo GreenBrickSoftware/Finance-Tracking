@@ -1,0 +1,309 @@
+import csv
+from datetime import datetime, timezone
+import io
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.auth import (
+    clear_session_cookie,
+    create_access_token,
+    get_current_user,
+    hash_password,
+    set_session_cookie,
+    verify_password,
+)
+from app.config import Settings, get_settings
+from app.database import get_db
+from app.models import (
+    AssetAccount,
+    CashflowLedger,
+    DebtAccount,
+    DebtPayment,
+    ScheduledCashflow,
+    User,
+)
+from app.schemas import (
+    AssetAccountResponse,
+    CashflowLedgerResponse,
+    DebtAccountResponse,
+    DebtPaymentResponse,
+    MessageResponse,
+    PasswordChangeRequest,
+    ScheduledCashflowResponse,
+    UserDataExport,
+    UserResponse,
+)
+
+router = APIRouter(prefix="/api/users", tags=["users"])
+
+EXPORT_CSV_COLUMNS = [
+    "record_type",
+    "id",
+    "name_or_title",
+    "category_or_type",
+    "subtype",
+    "amount_or_balance",
+    "apr",
+    "min_payment",
+    "due_day",
+    "credit_limit",
+    "frequency",
+    "date",
+    "end_date",
+    "asset_account_id",
+    "debt_account_id",
+    "scheduled_id",
+    "is_active",
+    "note",
+    "timestamp",
+]
+
+
+@router.put("/password", response_model=MessageResponse)
+def update_password(
+    payload: PasswordChangeRequest,
+    request: Request,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> MessageResponse:
+    """Update the authenticated user's password after verifying the current password."""
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect",
+        )
+
+    current_user.password_hash = hash_password(payload.new_password)
+    db.add(current_user)
+    db.commit()
+
+    # Re-issue a fresh session cookie after credential rotation.
+    token = create_access_token(current_user.id, settings)
+    set_session_cookie(response, request, token, settings)
+    return MessageResponse(detail="Password updated")
+
+
+@router.get(
+    "/export",
+    responses={
+        200: {
+            "description": "Exported user financial data as JSON or CSV",
+            "content": {
+                "application/json": {},
+                "text/csv": {},
+            },
+        }
+    },
+)
+def export_user_data(
+    format: Literal["json", "csv"] = Query(default="json"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Export all financial records owned by the authenticated user."""
+    uid = current_user.id
+
+    debt_accounts = list(
+        db.scalars(
+            select(DebtAccount).where(DebtAccount.user_id == uid).order_by(DebtAccount.id)
+        )
+    )
+    debt_payments = list(
+        db.scalars(
+            select(DebtPayment).where(DebtPayment.user_id == uid).order_by(DebtPayment.id)
+        )
+    )
+    asset_accounts = list(
+        db.scalars(
+            select(AssetAccount).where(AssetAccount.user_id == uid).order_by(AssetAccount.id)
+        )
+    )
+    scheduled_cashflows = list(
+        db.scalars(
+            select(ScheduledCashflow)
+            .where(ScheduledCashflow.user_id == uid)
+            .order_by(ScheduledCashflow.id)
+        )
+    )
+    cashflow_ledger = list(
+        db.scalars(
+            select(CashflowLedger)
+            .where(CashflowLedger.user_id == uid)
+            .order_by(CashflowLedger.id)
+        )
+    )
+
+    if format == "json":
+        export_payload = UserDataExport(
+            exported_at=datetime.now(timezone.utc),
+            user=UserResponse.model_validate(current_user),
+            debt_accounts=[DebtAccountResponse.model_validate(d) for d in debt_accounts],
+            debt_payments=[DebtPaymentResponse.model_validate(p) for p in debt_payments],
+            asset_accounts=[AssetAccountResponse.model_validate(a) for a in asset_accounts],
+            scheduled_cashflows=[
+                ScheduledCashflowResponse.model_validate(s) for s in scheduled_cashflows
+            ],
+            cashflow_ledger=[
+                CashflowLedgerResponse.model_validate(entry) for entry in cashflow_ledger
+            ],
+        )
+        return Response(
+            content=export_payload.model_dump_json(indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": 'attachment; filename="finance-export.json"'},
+        )
+
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=EXPORT_CSV_COLUMNS)
+    writer.writeheader()
+
+    for debt in debt_accounts:
+        writer.writerow(
+            {
+                "record_type": "debt_account",
+                "id": debt.id,
+                "name_or_title": debt.name,
+                "category_or_type": debt.category,
+                "subtype": "",
+                "amount_or_balance": f"{debt.balance:.2f}",
+                "apr": f"{debt.apr:.3f}",
+                "min_payment": f"{debt.min_payment:.2f}",
+                "due_day": debt.due_day,
+                "credit_limit": f"{debt.credit_limit:.2f}" if debt.credit_limit is not None else "",
+                "frequency": "",
+                "date": "",
+                "end_date": "",
+                "asset_account_id": "",
+                "debt_account_id": debt.id,
+                "scheduled_id": "",
+                "is_active": str(debt.is_active).lower(),
+                "note": "",
+                "timestamp": debt.updated_at.isoformat(),
+            }
+        )
+
+    for payment in debt_payments:
+        writer.writerow(
+            {
+                "record_type": "debt_payment",
+                "id": payment.id,
+                "name_or_title": "",
+                "category_or_type": "payment",
+                "subtype": "",
+                "amount_or_balance": f"{payment.amount:.2f}",
+                "apr": "",
+                "min_payment": "",
+                "due_day": "",
+                "credit_limit": "",
+                "frequency": "",
+                "date": payment.payment_date.isoformat(),
+                "end_date": "",
+                "asset_account_id": "",
+                "debt_account_id": payment.debt_account_id,
+                "scheduled_id": "",
+                "is_active": "",
+                "note": payment.note or "",
+                "timestamp": payment.created_at.isoformat(),
+            }
+        )
+
+    for asset in asset_accounts:
+        writer.writerow(
+            {
+                "record_type": "asset_account",
+                "id": asset.id,
+                "name_or_title": asset.name,
+                "category_or_type": asset.account_type,
+                "subtype": asset.subtype or "",
+                "amount_or_balance": f"{asset.balance:.2f}",
+                "apr": "",
+                "min_payment": "",
+                "due_day": "",
+                "credit_limit": "",
+                "frequency": "",
+                "date": "",
+                "end_date": "",
+                "asset_account_id": asset.id,
+                "debt_account_id": "",
+                "scheduled_id": "",
+                "is_active": "",
+                "note": "",
+                "timestamp": asset.updated_at.isoformat(),
+            }
+        )
+
+    for sched in scheduled_cashflows:
+        writer.writerow(
+            {
+                "record_type": "scheduled_cashflow",
+                "id": sched.id,
+                "name_or_title": sched.title,
+                "category_or_type": sched.flow_type,
+                "subtype": "",
+                "amount_or_balance": f"{sched.amount:.2f}",
+                "apr": "",
+                "min_payment": "",
+                "due_day": "",
+                "credit_limit": "",
+                "frequency": sched.frequency,
+                "date": sched.next_date.isoformat(),
+                "end_date": sched.end_date.isoformat() if sched.end_date else "",
+                "asset_account_id": sched.asset_account_id,
+                "debt_account_id": sched.linked_debt_id if sched.linked_debt_id is not None else "",
+                "scheduled_id": sched.id,
+                "is_active": str(sched.is_active).lower(),
+                "note": "",
+                "timestamp": "",
+            }
+        )
+
+    for entry in cashflow_ledger:
+        writer.writerow(
+            {
+                "record_type": "cashflow_ledger",
+                "id": entry.id,
+                "name_or_title": entry.title,
+                "category_or_type": entry.flow_type,
+                "subtype": "",
+                "amount_or_balance": f"{entry.amount:.2f}",
+                "apr": "",
+                "min_payment": "",
+                "due_day": "",
+                "credit_limit": "",
+                "frequency": "",
+                "date": entry.posted_date.isoformat(),
+                "end_date": "",
+                "asset_account_id": entry.asset_account_id,
+                "debt_account_id": "",
+                "scheduled_id": entry.scheduled_id if entry.scheduled_id is not None else "",
+                "is_active": "",
+                "note": "",
+                "timestamp": "",
+            }
+        )
+
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="finance-export.csv"'},
+    )
+
+
+@router.delete("/me", response_model=MessageResponse)
+def delete_account(
+    request: Request,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> MessageResponse:
+    """Permanently delete the authenticated user and cascade-delete all owned data."""
+    db.delete(current_user)
+    db.commit()
+    clear_session_cookie(response, request, settings)
+    return MessageResponse(detail="Account deleted")

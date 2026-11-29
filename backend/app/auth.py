@@ -1,0 +1,183 @@
+from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
+import time
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+from fastapi import Depends, HTTPException, Request, Response, status
+import jwt
+from jwt.exceptions import InvalidTokenError
+from sqlalchemy.orm import Session
+
+from app.config import Settings, get_settings
+from app.database import get_db
+from app.models import User
+
+_password_hasher = PasswordHasher()
+
+
+def hash_password(password: str) -> str:
+    """Hash a plaintext password using Argon2id."""
+    return _password_hasher.hash(password)
+
+
+def verify_password(plain_password: str, password_hash: str) -> bool:
+    """Verify a plaintext password against a stored Argon2 hash."""
+    try:
+        return _password_hasher.verify(password_hash, plain_password)
+    except (VerifyMismatchError, InvalidHashError, VerificationError):
+        return False
+
+
+def create_access_token(user_id: int, settings: Settings) -> str:
+    """Create a signed JWT session token for the given user ID."""
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    payload = {
+        "sub": str(user_id),
+        "type": "access",
+        "iat": int(now.timestamp()),
+        "exp": int(expires.timestamp()),
+    }
+    return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+
+
+def decode_access_token(token: str, settings: Settings) -> int | None:
+    """Decode and validate a JWT session token, returning user_id or None."""
+    try:
+        payload = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.JWT_ALGORITHM],
+            options={"require": ["sub", "exp", "iat"]},
+        )
+    except InvalidTokenError:
+        return None
+
+    if payload.get("type") != "access":
+        return None
+
+    sub = payload.get("sub")
+    if not isinstance(sub, str) or not sub.isdigit():
+        return None
+    return int(sub)
+
+
+def is_secure_request(request: Request) -> bool:
+    """Determine if the incoming request arrived over HTTPS, including reverse proxies."""
+    forwarded_proto = request.headers.get("x-forwarded-proto")
+    if forwarded_proto:
+        first_proto = forwarded_proto.split(",")[0].strip().lower()
+        if first_proto == "https":
+            return True
+    return request.url.scheme.lower() == "https"
+
+
+def set_session_cookie(
+    response: Response,
+    request: Request,
+    token: str,
+    settings: Settings,
+) -> None:
+    """Attach an HTTP-only, proxy-aware session cookie to the response."""
+    response.set_cookie(
+        key=settings.COOKIE_NAME,
+        value=token,
+        max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=is_secure_request(request),
+    )
+
+
+def clear_session_cookie(
+    response: Response,
+    request: Request,
+    settings: Settings,
+) -> None:
+    """Clear the HTTP-only session cookie from the client."""
+    response.delete_cookie(
+        key=settings.COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=is_secure_request(request),
+    )
+
+
+class LoginRateLimiter:
+    """In-memory sliding-window rate limiter for login brute-force protection."""
+
+    def __init__(self) -> None:
+        self._failures: dict[str, deque[float]] = defaultdict(deque)
+
+    def _client_key(self, request: Request) -> str:
+        forwarded_for = request.headers.get("x-forwarded-for")
+        if forwarded_for:
+            first_ip = forwarded_for.split(",")[0].strip()
+            if first_ip:
+                return first_ip
+        return request.client.host if request.client else "unknown"
+
+    def _prune(self, bucket: deque[float], window_seconds: int, now: float) -> None:
+        cutoff = now - window_seconds
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+
+    def check(self, request: Request, settings: Settings) -> None:
+        key = self._client_key(request)
+        now = time.monotonic()
+        bucket = self._failures[key]
+        self._prune(bucket, settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS, now)
+        if len(bucket) >= settings.LOGIN_RATE_LIMIT_ATTEMPTS:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed login attempts. Please try again later.",
+            )
+
+    def record_failure(self, request: Request, settings: Settings) -> None:
+        key = self._client_key(request)
+        now = time.monotonic()
+        bucket = self._failures[key]
+        self._prune(bucket, settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS, now)
+        bucket.append(now)
+
+    def clear_failures(self, request: Request) -> None:
+        key = self._client_key(request)
+        self._failures.pop(key, None)
+
+    def reset(self) -> None:
+        self._failures.clear()
+
+
+login_rate_limiter = LoginRateLimiter()
+
+
+def get_current_user(
+    request: Request,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> User:
+    """Authenticate request via HTTP-only JWT cookie and enforce user_id isolation."""
+    token = request.cookies.get(settings.COOKIE_NAME)
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+        )
+
+    user_id = decode_access_token(token, settings)
+    if user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired session",
+        )
+
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found",
+        )
+    return user
