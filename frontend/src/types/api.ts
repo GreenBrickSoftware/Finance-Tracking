@@ -105,6 +105,12 @@ export interface DebtPaymentCreate {
   note?: string | null;
 }
 
+export interface DebtPaymentUpdate {
+  amount?: number | null;
+  payment_date?: string | null;
+  note?: string | null;
+}
+
 export interface DebtPaymentResponse {
   id: number;
   debt_account_id: number;
@@ -179,6 +185,10 @@ export interface ScheduledCashflowResponse {
   is_active: boolean;
 }
 
+export interface CashflowExecuteRequest {
+  posted_date?: string | null;
+}
+
 export interface CashflowLedgerCreate {
   asset_account_id: number;
   scheduled_id?: number | null;
@@ -248,8 +258,31 @@ export interface PayoffSimulationResponse {
 export interface PayoffComparisonResponse {
   avalanche: PayoffSimulationResponse;
   snowball: PayoffSimulationResponse;
+  minimums?: PayoffSimulationResponse | null;
   interest_saved_by_avalanche: number;
   months_saved_by_avalanche: number;
+}
+
+export interface DebtSummaryResponse {
+  total_debt: number;
+  total_min_monthly_payment: number;
+  weighted_avg_apr: number;
+  active_debt_count: number;
+  total_credit_limit?: number | null;
+  credit_utilization_pct?: number | null;
+}
+
+export interface UpcomingObligationItem {
+  id: string;
+  source: "scheduled_cashflow" | "debt_due_date";
+  title: string;
+  due_date: string;
+  amount: number;
+  flow_type: CashflowType;
+  scheduled_cashflow_id?: number | null;
+  asset_account_id?: number | null;
+  debt_account_id?: number | null;
+  linked_debt_id?: number | null;
 }
 
 export interface CashflowProjectionPoint {
@@ -274,10 +307,13 @@ export interface DashboardSummaryResponse {
   total_debt: number;
   total_assets: number;
   net_worth: number;
+  liquid_cash?: number;
+  investments?: number;
   total_min_monthly_debt_payment: number;
   weighted_avg_apr: number;
   active_debt_count: number;
   asset_account_count: number;
   upcoming_cashflows_count: number;
   estimated_debt_free_date: string | null;
+  upcoming_obligations?: UpcomingObligationItem[];
 }
