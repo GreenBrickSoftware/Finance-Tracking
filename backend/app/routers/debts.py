@@ -1,0 +1,313 @@
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.auth import get_current_user
+from app.database import get_db
+from app.models import DebtAccount, DebtPayment, User, utcnow
+from app.schemas.common import DebtCategory, MessageResponse
+from app.schemas.debt import (
+    DebtAccountCreate,
+    DebtAccountResponse,
+    DebtAccountUpdate,
+    DebtPaymentCreate,
+    DebtPaymentResponse,
+    DebtPaymentUpdate,
+)
+from app.services.debt_service import (
+    apply_debt_payment,
+    delete_debt_payment,
+    update_debt_payment,
+)
+
+router = APIRouter(tags=["debts"])
+
+_NON_NULLABLE_DEBT_FIELDS = {
+    "name",
+    "category",
+    "balance",
+    "apr",
+    "min_payment",
+    "due_day",
+    "is_active",
+}
+
+
+def _get_owned_debt_or_404(db: Session, debt_id: int, user_id: int) -> DebtAccount:
+    debt = db.scalar(
+        select(DebtAccount).where(
+            DebtAccount.id == debt_id,
+            DebtAccount.user_id == user_id,
+        )
+    )
+    if debt is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Debt account not found",
+        )
+    return debt
+
+
+def _get_owned_payment_or_404(db: Session, payment_id: int, user_id: int) -> DebtPayment:
+    payment = db.scalar(
+        select(DebtPayment).where(
+            DebtPayment.id == payment_id,
+            DebtPayment.user_id == user_id,
+        )
+    )
+    if payment is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Debt payment not found",
+        )
+    return payment
+
+
+# ---------------------------------------------------------------------------
+# Debt Account CRUD
+# ---------------------------------------------------------------------------
+
+
+@router.get("/api/debts", response_model=list[DebtAccountResponse])
+def list_debts(
+    include_inactive: bool = Query(default=True),
+    is_active: bool | None = Query(default=None),
+    category: DebtCategory | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[DebtAccountResponse]:
+    """List all debt accounts owned by the authenticated user."""
+    stmt = select(DebtAccount).where(DebtAccount.user_id == current_user.id)
+    if is_active is not None:
+        stmt = stmt.where(DebtAccount.is_active == is_active)
+    elif not include_inactive:
+        stmt = stmt.where(DebtAccount.is_active.is_(True))
+    if category is not None:
+        stmt = stmt.where(DebtAccount.category == category.value)
+    stmt = stmt.order_by(DebtAccount.id.asc())
+
+    debts = list(db.scalars(stmt))
+    return [DebtAccountResponse.model_validate(d) for d in debts]
+
+
+@router.post(
+    "/api/debts",
+    response_model=DebtAccountResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_debt(
+    payload: DebtAccountCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DebtAccountResponse:
+    """Create a new manual-entry debt account."""
+    debt = DebtAccount(
+        user_id=current_user.id,
+        name=payload.name,
+        category=payload.category.value,
+        balance=payload.balance,
+        apr=payload.apr,
+        min_payment=payload.min_payment,
+        due_day=payload.due_day,
+        credit_limit=payload.credit_limit,
+        is_active=payload.is_active,
+        updated_at=utcnow(),
+    )
+    db.add(debt)
+    db.commit()
+    db.refresh(debt)
+    return DebtAccountResponse.model_validate(debt)
+
+
+@router.get("/api/debts/{debt_id}", response_model=DebtAccountResponse)
+def get_debt(
+    debt_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DebtAccountResponse:
+    """Fetch a single debt account owned by the authenticated user."""
+    debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
+    return DebtAccountResponse.model_validate(debt)
+
+
+@router.patch("/api/debts/{debt_id}", response_model=DebtAccountResponse)
+@router.put("/api/debts/{debt_id}", response_model=DebtAccountResponse)
+def update_debt(
+    debt_id: int,
+    payload: DebtAccountUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DebtAccountResponse:
+    """Update a debt account owned by the authenticated user."""
+    debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
+    updates = payload.model_dump(exclude_unset=True)
+
+    for field in _NON_NULLABLE_DEBT_FIELDS:
+        if field in updates and updates[field] is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Field '{field}' cannot be null",
+            )
+
+    for field, value in updates.items():
+        if field == "category" and isinstance(value, DebtCategory):
+            setattr(debt, field, value.value)
+        else:
+            setattr(debt, field, value)
+
+    debt.updated_at = utcnow()
+    db.add(debt)
+    db.commit()
+    db.refresh(debt)
+    return DebtAccountResponse.model_validate(debt)
+
+
+@router.delete("/api/debts/{debt_id}", response_model=MessageResponse)
+def delete_debt(
+    debt_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    """Delete a debt account and cascade-delete its payment history."""
+    debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
+    db.delete(debt)
+    db.commit()
+    return MessageResponse(detail="Debt account deleted")
+
+
+# ---------------------------------------------------------------------------
+# Atomic Debt Payments CRUD
+# ---------------------------------------------------------------------------
+
+
+@router.get("/api/debts/{debt_id}/payments", response_model=list[DebtPaymentResponse])
+def list_debt_payments(
+    debt_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[DebtPaymentResponse]:
+    """List payments logged against a specific debt account."""
+    _get_owned_debt_or_404(db, debt_id, current_user.id)
+    payments = list(
+        db.scalars(
+            select(DebtPayment)
+            .where(
+                DebtPayment.debt_account_id == debt_id,
+                DebtPayment.user_id == current_user.id,
+            )
+            .order_by(DebtPayment.payment_date.desc(), DebtPayment.id.desc())
+        )
+    )
+    return [DebtPaymentResponse.model_validate(p) for p in payments]
+
+
+@router.post(
+    "/api/debts/{debt_id}/payments",
+    response_model=DebtPaymentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def log_debt_payment(
+    debt_id: int,
+    payload: DebtPaymentCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DebtPaymentResponse:
+    """Atomically deduct payment from debt balance (floor at 0.00, deactivate if 0.00) and record payment."""
+    debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
+    try:
+        payment = apply_debt_payment(
+            db,
+            debt,
+            user_id=current_user.id,
+            amount=payload.amount,
+            payment_date=payload.payment_date,
+            note=payload.note,
+        )
+        db.commit()
+        db.refresh(payment)
+    except Exception:
+        db.rollback()
+        raise
+    return DebtPaymentResponse.model_validate(payment)
+
+
+@router.get("/api/payments", response_model=list[DebtPaymentResponse])
+def list_all_payments(
+    debt_account_id: int | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[DebtPaymentResponse]:
+    """List all debt payments owned by the authenticated user."""
+    stmt = select(DebtPayment).where(DebtPayment.user_id == current_user.id)
+    if debt_account_id is not None:
+        stmt = stmt.where(DebtPayment.debt_account_id == debt_account_id)
+    stmt = stmt.order_by(DebtPayment.payment_date.desc(), DebtPayment.id.desc())
+    payments = list(db.scalars(stmt))
+    return [DebtPaymentResponse.model_validate(p) for p in payments]
+
+
+@router.get("/api/payments/{payment_id}", response_model=DebtPaymentResponse)
+def get_payment(
+    payment_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DebtPaymentResponse:
+    """Fetch a single debt payment owned by the authenticated user."""
+    payment = _get_owned_payment_or_404(db, payment_id, current_user.id)
+    return DebtPaymentResponse.model_validate(payment)
+
+
+@router.patch("/api/payments/{payment_id}", response_model=DebtPaymentResponse)
+@router.put("/api/payments/{payment_id}", response_model=DebtPaymentResponse)
+def edit_payment(
+    payment_id: int,
+    payload: DebtPaymentUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DebtPaymentResponse:
+    """Atomically update a debt payment and recalculate the parent debt account balance & is_active."""
+    payment = _get_owned_payment_or_404(db, payment_id, current_user.id)
+    debt = _get_owned_debt_or_404(db, payment.debt_account_id, current_user.id)
+    updates = payload.model_dump(exclude_unset=True)
+
+    for non_null_field in ("amount", "payment_date"):
+        if non_null_field in updates and updates[non_null_field] is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Field '{non_null_field}' cannot be null",
+            )
+
+    try:
+        update_debt_payment(
+            db,
+            debt,
+            payment,
+            new_amount=updates.get("amount"),
+            new_payment_date=updates.get("payment_date"),
+            update_note="note" in updates,
+            new_note=updates.get("note"),
+        )
+        db.commit()
+        db.refresh(payment)
+    except Exception:
+        db.rollback()
+        raise
+    return DebtPaymentResponse.model_validate(payment)
+
+
+@router.delete("/api/payments/{payment_id}", response_model=MessageResponse)
+def remove_payment(
+    payment_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    """Atomically delete a debt payment and restore its amount to the parent debt account balance."""
+    payment = _get_owned_payment_or_404(db, payment_id, current_user.id)
+    debt = _get_owned_debt_or_404(db, payment.debt_account_id, current_user.id)
+    try:
+        delete_debt_payment(db, debt, payment)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return MessageResponse(detail="Debt payment deleted")
