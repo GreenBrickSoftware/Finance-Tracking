@@ -171,15 +171,34 @@ def compute_cashflow_forecast(
     daily_events: dict[date, list[tuple[Decimal, str]]] = defaultdict(list)
 
     for cf in active_cashflows:
-        if cf.asset_account_id not in target_asset_ids:
-            continue
         amt = _to_money(cf.amount)
-        if cf.flow_type == "deposit":
-            signed = amt
-            label = f"+${amt:.2f} {cf.title}"
+        if cf.flow_type == "transfer":
+            src_in = cf.asset_account_id in target_asset_ids
+            dst_in = (
+                cf.to_asset_account_id is not None
+                and cf.to_asset_account_id in target_asset_ids
+            )
+            if not src_in and not dst_in:
+                continue
+            if src_in and dst_in:
+                # Internal liquid-to-liquid transfer is net-zero on total liquid cash.
+                signed = ZERO
+                label = f"$0.00 {cf.title} (internal transfer ${amt:.2f})"
+            elif src_in:
+                signed = -amt
+                label = f"-${amt:.2f} {cf.title}"
+            else:
+                signed = amt
+                label = f"+${amt:.2f} {cf.title}"
         else:
-            signed = -amt
-            label = f"-${amt:.2f} {cf.title}"
+            if cf.asset_account_id not in target_asset_ids:
+                continue
+            if cf.flow_type == "deposit":
+                signed = amt
+                label = f"+${amt:.2f} {cf.title}"
+            else:
+                signed = -amt
+                label = f"-${amt:.2f} {cf.title}"
 
         for occ in iter_cashflow_occurrences(
             cf.next_date,
@@ -271,7 +290,7 @@ def compute_dashboard_summary(
     *,
     today: date | None = None,
 ) -> DashboardSummaryResponse:
-    """Compute Net Worth ((Checking + Savings) + Investments - Total Debt) and dashboard KPIs."""
+    """Compute Net Worth ((Checking + Savings) + Investments + Property - Total Debt) and dashboard KPIs."""
     ref_date = today or date.today()
     liquid_assets = quantize_money(
         sum(
@@ -285,12 +304,26 @@ def compute_dashboard_summary(
             ZERO,
         )
     )
-    total_assets = quantize_money(liquid_assets + investment_assets)
+    property_total = quantize_money(
+        sum(
+            (_to_money(a.balance) for a in assets if a.account_type == "property"),
+            ZERO,
+        )
+    )
+    total_assets = quantize_money(liquid_assets + investment_assets + property_total)
 
     debt_summary = compute_debt_summary(debts)
+    mortgage_debt = quantize_money(
+        sum(
+            (_to_money(d.balance) for d in debts if d.is_active and d.category == "mortgage"),
+            ZERO,
+        )
+    )
+    home_equity = quantize_money(property_total - mortgage_debt)
     net_worth = quantize_money(total_assets - debt_summary.total_debt)
 
     window_end = ref_date + timedelta(days=14)
+    liquid_asset_ids = {a.id for a in assets if a.account_type in LIQUID_ACCOUNT_TYPES}
     active_cashflows = [cf for cf in scheduled_cashflows if cf.is_active]
     linked_debt_ids = {
         cf.linked_debt_id for cf in active_cashflows if cf.linked_debt_id is not None
@@ -312,6 +345,16 @@ def compute_dashboard_summary(
                 upcoming_14d_obligations = quantize_money(
                     upcoming_14d_obligations + (_to_money(cf.amount) * len(occs))
                 )
+            elif cf.flow_type == "transfer":
+                src_is_liquid = cf.asset_account_id in liquid_asset_ids
+                dst_is_liquid = (
+                    cf.to_asset_account_id is not None
+                    and cf.to_asset_account_id in liquid_asset_ids
+                )
+                if src_is_liquid and not dst_is_liquid:
+                    upcoming_14d_obligations = quantize_money(
+                        upcoming_14d_obligations + (_to_money(cf.amount) * len(occs))
+                    )
 
     year_months = _iter_year_months(ref_date, window_end)
     for debt in debts:
@@ -339,6 +382,9 @@ def compute_dashboard_summary(
         total_debt=debt_summary.total_debt,
         liquid_assets=liquid_assets,
         investment_assets=investment_assets,
+        property_total=property_total,
+        mortgage_debt=mortgage_debt,
+        home_equity=home_equity,
         total_assets=total_assets,
         net_worth=net_worth,
         total_min_monthly_debt_payment=debt_summary.total_monthly_minimums,

@@ -69,7 +69,7 @@ class DebtAccount(Base):
     __tablename__ = "debt_accounts"
     __table_args__ = (
         CheckConstraint(
-            "category IN ('credit_card', 'personal_loan', 'auto_loan', 'student_loan', 'line_of_credit')",
+            "category IN ('credit_card', 'personal_loan', 'auto_loan', 'student_loan', 'line_of_credit', 'mortgage')",
             name="ck_debt_accounts_category",
         ),
         CheckConstraint("due_day >= 1 AND due_day <= 31", name="ck_debt_accounts_due_day"),
@@ -111,7 +111,12 @@ class DebtAccount(Base):
         passive_deletes=True,
     )
     linked_scheduled_cashflows: Mapped[list["ScheduledCashflow"]] = relationship(
-        back_populates="linked_debt"
+        back_populates="linked_debt",
+        foreign_keys="ScheduledCashflow.linked_debt_id",
+    )
+    linked_ledger_entries: Mapped[list["CashflowLedger"]] = relationship(
+        back_populates="linked_debt",
+        foreign_keys="CashflowLedger.linked_debt_id",
     )
 
 
@@ -143,11 +148,11 @@ class AssetAccount(Base):
     __tablename__ = "asset_accounts"
     __table_args__ = (
         CheckConstraint(
-            "account_type IN ('checking', 'savings', 'investment')",
+            "account_type IN ('checking', 'savings', 'investment', 'property')",
             name="ck_asset_accounts_account_type",
         ),
         CheckConstraint(
-            "subtype IS NULL OR subtype IN ('401k', 'ira', 'roth_ira', 'brokerage')",
+            "subtype IS NULL OR subtype IN ('401k', 'ira', 'roth_ira', 'brokerage', 'primary_home', 'rental_property', 'real_estate')",
             name="ck_asset_accounts_subtype",
         ),
     )
@@ -169,12 +174,24 @@ class AssetAccount(Base):
     user: Mapped["User"] = relationship(back_populates="asset_accounts")
     scheduled_cashflows: Mapped[list["ScheduledCashflow"]] = relationship(
         back_populates="asset_account",
+        foreign_keys="ScheduledCashflow.asset_account_id",
         cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    incoming_scheduled_transfers: Mapped[list["ScheduledCashflow"]] = relationship(
+        back_populates="to_asset_account",
+        foreign_keys="ScheduledCashflow.to_asset_account_id",
         passive_deletes=True,
     )
     cashflow_ledger_entries: Mapped[list["CashflowLedger"]] = relationship(
         back_populates="asset_account",
+        foreign_keys="CashflowLedger.asset_account_id",
         cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    incoming_ledger_transfers: Mapped[list["CashflowLedger"]] = relationship(
+        back_populates="to_asset_account",
+        foreign_keys="CashflowLedger.to_asset_account_id",
         passive_deletes=True,
     )
 
@@ -183,7 +200,7 @@ class ScheduledCashflow(Base):
     __tablename__ = "scheduled_cashflows"
     __table_args__ = (
         CheckConstraint(
-            "flow_type IN ('deposit', 'debit')",
+            "flow_type IN ('deposit', 'debit', 'transfer')",
             name="ck_scheduled_cashflows_flow_type",
         ),
         CheckConstraint("amount > 0", name="ck_scheduled_cashflows_amount_positive"),
@@ -200,6 +217,9 @@ class ScheduledCashflow(Base):
     asset_account_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("asset_accounts.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    to_asset_account_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("asset_accounts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     linked_debt_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("debt_accounts.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -212,9 +232,17 @@ class ScheduledCashflow(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     user: Mapped["User"] = relationship(back_populates="scheduled_cashflows")
-    asset_account: Mapped["AssetAccount"] = relationship(back_populates="scheduled_cashflows")
+    asset_account: Mapped["AssetAccount"] = relationship(
+        back_populates="scheduled_cashflows",
+        foreign_keys=[asset_account_id],
+    )
+    to_asset_account: Mapped["AssetAccount | None"] = relationship(
+        back_populates="incoming_scheduled_transfers",
+        foreign_keys=[to_asset_account_id],
+    )
     linked_debt: Mapped["DebtAccount | None"] = relationship(
-        back_populates="linked_scheduled_cashflows"
+        back_populates="linked_scheduled_cashflows",
+        foreign_keys=[linked_debt_id],
     )
     ledger_entries: Mapped[list["CashflowLedger"]] = relationship(back_populates="scheduled")
 
@@ -223,7 +251,7 @@ class CashflowLedger(Base):
     __tablename__ = "cashflow_ledger"
     __table_args__ = (
         CheckConstraint(
-            "flow_type IN ('deposit', 'debit')",
+            "flow_type IN ('deposit', 'debit', 'transfer')",
             name="ck_cashflow_ledger_flow_type",
         ),
         CheckConstraint("amount > 0", name="ck_cashflow_ledger_amount_positive"),
@@ -235,6 +263,12 @@ class CashflowLedger(Base):
     )
     asset_account_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("asset_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    to_asset_account_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("asset_accounts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    linked_debt_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("debt_accounts.id", ondelete="SET NULL"), nullable=True, index=True
     )
     scheduled_id: Mapped[int | None] = mapped_column(
         Integer,
@@ -248,7 +282,18 @@ class CashflowLedger(Base):
     posted_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
 
     user: Mapped["User"] = relationship(back_populates="cashflow_ledger_entries")
-    asset_account: Mapped["AssetAccount"] = relationship(back_populates="cashflow_ledger_entries")
+    asset_account: Mapped["AssetAccount"] = relationship(
+        back_populates="cashflow_ledger_entries",
+        foreign_keys=[asset_account_id],
+    )
+    to_asset_account: Mapped["AssetAccount | None"] = relationship(
+        back_populates="incoming_ledger_transfers",
+        foreign_keys=[to_asset_account_id],
+    )
+    linked_debt: Mapped["DebtAccount | None"] = relationship(
+        back_populates="linked_ledger_entries",
+        foreign_keys=[linked_debt_id],
+    )
     scheduled: Mapped["ScheduledCashflow | None"] = relationship(back_populates="ledger_entries")
 
 

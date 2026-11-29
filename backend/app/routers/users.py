@@ -54,6 +54,7 @@ EXPORT_CSV_COLUMNS = [
     "date",
     "end_date",
     "asset_account_id",
+    "to_asset_account_id",
     "debt_account_id",
     "scheduled_id",
     "is_active",
@@ -254,6 +255,9 @@ def export_user_data(
                 "date": sched.next_date.isoformat(),
                 "end_date": sched.end_date.isoformat() if sched.end_date else "",
                 "asset_account_id": sched.asset_account_id,
+                "to_asset_account_id": (
+                    sched.to_asset_account_id if sched.to_asset_account_id is not None else ""
+                ),
                 "debt_account_id": sched.linked_debt_id if sched.linked_debt_id is not None else "",
                 "scheduled_id": sched.id,
                 "is_active": str(sched.is_active).lower(),
@@ -279,7 +283,10 @@ def export_user_data(
                 "date": entry.posted_date.isoformat(),
                 "end_date": "",
                 "asset_account_id": entry.asset_account_id,
-                "debt_account_id": "",
+                "to_asset_account_id": (
+                    entry.to_asset_account_id if entry.to_asset_account_id is not None else ""
+                ),
+                "debt_account_id": entry.linked_debt_id if entry.linked_debt_id is not None else "",
                 "scheduled_id": entry.scheduled_id if entry.scheduled_id is not None else "",
                 "is_active": "",
                 "note": "",

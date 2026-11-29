@@ -24,6 +24,7 @@ def test_debt_crud_all_categories_and_validation_refusals(client: TestClient) ->
         ("auto_loan", None),
         ("student_loan", None),
         ("line_of_credit", 10000.0),
+        ("mortgage", None),
     ]
     created_ids: list[int] = []
     for idx, (cat, limit_val) in enumerate(categories, start=1):
@@ -35,7 +36,7 @@ def test_debt_crud_all_categories_and_validation_refusals(client: TestClient) ->
                 "balance": 1000.55,
                 "apr": 19.995,
                 "min_payment": 45.25,
-                "due_day": idx * 5,
+                "due_day": min(idx * 5, 28),
                 "credit_limit": limit_val,
             },
         )
@@ -51,23 +52,27 @@ def test_debt_crud_all_categories_and_validation_refusals(client: TestClient) ->
 
     # List all and filter by category
     all_debts = client.get("/api/debts").json()
-    assert len(all_debts) == 5
+    assert len(all_debts) == 6
 
     cc_only = client.get("/api/debts?category=credit_card").json()
     assert len(cc_only) == 1
     assert cc_only[0]["category"] == "credit_card"
 
+    mortgage_only = client.get("/api/debts?category=mortgage").json()
+    assert len(mortgage_only) == 1
+    assert mortgage_only[0]["category"] == "mortgage"
+
     # Refusal tests with zero side effects
     bad_payloads = [
         {"name": "   ", "category": "credit_card", "balance": 100, "apr": 10, "min_payment": 10, "due_day": 1},
-        {"name": "Bad Cat", "category": "mortgage", "balance": 100, "apr": 10, "min_payment": 10, "due_day": 1},
+        {"name": "Bad Cat", "category": "payday_loan", "balance": 100, "apr": 10, "min_payment": 10, "due_day": 1},
         {"name": "Neg Bal", "category": "credit_card", "balance": -1, "apr": 10, "min_payment": 10, "due_day": 1},
         {"name": "Bad Due 0", "category": "credit_card", "balance": 100, "apr": 10, "min_payment": 10, "due_day": 0},
         {"name": "Bad Due 32", "category": "credit_card", "balance": 100, "apr": 10, "min_payment": 10, "due_day": 32},
     ]
     for bad in bad_payloads:
         assert client.post("/api/debts", json=bad).status_code == 422
-    assert len(client.get("/api/debts").json()) == 5
+    assert len(client.get("/api/debts").json()) == 6
 
     # Update debt via PATCH (primary) & explicitly clear nullable credit_limit
     first_id = created_ids[0]
@@ -85,8 +90,8 @@ def test_debt_crud_all_categories_and_validation_refusals(client: TestClient) ->
     assert upd.json()["is_active"] is False
 
     # Verify include_inactive query parameter
-    assert len(client.get("/api/debts?include_inactive=true").json()) == 5
-    assert len(client.get("/api/debts?include_inactive=false").json()) == 4
+    assert len(client.get("/api/debts?include_inactive=true").json()) == 6
+    assert len(client.get("/api/debts?include_inactive=false").json()) == 5
 
     # Also verify PUT still works cleanly
     put_upd = client.put(f"/api/debts/{first_id}", json={"is_active": True})
@@ -97,7 +102,7 @@ def test_debt_crud_all_categories_and_validation_refusals(client: TestClient) ->
     del_resp = client.delete(f"/api/debts/{first_id}")
     assert del_resp.status_code == 200
     assert client.get(f"/api/debts/{first_id}").status_code == 404
-    assert len(client.get("/api/debts").json()) == 4
+    assert len(client.get("/api/debts").json()) == 5
 
 
 def test_atomic_payment_logging_edit_delete_flooring_and_deactivation(client: TestClient) -> None:

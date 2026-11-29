@@ -1,6 +1,8 @@
 import { useMemo, useState, type FormEvent } from "react";
 import {
   ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowRight,
   ArrowUpRight,
   BookOpen,
   CalendarSync,
@@ -23,8 +25,11 @@ import type {
   ScheduledCashflowResponse,
 } from "../types/api";
 import {
+  ASSET_TYPE_LABELS,
   CASHFLOW_FREQUENCIES,
   CASHFLOW_FREQUENCY_LABELS,
+  CASHFLOW_TYPE_LABELS,
+  DEBT_CATEGORY_LABELS,
   daysUntilDate,
   formatCurrency,
   formatDate,
@@ -44,17 +49,33 @@ interface CashflowSchedulerProps {
 }
 
 type SchedulerTab = "schedules" | "ledger";
+type ModalMode = "transfer" | "deposit_expense";
 
 interface CashflowFormState {
   title: string;
-  flow_type: CashflowType;
+  flow_type: "deposit" | "debit";
   amount: string;
   asset_account_id: string;
-  linked_debt_id: string;
+  destination_key: string; // "" | "asset:<id>" | "debt:<id>"
+  legacy_linked_debt_id: string;
   frequency: CashflowFrequency;
   next_date: string;
   end_date: string;
   is_active: boolean;
+}
+
+function parseDestinationKey(
+  key: string
+): { to_asset_account_id: number | null; linked_debt_id: number | null } {
+  if (key.startsWith("asset:")) {
+    const id = Number.parseInt(key.slice(6), 10);
+    return { to_asset_account_id: Number.isInteger(id) ? id : null, linked_debt_id: null };
+  }
+  if (key.startsWith("debt:")) {
+    const id = Number.parseInt(key.slice(5), 10);
+    return { to_asset_account_id: null, linked_debt_id: Number.isInteger(id) ? id : null };
+  }
+  return { to_asset_account_id: null, linked_debt_id: null };
 }
 
 export function CashflowScheduler({
@@ -75,6 +96,7 @@ export function CashflowScheduler({
 
   // Create / Edit modal state
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalMode, setModalMode] = useState<ModalMode>("deposit_expense");
   const [editing, setEditing] = useState<ScheduledCashflowResponse | null>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<CashflowFormState>({
@@ -82,7 +104,8 @@ export function CashflowScheduler({
     flow_type: "debit",
     amount: "",
     asset_account_id: "",
-    linked_debt_id: "",
+    destination_key: "",
+    legacy_linked_debt_id: "",
     frequency: "monthly",
     next_date: toIsoDate(),
     end_date: "",
@@ -105,17 +128,31 @@ export function CashflowScheduler({
     return [...list].sort((a, b) => a.next_date.localeCompare(b.next_date));
   }, [cashflows, flowFilter]);
 
-  function openCreateModal() {
+  const defaultFromAsset = useMemo(
+    () => assets.find((a) => a.account_type === "checking") ?? assets[0] ?? null,
+    [assets]
+  );
+
+  function pickDefaultDestination(fromAssetIdStr: string): string {
+    const fromId = Number.parseInt(fromAssetIdStr, 10);
+    const otherAsset = assets.find((a) => a.id !== fromId);
+    if (otherAsset) return `asset:${otherAsset.id}`;
+    if (activeDebts.length > 0) return `debt:${activeDebts[0].id}`;
+    return "";
+  }
+
+  function openCreateModal(mode: ModalMode) {
     setEditing(null);
+    setModalMode(mode);
     setErrorMsg(null);
-    const defaultAsset =
-      assets.find((a) => a.account_type === "checking") ?? assets[0] ?? null;
+    const fromIdStr = defaultFromAsset ? String(defaultFromAsset.id) : "";
     setForm({
       title: "",
-      flow_type: "debit",
+      flow_type: mode === "deposit_expense" ? "deposit" : "debit",
       amount: "",
-      asset_account_id: defaultAsset ? String(defaultAsset.id) : "",
-      linked_debt_id: "",
+      asset_account_id: fromIdStr,
+      destination_key: mode === "transfer" ? pickDefaultDestination(fromIdStr) : "",
+      legacy_linked_debt_id: "",
       frequency: "monthly",
       next_date: toIsoDate(),
       end_date: "",
@@ -127,12 +164,21 @@ export function CashflowScheduler({
   function openEditModal(cf: ScheduledCashflowResponse) {
     setEditing(cf);
     setErrorMsg(null);
+    const isTransfer = cf.flow_type === "transfer";
+    setModalMode(isTransfer ? "transfer" : "deposit_expense");
+    const destinationKey =
+      cf.to_asset_account_id != null
+        ? `asset:${cf.to_asset_account_id}`
+        : cf.linked_debt_id != null
+          ? `debt:${cf.linked_debt_id}`
+          : "";
     setForm({
       title: cf.title,
-      flow_type: cf.flow_type,
+      flow_type: cf.flow_type === "deposit" ? "deposit" : "debit",
       amount: cf.amount.toFixed(2),
       asset_account_id: String(cf.asset_account_id),
-      linked_debt_id: cf.linked_debt_id != null ? String(cf.linked_debt_id) : "",
+      destination_key: isTransfer ? destinationKey : "",
+      legacy_linked_debt_id: !isTransfer && cf.linked_debt_id != null ? String(cf.linked_debt_id) : "",
       frequency: cf.frequency,
       next_date: cf.next_date.slice(0, 10),
       end_date: cf.end_date ? cf.end_date.slice(0, 10) : "",
@@ -141,20 +187,44 @@ export function CashflowScheduler({
     setModalOpen(true);
   }
 
+  function handleModalModeSwitch(nextMode: ModalMode) {
+    setModalMode(nextMode);
+    setErrorMsg(null);
+    if (nextMode === "transfer" && !form.destination_key) {
+      setForm((prev) => ({
+        ...prev,
+        destination_key: pickDefaultDestination(prev.asset_account_id),
+      }));
+    }
+  }
+
+  function handleFromAccountChange(nextAssetIdStr: string) {
+    setForm((prev) => {
+      let nextDest = prev.destination_key;
+      if (nextDest === `asset:${nextAssetIdStr}`) {
+        nextDest = pickDefaultDestination(nextAssetIdStr);
+      }
+      return {
+        ...prev,
+        asset_account_id: nextAssetIdStr,
+        destination_key: nextDest,
+      };
+    });
+  }
+
   async function handleSaveCashflow(event: FormEvent) {
     event.preventDefault();
     setErrorMsg(null);
 
     const amount = Number.parseFloat(form.amount);
     const assetId = Number.parseInt(form.asset_account_id, 10);
-    const linkedDebtId = form.linked_debt_id ? Number.parseInt(form.linked_debt_id, 10) : null;
 
     if (!Number.isFinite(amount) || amount <= 0) {
       setErrorMsg("Amount must be greater than $0.00.");
       return;
     }
     if (!Number.isInteger(assetId)) {
-      setErrorMsg("Please select an asset account first.");
+      setErrorMsg("Please select an account first.");
       return;
     }
     if (form.end_date && form.end_date < form.next_date) {
@@ -162,24 +232,56 @@ export function CashflowScheduler({
       return;
     }
 
-    const payload: ScheduledCashflowCreate = {
-      asset_account_id: assetId,
-      linked_debt_id: linkedDebtId,
-      title: form.title.trim(),
-      flow_type: form.flow_type,
-      amount: Number(amount.toFixed(2)),
-      frequency: form.frequency,
-      next_date: form.next_date,
-      end_date: form.end_date ? form.end_date : null,
-      is_active: form.is_active,
-    };
+    let payload: ScheduledCashflowCreate;
+
+    if (modalMode === "transfer") {
+      const { to_asset_account_id, linked_debt_id } = parseDestinationKey(form.destination_key);
+      if (to_asset_account_id == null && linked_debt_id == null) {
+        setErrorMsg("Please choose a destination account or debt/mortgage for the transfer.");
+        return;
+      }
+      if (to_asset_account_id === assetId) {
+        setErrorMsg("Destination account must be different from the source account.");
+        return;
+      }
+
+      payload = {
+        asset_account_id: assetId,
+        to_asset_account_id,
+        linked_debt_id,
+        title: form.title.trim(),
+        flow_type: "transfer",
+        amount: Number(amount.toFixed(2)),
+        frequency: form.frequency,
+        next_date: form.next_date,
+        end_date: form.end_date ? form.end_date : null,
+        is_active: form.is_active,
+      };
+    } else {
+      const legacyDebtId =
+        form.flow_type === "debit" && form.legacy_linked_debt_id
+          ? Number.parseInt(form.legacy_linked_debt_id, 10)
+          : null;
+      payload = {
+        asset_account_id: assetId,
+        to_asset_account_id: null,
+        linked_debt_id: legacyDebtId,
+        title: form.title.trim(),
+        flow_type: form.flow_type,
+        amount: Number(amount.toFixed(2)),
+        frequency: form.frequency,
+        next_date: form.next_date,
+        end_date: form.end_date ? form.end_date : null,
+        is_active: form.is_active,
+      };
+    }
 
     setSaving(true);
     try {
       if (editing) {
         await api.updateCashflow(editing.id, payload);
         setModalOpen(false);
-        await onChanged(`Updated scheduled cashflow "${payload.title}".`);
+        await onChanged(`Updated scheduled ${payload.flow_type} "${payload.title}".`);
       } else {
         await api.createCashflow(payload);
         setModalOpen(false);
@@ -196,15 +298,16 @@ export function CashflowScheduler({
     setExecutingId(cf.id);
     setErrorMsg(null);
     try {
-      const entry = await api.executeCashflow(
+      const result = await api.executeCashflow(
         cf.id,
         postedDate ? { posted_date: postedDate } : undefined
       );
+      const entry = result.ledger_entry;
       setExecuteTarget(null);
+      const prefix =
+        entry.flow_type === "transfer" ? "⇄ " : entry.flow_type === "deposit" ? "+" : "-";
       await onChanged(
-        `Posted "${entry.title}" (${entry.flow_type === "deposit" ? "+" : "-"}${formatCurrency(
-          entry.amount
-        )}) to ledger.`
+        `Posted "${entry.title}" (${prefix}${formatCurrency(entry.amount)}) to ledger.`
       );
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to post cashflow.");
@@ -217,9 +320,7 @@ export function CashflowScheduler({
     setErrorMsg(null);
     try {
       await api.updateCashflow(cf.id, { is_active: !cf.is_active });
-      await onChanged(
-        cf.is_active ? `Paused "${cf.title}".` : `Resumed "${cf.title}".`
-      );
+      await onChanged(cf.is_active ? `Paused "${cf.title}".` : `Resumed "${cf.title}".`);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to update cashflow status.");
     }
@@ -238,10 +339,27 @@ export function CashflowScheduler({
     }
   }
 
+  const fromAssetIdNum = Number.parseInt(form.asset_account_id, 10);
+  const transferDestinationAssets = assets.filter((a) => a.id !== fromAssetIdNum);
+  const transferDestinationDebts = useMemo(() => {
+    const list = [...activeDebts];
+    if (
+      editing?.linked_debt_id != null &&
+      !list.some((d) => d.id === editing.linked_debt_id)
+    ) {
+      const existing = debtsById.get(editing.linked_debt_id);
+      if (existing) list.push(existing);
+    }
+    return list;
+  }, [activeDebts, debtsById, editing]);
+
+  const hasTransferDestinations =
+    transferDestinationAssets.length > 0 || transferDestinationDebts.length > 0;
+
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
       {/* Header */}
-      <div className="mb-5 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      <div className="mb-5 flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
         <div>
           <div className="flex items-center gap-2">
             <CalendarSync className="h-5 w-5 text-emerald-500" />
@@ -250,8 +368,8 @@ export function CashflowScheduler({
             </h2>
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Schedule recurring deposits and debits, post executions to balances, and inspect ledger
-            history
+            Schedule account-to-account or debt/mortgage transfers alongside recurring deposits and
+            expenses
           </p>
         </div>
 
@@ -293,12 +411,31 @@ export function CashflowScheduler({
           <button
             type="button"
             disabled={assets.length === 0}
-            onClick={openCreateModal}
-            title={assets.length === 0 ? "Create an asset account first" : "Schedule cashflow"}
+            onClick={() => openCreateModal("transfer")}
+            title={
+              assets.length === 0
+                ? "Create an asset account first"
+                : "Schedule a transfer to another account or debt/mortgage"
+            }
+            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-700 transition hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-sky-300"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+            Schedule Transfer
+          </button>
+
+          <button
+            type="button"
+            disabled={assets.length === 0}
+            onClick={() => openCreateModal("deposit_expense")}
+            title={
+              assets.length === 0
+                ? "Create an asset account first"
+                : "Schedule a recurring deposit or expense"
+            }
             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
           >
             <Plus className="h-3.5 w-3.5" />
-            Schedule Cashflow
+            Schedule Deposit / Expense
           </button>
         </div>
       </div>
@@ -313,19 +450,26 @@ export function CashflowScheduler({
         <div className="space-y-4">
           {/* Filter Controls */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex gap-1.5">
-              {(["all", "deposit", "debit"] as const).map((type) => (
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: "all", label: "All Flows" },
+                  { id: "transfer", label: "Transfers" },
+                  { id: "deposit", label: "Deposits" },
+                  { id: "debit", label: "Expenses" },
+                ] as const
+              ).map((tab) => (
                 <button
-                  key={type}
+                  key={tab.id}
                   type="button"
-                  onClick={() => setFlowFilter(type)}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold capitalize transition ${
-                    flowFilter === type
+                  onClick={() => setFlowFilter(tab.id)}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                    flowFilter === tab.id
                       ? "bg-slate-900 text-white dark:bg-white dark:text-slate-950"
                       : "border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
                   }`}
                 >
-                  {type === "all" ? "All Flows" : `${type}s`}
+                  {tab.label}
                 </button>
               ))}
             </div>
@@ -345,7 +489,7 @@ export function CashflowScheduler({
             <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-700">
               <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
                 {assets.length === 0
-                  ? "Add a checking or savings account above to schedule recurring cashflows."
+                  ? "Add a checking or savings account above to schedule transfers, deposits, or expenses."
                   : "No scheduled cashflows match this filter."}
               </p>
             </div>
@@ -353,10 +497,15 @@ export function CashflowScheduler({
             <div className="divide-y divide-slate-200 dark:divide-slate-800">
               {filteredCashflows.map((cf) => {
                 const account = assetsById.get(cf.asset_account_id);
+                const toAccount =
+                  cf.to_asset_account_id != null
+                    ? assetsById.get(cf.to_asset_account_id)
+                    : undefined;
                 const linkedDebt =
                   cf.linked_debt_id != null ? debtsById.get(cf.linked_debt_id) : undefined;
                 const daysDiff = daysUntilDate(cf.next_date);
                 const isDeposit = cf.flow_type === "deposit";
+                const isTransfer = cf.flow_type === "transfer";
                 const isBusy = executingId === cf.id;
 
                 return (
@@ -369,12 +518,16 @@ export function CashflowScheduler({
                     <div className="flex min-w-0 items-start gap-3">
                       <div
                         className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                          isDeposit
-                            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                            : "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                          isTransfer
+                            ? "bg-sky-500/15 text-sky-600 dark:text-sky-400"
+                            : isDeposit
+                              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                              : "bg-rose-500/15 text-rose-600 dark:text-rose-400"
                         }`}
                       >
-                        {isDeposit ? (
+                        {isTransfer ? (
+                          <ArrowLeftRight className="h-4 w-4" />
+                        ) : isDeposit ? (
                           <ArrowDownLeft className="h-4 w-4" />
                         ) : (
                           <ArrowUpRight className="h-4 w-4" />
@@ -413,18 +566,36 @@ export function CashflowScheduler({
                                 ? " (Today)"
                                 : ""}
                           </span>
-                          {account && (
+
+                          {isTransfer ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+                              <span>{account?.name ?? `Account #${cf.asset_account_id}`}</span>
+                              <ArrowRight className="h-3 w-3 shrink-0" />
+                              <span>
+                                {toAccount
+                                  ? toAccount.name
+                                  : linkedDebt
+                                    ? `${linkedDebt.name} (${DEBT_CATEGORY_LABELS[linkedDebt.category]})`
+                                    : "Missing destination"}
+                              </span>
+                            </span>
+                          ) : (
                             <>
-                              <span>•</span>
-                              <span>{account.name}</span>
+                              {account && (
+                                <>
+                                  <span>•</span>
+                                  <span>{account.name}</span>
+                                </>
+                              )}
+                              {linkedDebt && (
+                                <span className="inline-flex items-center gap-1 rounded bg-sky-500/10 px-1.5 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300">
+                                  <Link2 className="h-3 w-3" />
+                                  {linkedDebt.name}
+                                </span>
+                              )}
                             </>
                           )}
-                          {linkedDebt && (
-                            <span className="inline-flex items-center gap-1 rounded bg-sky-500/10 px-1.5 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300">
-                              <Link2 className="h-3 w-3" />
-                              {linkedDebt.name}
-                            </span>
-                          )}
+
                           {cf.end_date && (
                             <>
                               <span>•</span>
@@ -438,12 +609,14 @@ export function CashflowScheduler({
                     <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
                       <span
                         className={`text-sm font-bold tabular-nums ${
-                          isDeposit
-                            ? "text-emerald-600 dark:text-emerald-400"
-                            : "text-slate-900 dark:text-white"
+                          isTransfer
+                            ? "text-sky-600 dark:text-sky-400"
+                            : isDeposit
+                              ? "text-emerald-600 dark:text-emerald-400"
+                              : "text-slate-900 dark:text-white"
                         }`}
                       >
-                        {isDeposit ? "+" : "-"}
+                        {isTransfer ? "⇄ " : isDeposit ? "+" : "-"}
                         {formatCurrency(cf.amount)}
                       </span>
 
@@ -502,7 +675,7 @@ export function CashflowScheduler({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Immutable record of executed deposits and debits
+              Immutable record of executed transfers, deposits, and expenses
             </p>
             <select
               aria-label="Filter ledger by account"
@@ -527,7 +700,8 @@ export function CashflowScheduler({
                 No ledger entries yet
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Click &ldquo;Post Now&rdquo; on any scheduled cashflow to record a transaction.
+                Click &ldquo;Post Now&rdquo; on any scheduled transfer, deposit, or expense to
+                record a transaction.
               </p>
             </div>
           ) : (
@@ -537,7 +711,7 @@ export function CashflowScheduler({
                   <tr className="border-b border-slate-200 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
                     <th className="pb-2.5 pr-4">Posted Date</th>
                     <th className="pb-2.5 pr-4">Title</th>
-                    <th className="pb-2.5 pr-4">Account</th>
+                    <th className="pb-2.5 pr-4">Account / Flow</th>
                     <th className="pb-2.5 pr-4">Type</th>
                     <th className="pb-2.5 text-right">Amount</th>
                   </tr>
@@ -545,7 +719,27 @@ export function CashflowScheduler({
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {ledger.map((entry) => {
                     const account = assetsById.get(entry.asset_account_id);
+                    const toAccount =
+                      entry.to_asset_account_id != null
+                        ? assetsById.get(entry.to_asset_account_id)
+                        : undefined;
+                    const linkedDebt =
+                      entry.linked_debt_id != null
+                        ? debtsById.get(entry.linked_debt_id)
+                        : undefined;
                     const isDeposit = entry.flow_type === "deposit";
+                    const isTransfer = entry.flow_type === "transfer";
+                    const srcLabel = account ? account.name : `Account #${entry.asset_account_id}`;
+                    const dstLabel = toAccount
+                      ? toAccount.name
+                      : linkedDebt
+                        ? linkedDebt.name
+                        : entry.to_asset_account_id != null
+                          ? `Account #${entry.to_asset_account_id}`
+                          : entry.linked_debt_id != null
+                            ? `Debt #${entry.linked_debt_id}`
+                            : null;
+
                     return (
                       <tr key={entry.id}>
                         <td className="py-3 pr-4 whitespace-nowrap text-xs text-slate-600 dark:text-slate-300">
@@ -555,27 +749,39 @@ export function CashflowScheduler({
                           {entry.title}
                         </td>
                         <td className="py-3 pr-4 text-xs text-slate-600 dark:text-slate-300">
-                          {account ? account.name : `Account #${entry.asset_account_id}`}
+                          {dstLabel ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+                              <span>{srcLabel}</span>
+                              <ArrowRight className="h-3 w-3 shrink-0" />
+                              <span>{dstLabel}</span>
+                            </span>
+                          ) : (
+                            srcLabel
+                          )}
                         </td>
                         <td className="py-3 pr-4">
                           <span
-                            className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold capitalize ${
-                              isDeposit
-                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                                : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                            className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                              isTransfer
+                                ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                                : isDeposit
+                                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                  : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
                             }`}
                           >
-                            {entry.flow_type}
+                            {CASHFLOW_TYPE_LABELS[entry.flow_type]}
                           </span>
                         </td>
                         <td
                           className={`py-3 text-right font-semibold tabular-nums ${
-                            isDeposit
-                              ? "text-emerald-600 dark:text-emerald-400"
-                              : "text-slate-900 dark:text-white"
+                            isTransfer
+                              ? "text-sky-600 dark:text-sky-400"
+                              : isDeposit
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-slate-900 dark:text-white"
                           }`}
                         >
-                          {isDeposit ? "+" : "-"}
+                          {isTransfer ? "⇄ " : isDeposit ? "+" : "-"}
                           {formatCurrency(entry.amount)}
                         </td>
                       </tr>
@@ -588,7 +794,7 @@ export function CashflowScheduler({
         </div>
       )}
 
-      {/* Add / Edit Scheduled Cashflow Modal */}
+      {/* Split Modal: Schedule Transfer vs Schedule Deposit / Expense */}
       {modalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
@@ -597,12 +803,18 @@ export function CashflowScheduler({
           aria-labelledby="cashflow-modal-title"
         >
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="mb-5 flex items-center justify-between">
+            <div className="mb-4 flex items-center justify-between">
               <h3
                 id="cashflow-modal-title"
                 className="text-lg font-semibold text-slate-900 dark:text-white"
               >
-                {editing ? "Edit Scheduled Cashflow" : "Schedule Cashflow"}
+                {editing
+                  ? modalMode === "transfer"
+                    ? "Edit Scheduled Transfer"
+                    : "Edit Deposit / Expense"
+                  : modalMode === "transfer"
+                    ? "Schedule Transfer"
+                    : "Schedule Deposit / Expense"}
               </h3>
               <button
                 type="button"
@@ -614,6 +826,48 @@ export function CashflowScheduler({
               </button>
             </div>
 
+            {/* Mode Switcher Tabs */}
+            <div
+              role="tablist"
+              aria-label="Schedule mode"
+              className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-950"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={modalMode === "transfer"}
+                onClick={() => handleModalModeSwitch("transfer")}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                  modalMode === "transfer"
+                    ? "bg-white text-sky-700 shadow-xs dark:bg-slate-800 dark:text-sky-300"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                }`}
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+                Schedule Transfer
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={modalMode === "deposit_expense"}
+                onClick={() => handleModalModeSwitch("deposit_expense")}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                  modalMode === "deposit_expense"
+                    ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-800 dark:text-emerald-300"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                }`}
+              >
+                <CalendarSync className="h-3.5 w-3.5" />
+                Deposit / Expense
+              </button>
+            </div>
+
+            {errorMsg && (
+              <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+                {errorMsg}
+              </div>
+            )}
+
             <form onSubmit={handleSaveCashflow} className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="sm:col-span-2">
@@ -624,28 +878,125 @@ export function CashflowScheduler({
                     type="text"
                     required
                     maxLength={150}
-                    placeholder="e.g., Paycheck Direct Deposit or Rent"
+                    placeholder={
+                      modalMode === "transfer"
+                        ? "e.g., Monthly Mortgage Payment or HYSA Auto-Save"
+                        : "e.g., Paycheck Direct Deposit or Utility Bill"
+                    }
                     value={form.title}
                     onChange={(e) => setForm({ ...form, title: e.target.value })}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   />
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                    Flow Type
-                  </label>
-                  <select
-                    value={form.flow_type}
-                    onChange={(e) =>
-                      setForm({ ...form, flow_type: e.target.value as CashflowType })
-                    }
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                  >
-                    <option value="deposit">Deposit (+)</option>
-                    <option value="debit">Debit (−)</option>
-                  </select>
-                </div>
+                {modalMode === "transfer" ? (
+                  <>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        From Account
+                      </label>
+                      <select
+                        required
+                        value={form.asset_account_id}
+                        onChange={(e) => handleFromAccountChange(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      >
+                        {assets.map((acc) => (
+                          <option key={acc.id} value={acc.id}>
+                            {acc.name} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
+                            {formatCurrency(acc.balance)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        To Account or Debt / Mortgage
+                      </label>
+                      <select
+                        required
+                        value={form.destination_key}
+                        onChange={(e) => setForm({ ...form, destination_key: e.target.value })}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      >
+                        <option value="">Select destination...</option>
+                        {transferDestinationAssets.length > 0 && (
+                          <optgroup label="Asset Accounts">
+                            {transferDestinationAssets.map((acc) => (
+                              <option key={`asset-${acc.id}`} value={`asset:${acc.id}`}>
+                                {acc.name} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
+                                {formatCurrency(acc.balance)})
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {transferDestinationDebts.length > 0 && (
+                          <optgroup label="Debts & Mortgages">
+                            {transferDestinationDebts.map((debt) => (
+                              <option key={`debt-${debt.id}`} value={`debt:${debt.id}`}>
+                                {debt.name} ({DEBT_CATEGORY_LABELS[debt.category]} •{" "}
+                                {formatCurrency(debt.balance)} bal)
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      {!hasTransferDestinations ? (
+                        <p className="rounded-lg border border-amber-500/30 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                          Add a second asset account (e.g., Savings or Investment) or a Debt /
+                          Mortgage account to create a transfer destination.
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Posting a transfer deducts the source account and atomically credits the
+                          destination account or logs a payment against the linked debt/mortgage.
+                          Transfers between Checking &amp; Savings are net-zero on total liquid
+                          cash.
+                        </p>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Type
+                      </label>
+                      <select
+                        value={form.flow_type}
+                        onChange={(e) =>
+                          setForm({ ...form, flow_type: e.target.value as "deposit" | "debit" })
+                        }
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      >
+                        <option value="deposit">Deposit (Income +)</option>
+                        <option value="debit">Debit (Expense −)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Account
+                      </label>
+                      <select
+                        required
+                        value={form.asset_account_id}
+                        onChange={(e) => setForm({ ...form, asset_account_id: e.target.value })}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      >
+                        {assets.map((acc) => (
+                          <option key={acc.id} value={acc.id}>
+                            {acc.name} ({formatCurrency(acc.balance)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </>
+                )}
 
                 <div>
                   <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -660,24 +1011,6 @@ export function CashflowScheduler({
                     onChange={(e) => setForm({ ...form, amount: e.target.value })}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                    Asset Account
-                  </label>
-                  <select
-                    required
-                    value={form.asset_account_id}
-                    onChange={(e) => setForm({ ...form, asset_account_id: e.target.value })}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                  >
-                    {assets.map((acc) => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.name} ({formatCurrency(acc.balance)})
-                      </option>
-                    ))}
-                  </select>
                 </div>
 
                 <div>
@@ -724,27 +1057,6 @@ export function CashflowScheduler({
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   />
                 </div>
-
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                    Linked Debt Account (Optional)
-                  </label>
-                  <select
-                    value={form.linked_debt_id}
-                    onChange={(e) => setForm({ ...form, linked_debt_id: e.target.value })}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                  >
-                    <option value="">None (Standalone cashflow)</option>
-                    {activeDebts.map((debt) => (
-                      <option key={debt.id} value={debt.id}>
-                        {debt.name} ({formatCurrency(debt.balance)} bal • {formatCurrency(debt.min_payment)} min)
-                      </option>
-                    ))}
-                  </select>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    Linking a debit to a debt account automatically logs a debt payment when posted.
-                  </p>
-                </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
@@ -757,10 +1069,16 @@ export function CashflowScheduler({
                 </button>
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || (modalMode === "transfer" && !hasTransferDestinations)}
                   className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
                 >
-                  {saving ? "Saving..." : editing ? "Save Schedule" : "Create Schedule"}
+                  {saving
+                    ? "Saving..."
+                    : editing
+                      ? "Save Changes"
+                      : modalMode === "transfer"
+                        ? "Create Transfer"
+                        : "Create Schedule"}
                 </button>
               </div>
             </form>
@@ -782,7 +1100,9 @@ export function CashflowScheduler({
                 id="execute-cashflow-title"
                 className="text-lg font-semibold text-slate-900 dark:text-white"
               >
-                Post Cashflow to Ledger
+                {executeTarget.flow_type === "transfer"
+                  ? "Post Transfer to Ledger"
+                  : "Post Cashflow to Ledger"}
               </h3>
               <button
                 type="button"
@@ -798,11 +1118,33 @@ export function CashflowScheduler({
               <p className="font-semibold text-slate-900 dark:text-white">
                 {executeTarget.title}
               </p>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {executeTarget.flow_type === "deposit" ? "Deposit +" : "Debit −"}
-                {formatCurrency(executeTarget.amount)} •{" "}
-                {assetsById.get(executeTarget.asset_account_id)?.name ?? "Asset Account"}
-              </p>
+              {executeTarget.flow_type === "transfer" ? (
+                <div className="mt-1.5 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                  <p className="font-semibold text-sky-600 dark:text-sky-400">
+                    Transfer ⇄ {formatCurrency(executeTarget.amount)}
+                  </p>
+                  <p className="inline-flex items-center gap-1.5">
+                    <span>
+                      {assetsById.get(executeTarget.asset_account_id)?.name ?? "Source Account"}
+                    </span>
+                    <ArrowRight className="h-3 w-3 shrink-0" />
+                    <span>
+                      {executeTarget.to_asset_account_id != null
+                        ? (assetsById.get(executeTarget.to_asset_account_id)?.name ??
+                          "Destination Account")
+                        : executeTarget.linked_debt_id != null
+                          ? (debtsById.get(executeTarget.linked_debt_id)?.name ?? "Linked Debt")
+                          : "Destination"}
+                    </span>
+                  </p>
+                </div>
+              ) : (
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {executeTarget.flow_type === "deposit" ? "Deposit +" : "Expense −"}
+                  {formatCurrency(executeTarget.amount)} •{" "}
+                  {assetsById.get(executeTarget.asset_account_id)?.name ?? "Asset Account"}
+                </p>
+              )}
             </div>
 
             <div className="mb-5">
@@ -836,7 +1178,7 @@ export function CashflowScheduler({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
               >
                 <Play className="h-3.5 w-3.5" />
-                {executingId === executeTarget.id ? "Posting..." : "Post & Update Balance"}
+                {executingId === executeTarget.id ? "Posting..." : "Post & Update Balances"}
               </button>
             </div>
           </div>

@@ -10,6 +10,7 @@ from app.schemas.cashflow import (
     AssetAccountResponse,
     AssetAccountUpdate,
     AssetBalanceUpdate,
+    validate_asset_subtype,
 )
 from app.schemas.common import AssetAccountType, AssetSubtype, MessageResponse
 
@@ -57,7 +58,7 @@ def create_asset(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> AssetAccountResponse:
-    """Create a manual-entry checking, savings, or investment account."""
+    """Create a manual-entry checking, savings, investment, or property account."""
     asset = AssetAccount(
         user_id=current_user.id,
         name=payload.name,
@@ -110,15 +111,20 @@ def update_asset(
         new_subtype_str = (
             raw_subtype.value if isinstance(raw_subtype, AssetSubtype) else raw_subtype
         )
-        if new_subtype_str is not None and new_type_str != AssetAccountType.investment.value:
+        try:
+            validate_asset_subtype(new_type_str, new_subtype_str)
+        except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="subtype is only valid when account_type is 'investment'",
-            )
+                detail=str(exc),
+            ) from exc
         asset.subtype = new_subtype_str
-    elif new_type_str != AssetAccountType.investment.value:
-        # Auto-clear investment subtype when changing account_type to checking/savings.
-        asset.subtype = None
+    elif asset.subtype is not None:
+        # Auto-clear incompatible subtype when changing account_type.
+        try:
+            validate_asset_subtype(new_type_str, asset.subtype)
+        except ValueError:
+            asset.subtype = None
 
     if "name" in updates:
         asset.name = updates["name"]
