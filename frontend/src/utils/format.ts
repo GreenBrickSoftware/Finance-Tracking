@@ -108,6 +108,7 @@ export const DEBT_CATEGORY_LABELS: Record<DebtCategory, string> = {
   auto_loan: "Auto Loan",
   student_loan: "Student Loan",
   line_of_credit: "Line of Credit",
+  mortgage: "Mortgage",
 };
 
 export const DEBT_CATEGORIES: DebtCategory[] = [
@@ -116,12 +117,14 @@ export const DEBT_CATEGORIES: DebtCategory[] = [
   "auto_loan",
   "student_loan",
   "line_of_credit",
+  "mortgage",
 ];
 
 export const ASSET_TYPE_LABELS: Record<AssetAccountType, string> = {
   checking: "Checking",
   savings: "Savings",
   investment: "Investment",
+  property: "Property",
 };
 
 export const ASSET_SUBTYPE_LABELS: Record<AssetSubtype, string> = {
@@ -129,9 +132,14 @@ export const ASSET_SUBTYPE_LABELS: Record<AssetSubtype, string> = {
   ira: "Traditional IRA",
   roth_ira: "Roth IRA",
   brokerage: "Brokerage",
+  primary_home: "Primary Home",
+  rental_property: "Rental Property",
+  real_estate: "Real Estate",
 };
 
-export const ASSET_SUBTYPES: AssetSubtype[] = ["401k", "ira", "roth_ira", "brokerage"];
+export const INVESTMENT_SUBTYPES: AssetSubtype[] = ["401k", "ira", "roth_ira", "brokerage"];
+export const PROPERTY_SUBTYPES: AssetSubtype[] = ["primary_home", "rental_property", "real_estate"];
+export const ASSET_SUBTYPES: AssetSubtype[] = [...INVESTMENT_SUBTYPES, ...PROPERTY_SUBTYPES];
 
 export const CASHFLOW_FREQUENCY_LABELS: Record<CashflowFrequency, string> = {
   one_time: "One-Time",
@@ -155,7 +163,8 @@ export const CASHFLOW_FREQUENCIES: CashflowFrequency[] = [
 
 export const CASHFLOW_TYPE_LABELS: Record<CashflowType, string> = {
   deposit: "Deposit",
-  debit: "Debit",
+  debit: "Expense",
+  transfer: "Transfer",
 };
 
 export function ordinalDay(day: number): string {
@@ -198,6 +207,7 @@ export function buildUpcomingObligations(
         flow_type: cf.flow_type,
         scheduled_cashflow_id: cf.id,
         asset_account_id: cf.asset_account_id,
+        to_asset_account_id: cf.to_asset_account_id,
         linked_debt_id: cf.linked_debt_id,
       });
     }
@@ -227,10 +237,12 @@ export function computeAssetTotals(assets: AssetAccountResponse[]) {
   let checking = 0;
   let savings = 0;
   let investments = 0;
+  let property = 0;
   for (const acc of assets) {
     if (acc.account_type === "checking") checking += acc.balance;
     else if (acc.account_type === "savings") savings += acc.balance;
     else if (acc.account_type === "investment") investments += acc.balance;
+    else if (acc.account_type === "property") property += acc.balance;
   }
   const liquidCash = checking + savings;
   return {
@@ -238,6 +250,7 @@ export function computeAssetTotals(assets: AssetAccountResponse[]) {
     savings,
     liquidCash,
     investments,
-    totalAssets: liquidCash + investments,
+    property,
+    totalAssets: liquidCash + investments + property,
   };
 }

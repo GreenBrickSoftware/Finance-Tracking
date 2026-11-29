@@ -46,12 +46,14 @@ class DebtCategory(StrEnum):
     auto_loan = "auto_loan"
     student_loan = "student_loan"
     line_of_credit = "line_of_credit"
+    mortgage = "mortgage"
 
 
 class AssetAccountType(StrEnum):
     checking = "checking"
     savings = "savings"
     investment = "investment"
+    property = "property"
 
 
 class AssetSubtype(StrEnum):
@@ -59,11 +61,33 @@ class AssetSubtype(StrEnum):
     ira = "ira"
     roth_ira = "roth_ira"
     brokerage = "brokerage"
+    primary_home = "primary_home"
+    rental_property = "rental_property"
+    real_estate = "real_estate"
+
+
+INVESTMENT_SUBTYPES: frozenset[AssetSubtype] = frozenset(
+    {
+        AssetSubtype.retirement_401k,
+        AssetSubtype.ira,
+        AssetSubtype.roth_ira,
+        AssetSubtype.brokerage,
+    }
+)
+
+PROPERTY_SUBTYPES: frozenset[AssetSubtype] = frozenset(
+    {
+        AssetSubtype.primary_home,
+        AssetSubtype.rental_property,
+        AssetSubtype.real_estate,
+    }
+)
 
 
 class CashflowType(StrEnum):
     deposit = "deposit"
     debit = "debit"
+    transfer = "transfer"
 
 
 class CashflowFrequency(StrEnum):

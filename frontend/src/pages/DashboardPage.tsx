@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   CreditCard,
+  Home,
   Landmark,
   LineChart,
   RefreshCw,
@@ -96,6 +97,10 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
     () => assets.filter((a) => a.account_type === "checking" || a.account_type === "savings"),
     [assets]
   );
+  const propertyAccounts = useMemo(
+    () => assets.filter((a) => a.account_type === "property"),
+    [assets]
+  );
   const assetsById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const debtsById = useMemo(() => new Map(debts.map((d) => [d.id, d])), [debts]);
 
@@ -115,10 +120,18 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
     return buildUpcomingObligations(cashflows, debts, 14);
   }, [summary, cashflows, debts]);
 
-  const netWorth = summary?.net_worth ?? assetTotals.totalAssets - debts.reduce((s, d) => s + d.balance, 0);
-  const liquidCash = summary?.liquid_cash ?? assetTotals.liquidCash;
-  const investments = summary?.investments ?? assetTotals.investments;
+  const liquidCash = summary?.liquid_assets ?? summary?.liquid_cash ?? assetTotals.liquidCash;
+  const investments = summary?.investment_assets ?? summary?.investments ?? assetTotals.investments;
+  const propertyTotal = summary?.property_total ?? assetTotals.property;
+  const mortgageDebt =
+    summary?.mortgage_debt ??
+    debts
+      .filter((d) => d.is_active && d.category === "mortgage")
+      .reduce((s, d) => s + d.balance, 0);
+  const homeEquity = summary?.home_equity ?? propertyTotal - mortgageDebt;
+  const totalAssets = summary?.total_assets ?? liquidCash + investments + propertyTotal;
   const totalDebt = summary?.total_debt ?? debts.reduce((s, d) => s + d.balance, 0);
+  const netWorth = summary?.net_worth ?? totalAssets - totalDebt;
 
   async function handleRefreshAll() {
     setStatusMsg(null);
@@ -130,7 +143,8 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const ledgerEntry = await api.executeCashflow(cashflowId);
+      const result = await api.executeCashflow(cashflowId);
+      const ledgerEntry = result.ledger_entry;
       setStatusMsg(
         `Posted "${ledgerEntry.title}" (${formatCurrency(ledgerEntry.amount)}) to your ledger.`
       );
@@ -150,8 +164,8 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
             Executive Dashboard
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Real-time snapshot of your net worth, liquid cash, investments, debt, and 90-day
-            cashflow runway.
+            Real-time snapshot of your net worth, liquid cash, investments, property value, debt,
+            and 90-day cashflow runway.
           </p>
         </div>
 
@@ -177,8 +191,8 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
         </div>
       )}
 
-      {/* 4 Primary KPI Cards */}
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Financial KPIs">
+      {/* 5 Primary KPI Cards */}
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5" aria-label="Financial KPIs">
         {/* Net Worth */}
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
@@ -199,7 +213,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
             {loading ? "—" : formatCurrency(netWorth)}
           </p>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-            Assets ({formatCurrency(liquidCash + investments)}) − Debt ({formatCurrency(totalDebt)})
+            Assets ({formatCurrency(totalAssets)}) − Debt ({formatCurrency(totalDebt)})
           </p>
         </div>
 
@@ -242,6 +256,46 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
             401(k), IRA, Roth IRA &amp; Brokerage
           </p>
+        </div>
+
+        {/* Property Value */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Property Value
+            </span>
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400">
+              <Home className="h-4 w-4" />
+            </div>
+          </div>
+          <p className="mt-3 text-2xl font-bold tracking-tight text-slate-900 tabular-nums dark:text-white">
+            {loading ? "—" : formatCurrency(propertyTotal)}
+          </p>
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-xs text-slate-500 dark:text-slate-400">
+            {propertyTotal > 0 || mortgageDebt > 0 ? (
+              <span>
+                Equity{" "}
+                <span
+                  className={`font-medium ${
+                    homeEquity >= 0
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-rose-600 dark:text-rose-400"
+                  }`}
+                >
+                  {formatCurrency(homeEquity)}
+                </span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onNavigate("banking")}
+                className="inline-flex items-center gap-1 font-medium text-amber-600 hover:underline dark:text-amber-400"
+              >
+                Add Home / Property ({propertyAccounts.length})
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Total Debt */}

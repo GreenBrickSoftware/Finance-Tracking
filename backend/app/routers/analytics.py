@@ -308,7 +308,7 @@ def get_dashboard_summary(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DashboardSummaryResponse:
-    """Return Net Worth ((Checking + Savings) + Investments - Total Debt), 14-day obligations, and KPIs."""
+    """Return Net Worth ((Checking + Savings) + Investments + Property - Total Debt), 14-day obligations, and KPIs."""
     assets = list(
         db.scalars(
             select(AssetAccount)

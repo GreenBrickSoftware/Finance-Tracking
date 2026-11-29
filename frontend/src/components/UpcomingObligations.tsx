@@ -1,5 +1,7 @@
 import {
   ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowRight,
   ArrowUpRight,
   CalendarClock,
   CreditCard,
@@ -40,7 +42,7 @@ export function UpcomingObligations({
             </h2>
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Scheduled deposits, debits, and unlinked debt due dates
+            Scheduled transfers, deposits, expenses, and unlinked debt due dates
           </p>
         </div>
         <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
@@ -65,6 +67,10 @@ export function UpcomingObligations({
             const isToday = daysDiff === 0;
             const account =
               item.asset_account_id != null ? assetsById.get(item.asset_account_id) : undefined;
+            const toAccount =
+              item.to_asset_account_id != null
+                ? assetsById.get(item.to_asset_account_id)
+                : undefined;
             const debt =
               item.debt_account_id != null
                 ? debtsById.get(item.debt_account_id)
@@ -73,6 +79,7 @@ export function UpcomingObligations({
                   : undefined;
 
             const isDeposit = item.flow_type === "deposit";
+            const isTransfer = item.flow_type === "transfer";
             const isBusy = executingId === item.id;
 
             return (
@@ -82,13 +89,17 @@ export function UpcomingObligations({
                     className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
                       item.source === "debt_due_date"
                         ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                        : isDeposit
-                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                          : "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                        : isTransfer
+                          ? "bg-sky-500/15 text-sky-600 dark:text-sky-400"
+                          : isDeposit
+                            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                            : "bg-rose-500/15 text-rose-600 dark:text-rose-400"
                     }`}
                   >
                     {item.source === "debt_due_date" ? (
                       <CreditCard className="h-4 w-4" />
+                    ) : isTransfer ? (
+                      <ArrowLeftRight className="h-4 w-4" />
                     ) : isDeposit ? (
                       <ArrowDownLeft className="h-4 w-4" />
                     ) : (
@@ -117,21 +128,31 @@ export function UpcomingObligations({
                             ? " (Today)"
                             : ` (in ${daysDiff}d)`}
                       </span>
-                      {account && (
-                        <>
-                          <span>•</span>
+                      {isTransfer && account && (toAccount || debt) ? (
+                        <span className="inline-flex items-center gap-1 rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
                           <span className="truncate">{account.name}</span>
+                          <ArrowRight className="h-2.5 w-2.5 shrink-0" />
+                          <span className="truncate">{toAccount?.name ?? debt?.name}</span>
+                        </span>
+                      ) : (
+                        <>
+                          {account && (
+                            <>
+                              <span>•</span>
+                              <span className="truncate">{account.name}</span>
+                            </>
+                          )}
+                          {item.source === "debt_due_date" && (
+                            <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                              Unlinked Debt
+                            </span>
+                          )}
+                          {item.source === "scheduled_cashflow" && debt && (
+                            <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                              Linked: {debt.name}
+                            </span>
+                          )}
                         </>
-                      )}
-                      {item.source === "debt_due_date" && (
-                        <span className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-                          Unlinked Debt
-                        </span>
-                      )}
-                      {item.source === "scheduled_cashflow" && debt && (
-                        <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
-                          Linked: {debt.name}
-                        </span>
                       )}
                     </div>
                   </div>
@@ -140,12 +161,14 @@ export function UpcomingObligations({
                 <div className="flex shrink-0 items-center gap-2.5">
                   <span
                     className={`text-sm font-semibold tabular-nums ${
-                      isDeposit
-                        ? "text-emerald-600 dark:text-emerald-400"
-                        : "text-slate-900 dark:text-white"
+                      isTransfer
+                        ? "text-sky-600 dark:text-sky-400"
+                        : isDeposit
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-slate-900 dark:text-white"
                     }`}
                   >
-                    {isDeposit ? "+" : "-"}
+                    {isTransfer ? "⇄ " : isDeposit ? "+" : "-"}
                     {formatCurrency(item.amount)}
                   </span>
 

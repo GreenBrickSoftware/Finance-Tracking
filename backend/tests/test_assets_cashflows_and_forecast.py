@@ -698,3 +698,444 @@ def test_forecast_no_double_counting_different_due_day_and_inactive_link_fallbac
     assert pts_after["2026-12-10"]["delta"] == 0.00
     assert pts_after["2026-12-20"]["delta"] == -250.00
     assert small_unlinked["id"] > 0
+
+
+def test_property_assets_mortgage_net_worth_and_home_equity(client: TestClient) -> None:
+    _register(client, "homeowner", "homeowner@example.com")
+
+    # Reject incompatible subtypes with zero DB side effects
+    assert (
+        client.post(
+            "/api/assets",
+            json={"name": "Bad Prop", "account_type": "property", "subtype": "401k", "balance": 300000},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/assets",
+            json={
+                "name": "Bad Inv",
+                "account_type": "investment",
+                "subtype": "primary_home",
+                "balance": 10000,
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/assets",
+            json={
+                "name": "Bad Check",
+                "account_type": "checking",
+                "subtype": "real_estate",
+                "balance": 1000,
+            },
+        ).status_code
+        == 422
+    )
+    assert client.get("/api/assets").json() == []
+
+    # Create Checking ($5,000), Savings ($10,000), Investment ($50,000), and Property assets ($400,000 + $150,000)
+    client.post("/api/assets", json={"name": "Checking", "account_type": "checking", "balance": 5000.00})
+    client.post("/api/assets", json={"name": "Savings", "account_type": "savings", "balance": 10000.00})
+    client.post(
+        "/api/assets",
+        json={"name": "401k", "account_type": "investment", "subtype": "401k", "balance": 50000.00},
+    )
+    home = client.post(
+        "/api/assets",
+        json={
+            "name": "Primary Residence",
+            "account_type": "property",
+            "subtype": "primary_home",
+            "balance": 400000.00,
+        },
+    )
+    assert home.status_code == 201
+    home_data = home.json()
+    assert home_data["account_type"] == "property"
+    assert home_data["subtype"] == "primary_home"
+
+    rental = client.post(
+        "/api/assets",
+        json={
+            "name": "Duplex Rental",
+            "account_type": "property",
+            "subtype": "rental_property",
+            "balance": 150000.00,
+        },
+    )
+    assert rental.status_code == 201
+
+    # Inline value edit on property works via PATCH /api/assets/{id}
+    patched = client.patch(f"/api/assets/{home_data['id']}", json={"balance": 420000.00})
+    assert patched.status_code == 200
+    assert patched.json()["balance"] == 420000.00
+
+    # Add a Mortgage ($300,000) and a Credit Card ($5,000)
+    mortgage = client.post(
+        "/api/debts",
+        json={
+            "name": "Primary Mortgage",
+            "category": "mortgage",
+            "balance": 300000.00,
+            "apr": 6.25,
+            "min_payment": 2100.00,
+            "due_day": 1,
+        },
+    )
+    assert mortgage.status_code == 201
+    assert mortgage.json()["category"] == "mortgage"
+
+    client.post(
+        "/api/debts",
+        json={
+            "name": "Sapphire Card",
+            "category": "credit_card",
+            "balance": 5000.00,
+            "apr": 21.99,
+            "min_payment": 150.00,
+            "due_day": 15,
+            "credit_limit": 20000.00,
+        },
+    )
+
+    # Verify Dashboard Summary Net Worth math:
+    # Liquid = 15,000 | Investments = 50,000 | Property = 420,000 + 150,000 = 570,000
+    # Total Assets = 635,000 | Total Debt = 305,000 | Mortgage Debt = 300,000
+    # Home Equity = 570,000 - 300,000 = 270,000 | Net Worth = 635,000 - 305,000 = 330,000
+    dash = client.get("/api/analytics/dashboard").json()
+    assert dash["liquid_assets"] == 15000.00
+    assert dash["investment_assets"] == 50000.00
+    assert dash["property_total"] == 570000.00
+    assert dash["mortgage_debt"] == 300000.00
+    assert dash["home_equity"] == 270000.00
+    assert dash["total_assets"] == 635000.00
+    assert dash["total_debt"] == 305000.00
+    assert dash["net_worth"] == 330000.00
+
+    # Verify liquid cashflow forecast strictly uses Checking + Savings ($15,000), NOT property/investments!
+    fc = client.get("/api/analytics/cashflow-forecast?days=30&start_date=2026-12-02").json()
+    assert fc["starting_liquid_balance"] == 15000.00
+
+    # Verify payoff simulation includes mortgage cleanly
+    sim = client.post(
+        "/api/analytics/payoff-simulation",
+        json={"strategy": "avalanche", "extra_monthly_payment": 500.00},
+    )
+    assert sim.status_code == 200
+    assert len(sim.json()["avalanche"]["accounts"]) == 2
+
+
+def test_transfer_validation_execute_asset_to_asset_and_asset_to_debt(client: TestClient) -> None:
+    _register(client, "xfer_user", "xfer_user@example.com")
+
+    checking = client.post(
+        "/api/assets",
+        json={"name": "Checking", "account_type": "checking", "balance": 5000.00},
+    ).json()
+    savings = client.post(
+        "/api/assets",
+        json={"name": "Savings", "account_type": "savings", "balance": 2000.00},
+    ).json()
+    mortgage = client.post(
+        "/api/debts",
+        json={
+            "name": "Home Mortgage",
+            "category": "mortgage",
+            "balance": 1500.00,
+            "apr": 6.0,
+            "min_payment": 1500.00,
+            "due_day": 1,
+        },
+    ).json()
+
+    # Refusals with zero DB side effects:
+    # 1. Transfer missing both destination asset and linked debt -> 422
+    assert (
+        client.post(
+            "/api/cashflows",
+            json={
+                "asset_account_id": checking["id"],
+                "title": "No Target",
+                "flow_type": "transfer",
+                "amount": 100.00,
+                "frequency": "monthly",
+                "next_date": "2026-12-01",
+            },
+        ).status_code
+        == 422
+    )
+    # 2. Transfer specifying BOTH destination asset and linked debt -> 422
+    assert (
+        client.post(
+            "/api/cashflows",
+            json={
+                "asset_account_id": checking["id"],
+                "to_asset_account_id": savings["id"],
+                "linked_debt_id": mortgage["id"],
+                "title": "Both Targets",
+                "flow_type": "transfer",
+                "amount": 100.00,
+                "frequency": "monthly",
+                "next_date": "2026-12-01",
+            },
+        ).status_code
+        == 422
+    )
+    # 3. Transfer to same source account -> 422
+    assert (
+        client.post(
+            "/api/cashflows",
+            json={
+                "asset_account_id": checking["id"],
+                "to_asset_account_id": checking["id"],
+                "title": "Self Transfer",
+                "flow_type": "transfer",
+                "amount": 100.00,
+                "frequency": "monthly",
+                "next_date": "2026-12-01",
+            },
+        ).status_code
+        == 422
+    )
+    # 4. Non-transfer with to_asset_account_id -> 422
+    assert (
+        client.post(
+            "/api/cashflows",
+            json={
+                "asset_account_id": checking["id"],
+                "to_asset_account_id": savings["id"],
+                "title": "Debit with dest",
+                "flow_type": "debit",
+                "amount": 100.00,
+                "frequency": "monthly",
+                "next_date": "2026-12-01",
+            },
+        ).status_code
+        == 422
+    )
+    assert client.get("/api/cashflows").json() == []
+
+    # A. Asset -> Asset Transfer (Checking -> Savings, $500 monthly)
+    a2a = client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "to_asset_account_id": savings["id"],
+            "title": "Savings Auto-Transfer",
+            "flow_type": "transfer",
+            "amount": 500.00,
+            "frequency": "monthly",
+            "next_date": "2026-12-05",
+        },
+    )
+    assert a2a.status_code == 201
+    a2a_id = a2a.json()["id"]
+
+    exec_a2a = client.post(
+        f"/api/cashflows/{a2a_id}/execute",
+        json={"posted_date": "2026-12-05"},
+    )
+    assert exec_a2a.status_code == 200
+    a2a_res = exec_a2a.json()
+    assert a2a_res["asset_account"]["balance"] == 4500.00
+    assert a2a_res["destination_asset_account"]["id"] == savings["id"]
+    assert a2a_res["destination_asset_account"]["balance"] == 2500.00
+    assert a2a_res["ledger_entry"]["flow_type"] == "transfer"
+    assert a2a_res["ledger_entry"]["to_asset_account_id"] == savings["id"]
+    assert a2a_res["ledger_entry"]["linked_debt_id"] is None
+    assert a2a_res["scheduled_cashflow"]["next_date"] == "2027-01-05"
+    assert a2a_res["scheduled_cashflow"]["is_active"] is True
+
+    # Filtering ledger by destination account (Savings) includes incoming transfer!
+    savings_ledger = client.get(f"/api/cashflows/ledger?asset_account_id={savings['id']}").json()
+    assert len(savings_ledger) == 1
+    assert savings_ledger[0]["to_asset_account_id"] == savings["id"]
+
+    # B. Asset -> Debt/Mortgage Transfer (Checking -> Mortgage, $1600 one_time overpayment)
+    # Deducts Checking (4500 - 1600 = 2900), floors Mortgage at 0.00 & deactivates it,
+    # inserts DebtPayment ($1600), logs CashflowLedger with linked_debt_id, deactivates one_time schedule!
+    a2d = client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "linked_debt_id": mortgage["id"],
+            "title": "Final Mortgage Payoff",
+            "flow_type": "transfer",
+            "amount": 1600.00,
+            "frequency": "one_time",
+            "next_date": "2026-12-10",
+        },
+    )
+    assert a2d.status_code == 201
+    a2d_id = a2d.json()["id"]
+
+    exec_a2d = client.post(
+        f"/api/cashflows/{a2d_id}/execute",
+        json={"posted_date": "2026-12-10"},
+    )
+    assert exec_a2d.status_code == 200
+    a2d_res = exec_a2d.json()
+    assert a2d_res["asset_account"]["balance"] == 2900.00
+    assert a2d_res["destination_asset_account"] is None
+    assert a2d_res["debt_account"]["id"] == mortgage["id"]
+    assert a2d_res["debt_account"]["balance"] == 0.00
+    assert a2d_res["debt_account"]["is_active"] is False
+    assert a2d_res["debt_payment"]["amount"] == 1600.00
+    assert a2d_res["debt_payment"]["debt_account_id"] == mortgage["id"]
+    assert a2d_res["ledger_entry"]["flow_type"] == "transfer"
+    assert a2d_res["ledger_entry"]["linked_debt_id"] == mortgage["id"]
+    assert a2d_res["scheduled_cashflow"]["is_active"] is False
+
+    # Verify payment persisted on debt payments endpoint
+    payments = client.get(f"/api/debts/{mortgage['id']}/payments").json()
+    assert len(payments) == 1
+    assert payments[0]["amount"] == 1600.00
+
+    # C. Deleting destination asset sets to_asset_account_id=NULL; executing orphaned transfer fails cleanly (400)
+    assert client.delete(f"/api/assets/{savings['id']}").status_code == 200
+    orphan = client.get(f"/api/cashflows/{a2a_id}").json()
+    assert orphan["to_asset_account_id"] is None
+    assert client.post(f"/api/cashflows/{a2a_id}/execute").status_code == 400
+    assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 2900.00
+
+
+def test_forecast_transfer_handling_liquid_vs_investment_and_debt(client: TestClient) -> None:
+    _register(client, "fc_xfer", "fc_xfer@example.com")
+
+    checking = client.post(
+        "/api/assets",
+        json={"name": "Checking", "account_type": "checking", "balance": 4000.00},
+    ).json()
+    savings = client.post(
+        "/api/assets",
+        json={"name": "Savings", "account_type": "savings", "balance": 1000.00},
+    ).json()
+    brokerage = client.post(
+        "/api/assets",
+        json={"name": "Brokerage", "account_type": "investment", "subtype": "brokerage", "balance": 10000.00},
+    ).json()
+    mortgage = client.post(
+        "/api/debts",
+        json={
+            "name": "Primary Mortgage",
+            "category": "mortgage",
+            "balance": 250000.00,
+            "apr": 6.0,
+            "min_payment": 1800.00,
+            "due_day": 15,
+        },
+    ).json()
+
+    # 1. Internal Liquid Transfer: Checking -> Savings ($600 on Dec 5)
+    #    - Aggregate liquid cash: NET ZERO ($0.00 delta)
+    #    - Checking-only filter: -$600
+    #    - Savings-only filter: +$600
+    client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "to_asset_account_id": savings["id"],
+            "title": "Move to Savings",
+            "flow_type": "transfer",
+            "amount": 600.00,
+            "frequency": "monthly",
+            "next_date": "2026-12-05",
+        },
+    )
+
+    # 2. Liquid -> Investment Transfer: Checking -> Brokerage ($400 on Dec 10)
+    #    - Aggregate liquid cash: -$400
+    client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "to_asset_account_id": brokerage["id"],
+            "title": "Monthly Brokerage Contribution",
+            "flow_type": "transfer",
+            "amount": 400.00,
+            "frequency": "monthly",
+            "next_date": "2026-12-10",
+        },
+    )
+
+    # 3. Liquid -> Linked Debt Transfer: Checking -> Primary Mortgage ($1,800 on Dec 12)
+    #    - Aggregate liquid cash: -$1,800 on Dec 12, and $0.00 on Dec 15 (NO double-counting of due_day!)
+    client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "linked_debt_id": mortgage["id"],
+            "title": "Mortgage Autopay Transfer",
+            "flow_type": "transfer",
+            "amount": 1800.00,
+            "frequency": "monthly",
+            "next_date": "2026-12-12",
+        },
+    )
+
+    # Aggregate 30-day forecast: starting liquid = 4000 + 1000 = 5000
+    fc_agg = client.get("/api/analytics/cashflow-forecast?days=30&start_date=2026-12-01").json()
+    assert fc_agg["starting_liquid_balance"] == 5000.00
+    agg_pts = {p["projection_date"]: p for p in fc_agg["points"]}
+
+    # Dec 5: internal checking -> savings is net-zero!
+    assert agg_pts["2026-12-05"]["delta"] == 0.00
+    assert agg_pts["2026-12-05"]["projected_balance"] == 5000.00
+
+    # Dec 10: checking -> brokerage reduces liquid cash by $400 -> 4600
+    assert agg_pts["2026-12-10"]["delta"] == -400.00
+    assert agg_pts["2026-12-10"]["projected_balance"] == 4600.00
+
+    # Dec 12: checking -> mortgage reduces liquid cash by $1800 -> 2800
+    assert agg_pts["2026-12-12"]["delta"] == -1800.00
+    assert agg_pts["2026-12-12"]["projected_balance"] == 2800.00
+
+    # Dec 15: mortgage due_day MUST NOT be double-counted!
+    assert agg_pts["2026-12-15"]["delta"] == 0.00
+    assert agg_pts["2026-12-15"]["events"] == []
+    assert agg_pts["2026-12-15"]["projected_balance"] == 2800.00
+
+    # Per-account filter: Checking reflects -$600 (Dec 5), -$400 (Dec 10), -$1800 (Dec 12) -> 4000 - 2800 = 1200
+    fc_chk = client.get(
+        f"/api/analytics/cashflow-forecast?days=30&start_date=2026-12-01&asset_account_id={checking['id']}"
+    ).json()
+    chk_pts = {p["projection_date"]: p for p in fc_chk["points"]}
+    assert chk_pts["2026-12-05"]["delta"] == -600.00
+    assert chk_pts["2026-12-05"]["projected_balance"] == 3400.00
+    assert chk_pts["2026-12-10"]["projected_balance"] == 3000.00
+    assert chk_pts["2026-12-12"]["projected_balance"] == 1200.00
+
+    # Per-account filter: Savings reflects +$600 incoming transfer on Dec 5 -> 1000 + 600 = 1600
+    fc_sav = client.get(
+        f"/api/analytics/cashflow-forecast?days=30&start_date=2026-12-01&asset_account_id={savings['id']}"
+    ).json()
+    sav_pts = {p["projection_date"]: p for p in fc_sav["points"]}
+    assert sav_pts["2026-12-05"]["delta"] == 600.00
+    assert sav_pts["2026-12-05"]["projected_balance"] == 1600.00
+
+    # Cross-tenant refusal on to_asset_account_id
+    client.post("/api/auth/logout")
+    _register(client, "fc_xfer_other", "fc_xfer_other@example.com")
+    other_chk = client.post(
+        "/api/assets",
+        json={"name": "Other Checking", "account_type": "checking", "balance": 1000.00},
+    ).json()
+    assert (
+        client.post(
+            "/api/cashflows",
+            json={
+                "asset_account_id": other_chk["id"],
+                "to_asset_account_id": savings["id"],
+                "title": "Cross-tenant transfer",
+                "flow_type": "transfer",
+                "amount": 50.00,
+                "frequency": "one_time",
+                "next_date": "2026-12-05",
+            },
+        ).status_code
+        == 404
+    )
