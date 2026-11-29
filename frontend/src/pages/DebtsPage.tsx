@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  BarChart3,
   Calculator,
   Calendar,
   Check,
@@ -15,12 +16,14 @@ import {
 import { ApiError, api } from "../api/client";
 import { LogPaymentModal } from "../components/LogPaymentModal";
 import { PayoffSimulator } from "../components/PayoffSimulator";
+import { PlanVsActualPanel } from "../components/PlanVsActualPanel";
 import type {
   DebtAccountCreate,
   DebtAccountResponse,
   DebtCategory,
   DebtPaymentResponse,
   DebtSummaryResponse,
+  PayoffPlanResponse,
 } from "../types/api";
 import {
   DEBT_CATEGORIES,
@@ -31,7 +34,7 @@ import {
   ordinalDay,
 } from "../utils/format";
 
-type DebtsTab = "accounts" | "simulator";
+type DebtsTab = "accounts" | "simulator" | "plan_vs_actual";
 
 interface DebtFormState {
   name: string;
@@ -59,6 +62,8 @@ export function DebtsPage() {
   const [tab, setTab] = useState<DebtsTab>("accounts");
   const [debts, setDebts] = useState<DebtAccountResponse[]>([]);
   const [summary, setSummary] = useState<DebtSummaryResponse | null>(null);
+  const [savedPlan, setSavedPlan] = useState<PayoffPlanResponse | null>(null);
+  const [comparisonRefreshKey, setComparisonRefreshKey] = useState(0);
   const [includeInactive, setIncludeInactive] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<DebtCategory | "all">("all");
   const [loading, setLoading] = useState(true);
@@ -88,12 +93,15 @@ export function DebtsPage() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [list, sum] = await Promise.all([
+      const [list, sum, plan] = await Promise.all([
         api.listDebts(includeInactive),
         api.getDebtSummary().catch(() => null),
+        api.getPayoffPlan().catch(() => null),
       ]);
       setDebts(list);
       setSummary(sum);
+      setSavedPlan(plan);
+      setComparisonRefreshKey((prev) => prev + 1);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to load debt accounts.");
     } finally {
@@ -128,7 +136,8 @@ export function DebtsPage() {
 
     return {
       totalBalance: summary?.total_debt ?? totalBalance,
-      totalMinPayment: summary?.total_min_monthly_payment ?? totalMinPayment,
+      totalMinPayment:
+        summary?.total_monthly_minimums ?? summary?.total_min_monthly_payment ?? totalMinPayment,
       weightedApr: summary?.weighted_avg_apr ?? weightedApr,
       activeCount: summary?.active_debt_count ?? activeDebts.length,
       utilization: summary?.credit_utilization_pct ?? utilization,
@@ -331,11 +340,11 @@ export function DebtsPage() {
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Debts &amp; Payoff Simulator
+            Debts &amp; Payoff Planner
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Track balances, APRs, credit utilization, payment history, and Snowball vs. Avalanche
-            forecasts.
+            Track balances, APRs, payment history, goal-date payoff plans, and plan-vs-actual
+            progress.
           </p>
         </div>
 
@@ -370,7 +379,27 @@ export function DebtsPage() {
               }`}
             >
               <Calculator className="h-4 w-4" />
-              Payoff Simulator
+              Payoff Planner
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "plan_vs_actual"}
+              onClick={() => setTab("plan_vs_actual")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${
+                tab === "plan_vs_actual"
+                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+              }`}
+            >
+              <BarChart3 className="h-4 w-4" />
+              Plan vs. Actual
+              {savedPlan && (
+                <span
+                  aria-label="Active plan saved"
+                  className="h-2 w-2 rounded-full bg-emerald-500"
+                />
+              )}
             </button>
           </div>
 
@@ -448,7 +477,25 @@ export function DebtsPage() {
       </section>
 
       {tab === "simulator" ? (
-        <PayoffSimulator activeDebts={activeDebts} />
+        <PayoffSimulator
+          activeDebts={activeDebts}
+          savedPlan={savedPlan}
+          onPlanSaved={(plan) => {
+            setSavedPlan(plan);
+            setComparisonRefreshKey((prev) => prev + 1);
+          }}
+          onViewComparison={() => setTab("plan_vs_actual")}
+        />
+      ) : tab === "plan_vs_actual" ? (
+        <PlanVsActualPanel
+          activePlan={savedPlan}
+          refreshKey={comparisonRefreshKey}
+          onPlanCleared={() => {
+            setSavedPlan(null);
+            setStatusMsg("Active payoff plan cleared.");
+          }}
+          onOpenPlanner={() => setTab("simulator")}
+        />
       ) : (
         <div className="space-y-4">
           {/* Category Filters & Inactive Toggle */}

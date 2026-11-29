@@ -10,7 +10,7 @@ PRAGMA foreign_keys=ON;
 PRAGMA busy_timeout=5000;
 ```
 
-## Canonical 6-Table Schema
+## Canonical Schema (7 Tables)
 
 1. **`users`**
    - `id`, `username` (unique), `email` (unique), `password_hash`, `created_at`
@@ -24,7 +24,9 @@ PRAGMA busy_timeout=5000;
    - `id`, `user_id` (FK -> `users.id` ON DELETE CASCADE), `asset_account_id` (FK -> `asset_accounts.id` ON DELETE CASCADE), `linked_debt_id` (nullable FK -> `debt_accounts.id` ON DELETE SET NULL), `title`, `flow_type` (`deposit`, `debit`), `amount` (`NUMERIC(12,2)` > 0), `frequency` (`one_time`, `weekly`, `bi_weekly`, `semi_monthly`, `monthly`, `quarterly`, `annually`), `next_date`, `end_date` (nullable), `is_active`
 6. **`cashflow_ledger`**
    - `id`, `user_id` (FK -> `users.id` ON DELETE CASCADE), `asset_account_id` (FK -> `asset_accounts.id` ON DELETE CASCADE), `scheduled_id` (nullable FK -> `scheduled_cashflows.id` ON DELETE SET NULL), `title`, `flow_type` (`deposit`, `debit`), `amount` (`NUMERIC(12,2)` > 0), `posted_date`
+7. **`payoff_plans`**
+   - `id`, `user_id` (unique FK -> `users.id` ON DELETE CASCADE), `strategy` (`avalanche`, `snowball`), `goal_date` (nullable `DATE`), `extra_monthly_payment` (`NUMERIC(12,2)` >= 0), `target_monthly_payment` (`NUMERIC(12,2)` >= 0), `baseline_total_debt` (`NUMERIC(12,2)` >= 0), `plan_start_date` (`DATE`), `plan_snapshot_json` (`TEXT` storing the generated monthly schedule & ordered debt targets), `created_at`, `updated_at`
 
 ## Cascading Deletion
 
-Deleting a `users` row cascades across all 5 child tables via both SQLite `ON DELETE CASCADE` (`PRAGMA foreign_keys=ON`) and SQLAlchemy ORM cascades, preserving complete isolation for all other users.
+Deleting a `users` row cascades across all 6 child tables via both SQLite `ON DELETE CASCADE` (`PRAGMA foreign_keys=ON`) and SQLAlchemy ORM cascades, preserving complete isolation for all other users.

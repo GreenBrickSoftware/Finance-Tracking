@@ -18,6 +18,9 @@ import type {
   MessageResponse,
   PasswordChangeRequest,
   PayoffComparisonResponse,
+  PayoffPlanComparisonResponse,
+  PayoffPlanResponse,
+  PayoffPlanUpsertRequest,
   PayoffSimulationRequest,
   ScheduledCashflowCreate,
   ScheduledCashflowResponse,
@@ -267,6 +270,22 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  getPayoffPlan: () => requestJson<PayoffPlanResponse | null>("/api/analytics/payoff-plan"),
+  savePayoffPlan: (payload: PayoffPlanUpsertRequest) =>
+    requestJson<PayoffPlanResponse>("/api/analytics/payoff-plan", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deletePayoffPlan: () =>
+    requestJson<MessageResponse>("/api/analytics/payoff-plan", {
+      method: "DELETE",
+    }),
+  getPayoffPlanComparison: (asOfDate?: string | null) =>
+    requestJson<PayoffPlanComparisonResponse>(
+      `/api/analytics/payoff-plan/comparison${buildQuery({
+        as_of_date: asOfDate ?? undefined,
+      })}`
+    ),
   getDashboard: () => requestJson<DashboardSummaryResponse>("/api/analytics/dashboard"),
   getCashflowForecast: (days: 30 | 60 | 90 = 90, assetAccountId?: number | null) =>
     requestJson<CashflowForecastResponse>(

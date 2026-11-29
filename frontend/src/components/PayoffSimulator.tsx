@@ -1,5 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
-import { Award, Calculator, Flame, Snowflake, TrendingDown } from "lucide-react";
+import {
+  ArrowRight,
+  Award,
+  BookmarkCheck,
+  Calculator,
+  CalendarClock,
+  CheckCircle2,
+  Flame,
+  ListOrdered,
+  Save,
+  Snowflake,
+  Target,
+  TrendingDown,
+} from "lucide-react";
 import {
   CartesianGrid,
   Legend,
@@ -14,6 +27,7 @@ import { ApiError, api } from "../api/client";
 import type {
   DebtAccountResponse,
   PayoffComparisonResponse,
+  PayoffPlanResponse,
   PayoffStrategy,
 } from "../types/api";
 import {
@@ -21,10 +35,16 @@ import {
   formatCurrency,
   formatDate,
   formatMonthYear,
+  formatPercent,
 } from "../utils/format";
+
+type PlannerMode = "extra_payment" | "goal_date";
 
 interface PayoffSimulatorProps {
   activeDebts: DebtAccountResponse[];
+  savedPlan: PayoffPlanResponse | null;
+  onPlanSaved: (plan: PayoffPlanResponse) => void;
+  onViewComparison: () => void;
 }
 
 interface MergedPoint {
@@ -44,6 +64,14 @@ interface SimulatorTooltipProps {
     color?: string;
     payload?: MergedPoint;
   }>;
+}
+
+function addMonthsToYm(monthsAhead: number): string {
+  const now = new Date();
+  const target = new Date(now.getFullYear(), now.getMonth() + monthsAhead, 1);
+  const year = target.getFullYear();
+  const month = String(target.getMonth() + 1).padStart(2, "0");
+  return `${year}-${month}`;
 }
 
 function AmortizationTooltip({ active, payload }: SimulatorTooltipProps) {
@@ -74,22 +102,44 @@ function AmortizationTooltip({ active, payload }: SimulatorTooltipProps) {
   );
 }
 
-export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
-  const [extraMonthly, setExtraMonthly] = useState<number>(200);
+export function PayoffSimulator({
+  activeDebts,
+  savedPlan,
+  onPlanSaved,
+  onViewComparison,
+}: PayoffSimulatorProps) {
+  const [plannerMode, setPlannerMode] = useState<PlannerMode>(() =>
+    savedPlan?.goal_date ? "goal_date" : "extra_payment"
+  );
+  const [extraMonthly, setExtraMonthly] = useState<number>(
+    () => savedPlan?.extra_monthly_payment ?? 200
+  );
+  const [goalMonth, setGoalMonth] = useState<string>(() =>
+    savedPlan?.goal_date ? savedPlan.goal_date.slice(0, 7) : addMonthsToYm(24)
+  );
   const [lumpSum, setLumpSum] = useState<number>(0);
-  const [selectedStrategy, setSelectedStrategy] = useState<PayoffStrategy>("avalanche");
+  const [selectedStrategy, setSelectedStrategy] = useState<PayoffStrategy>(
+    () => savedPlan?.strategy ?? "avalanche"
+  );
   const [comparison, setComparison] = useState<PayoffComparisonResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const [savingPlan, setSavingPlan] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
 
   const hasPayableDebt = useMemo(
     () => activeDebts.some((d) => d.is_active && d.balance > 0),
     [activeDebts]
   );
 
+  const minGoalMonth = useMemo(() => addMonthsToYm(1), []);
+
   useEffect(() => {
     if (!hasPayableDebt) {
       setComparison(null);
+      return;
+    }
+    if (plannerMode === "goal_date" && !goalMonth) {
       return;
     }
 
@@ -98,11 +148,19 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
       setLoading(true);
       setErrorMsg(null);
       try {
-        const result = await api.simulatePayoff({
-          strategy: selectedStrategy,
-          extra_monthly_payment: Math.max(0, Number(extraMonthly.toFixed(2))),
-          lump_sum_payment: Math.max(0, Number(lumpSum.toFixed(2))),
-        });
+        const result = await api.simulatePayoff(
+          plannerMode === "goal_date"
+            ? {
+                strategy: selectedStrategy,
+                goal_date: goalMonth,
+                lump_sum_payment: Math.max(0, Number(lumpSum.toFixed(2))),
+              }
+            : {
+                strategy: selectedStrategy,
+                extra_monthly_payment: Math.max(0, Number(extraMonthly.toFixed(2))),
+                lump_sum_payment: Math.max(0, Number(lumpSum.toFixed(2))),
+              }
+        );
         if (!cancelled) {
           setComparison(result);
         }
@@ -123,7 +181,7 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [extraMonthly, lumpSum, selectedStrategy, hasPayableDebt]);
+  }, [plannerMode, extraMonthly, goalMonth, lumpSum, selectedStrategy, hasPayableDebt, activeDebts]);
 
   const chartData = useMemo<MergedPoint[]>(() => {
     if (!comparison) return [];
@@ -160,8 +218,8 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
     for (const pt of comparison.snowball.timeline) {
       upsert(pt.month_index, pt.month_date, "snowball", pt.total_balance);
     }
-    if (comparison.minimums?.timeline) {
-      for (const pt of comparison.minimums.timeline) {
+    if (comparison.minimums_only?.timeline) {
+      for (const pt of comparison.minimums_only.timeline) {
         upsert(pt.month_index, pt.month_date, "minimums", pt.total_balance);
       }
     }
@@ -169,12 +227,46 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
     return Array.from(byMonth.values()).sort((a, b) => a.monthIndex - b.monthIndex);
   }, [comparison]);
 
-  const activePlan =
+  const activePlanSim =
     comparison == null
       ? null
       : selectedStrategy === "avalanche"
         ? comparison.avalanche
         : comparison.snowball;
+
+  const effectiveExtraMonthly =
+    plannerMode === "goal_date" && comparison?.goal_solution
+      ? comparison.goal_solution.required_extra_monthly_payment
+      : extraMonthly;
+
+  async function handleSaveActivePlan() {
+    setSavingPlan(true);
+    setErrorMsg(null);
+    setSaveSuccessMsg(null);
+    try {
+      const plan = await api.savePayoffPlan(
+        plannerMode === "goal_date"
+          ? {
+              strategy: selectedStrategy,
+              goal_date: goalMonth,
+              lump_sum_payment: Math.max(0, Number(lumpSum.toFixed(2))),
+            }
+          : {
+              strategy: selectedStrategy,
+              extra_monthly_payment: Math.max(0, Number(extraMonthly.toFixed(2))),
+              lump_sum_payment: Math.max(0, Number(lumpSum.toFixed(2))),
+            }
+      );
+      onPlanSaved(plan);
+      setSaveSuccessMsg(
+        `Saved ${plan.strategy === "avalanche" ? "Avalanche" : "Snowball"} plan targeting ${formatCurrency(plan.target_monthly_payment)}/mo.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to save payoff plan.");
+    } finally {
+      setSavingPlan(false);
+    }
+  }
 
   if (!hasPayableDebt) {
     return (
@@ -185,7 +277,7 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
         </h2>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
           Add at least one active debt account with a balance greater than $0.00 to compare Snowball
-          and Avalanche payoff strategies.
+          and Avalanche payoff strategies or solve for a goal payoff date.
         </p>
       </section>
     );
@@ -193,69 +285,252 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
 
   return (
     <div className="space-y-6">
+      {/* Saved Active Plan Summary Strip */}
+      {savedPlan && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-500/30 bg-sky-50 px-5 py-3.5 dark:bg-sky-950/35">
+          <div className="flex items-center gap-3">
+            <BookmarkCheck className="h-5 w-5 shrink-0 text-sky-600 dark:text-sky-400" />
+            <div className="text-xs">
+              <p className="font-semibold text-sky-950 dark:text-sky-100">
+                Active Saved Plan:{" "}
+                {savedPlan.strategy === "avalanche" ? "Avalanche" : "Snowball"} •{" "}
+                {formatCurrency(savedPlan.target_monthly_payment)}/mo
+                {savedPlan.goal_date
+                  ? ` (Goal: ${formatMonthYear(savedPlan.goal_date)})`
+                  : savedPlan.projected_debt_free_date
+                    ? ` (Debt-free: ${formatMonthYear(savedPlan.projected_debt_free_date)})`
+                    : ""}
+              </p>
+              <p className="text-sky-800/80 dark:text-sky-300/80">
+                Started {formatDate(savedPlan.plan_start_date)} from{" "}
+                {formatCurrency(savedPlan.baseline_total_debt)} baseline debt
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onViewComparison}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
+          >
+            View Plan vs. Actual
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Controls Card */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
-        <div className="mb-5 flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+        <div className="mb-5 flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              Payoff Strategy Controls
+              Goal-Date &amp; Payoff Strategy Planner
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Adjust extra monthly payments or a one-time lump sum to compare Snowball vs. Avalanche
+              Choose Avalanche or Snowball, then plan by extra monthly budget or solve for a target
+              debt-free date.
             </p>
           </div>
-          {loading && (
-            <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
-              Simulating...
+
+          <div className="flex flex-wrap items-center gap-2">
+            {loading && (
+              <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                Simulating...
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={savingPlan || loading || !!errorMsg || !comparison}
+              onClick={() => void handleSaveActivePlan()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {savingPlan
+                ? "Saving..."
+                : savedPlan
+                  ? "Update Active Plan"
+                  : "Save Active Plan"}
+            </button>
+          </div>
+        </div>
+
+        {/* Strategy & Mode Selectors */}
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-5 dark:border-slate-800">
+          {/* Strategy Toggle */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Strategy:
             </span>
-          )}
+            <div className="inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-950">
+              <button
+                type="button"
+                onClick={() => setSelectedStrategy("avalanche")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  selectedStrategy === "avalanche"
+                    ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-800 dark:text-emerald-300"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                }`}
+              >
+                <Flame className="h-3.5 w-3.5" />
+                Avalanche (Highest APR)
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedStrategy("snowball")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  selectedStrategy === "snowball"
+                    ? "bg-white text-sky-700 shadow-xs dark:bg-slate-800 dark:text-sky-300"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                }`}
+              >
+                <Snowflake className="h-3.5 w-3.5" />
+                Snowball (Lowest Balance)
+              </button>
+            </div>
+          </div>
+
+          {/* Mode Toggle */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Mode:
+            </span>
+            <div className="inline-flex rounded-xl bg-slate-100 p-1 dark:bg-slate-950">
+              <button
+                type="button"
+                onClick={() => {
+                  setPlannerMode("extra_payment");
+                  setSaveSuccessMsg(null);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  plannerMode === "extra_payment"
+                    ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                }`}
+              >
+                <Calculator className="h-3.5 w-3.5" />
+                Extra Monthly Payment
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlannerMode("goal_date");
+                  setSaveSuccessMsg(null);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  plannerMode === "goal_date"
+                    ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                }`}
+              >
+                <Target className="h-3.5 w-3.5" />
+                Goal Payoff Date
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-2">
-          {/* Extra Monthly Payment Slider + Input */}
-          <div>
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <label
-                htmlFor="sim-extra-monthly-input"
-                className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300"
-              >
-                Extra Monthly Payment
-              </label>
-              <div className="relative w-32">
-                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-slate-400">
-                  $
-                </span>
-                <input
-                  id="sim-extra-monthly-input"
-                  type="number"
-                  min={0}
-                  step={25}
-                  value={extraMonthly}
-                  onChange={(e) => {
-                    const parsed = Number.parseFloat(e.target.value);
-                    setExtraMonthly(Number.isFinite(parsed) && parsed >= 0 ? parsed : 0);
-                  }}
-                  className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-6 pr-2.5 text-right text-sm font-semibold text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                />
+          {plannerMode === "extra_payment" ? (
+            /* Extra Monthly Payment Slider + Input */
+            <div>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="sim-extra-monthly-input"
+                  className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300"
+                >
+                  Extra Monthly Payment
+                </label>
+                <div className="relative w-32">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-slate-400">
+                    $
+                  </span>
+                  <input
+                    id="sim-extra-monthly-input"
+                    type="number"
+                    min={0}
+                    step={25}
+                    value={extraMonthly}
+                    onChange={(e) => {
+                      const parsed = Number.parseFloat(e.target.value);
+                      setExtraMonthly(Number.isFinite(parsed) && parsed >= 0 ? parsed : 0);
+                      setSaveSuccessMsg(null);
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-6 pr-2.5 text-right text-sm font-semibold text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+              </div>
+              <input
+                aria-label="Extra monthly payment slider"
+                type="range"
+                min={0}
+                max={2500}
+                step={25}
+                value={Math.min(extraMonthly, 2500)}
+                onChange={(e) => {
+                  setExtraMonthly(Number(e.target.value));
+                  setSaveSuccessMsg(null);
+                }}
+                className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-slate-200 accent-emerald-500 dark:bg-slate-800"
+              />
+              <div className="mt-1.5 flex justify-between text-[11px] text-slate-400">
+                <span>$0</span>
+                <span>$500</span>
+                <span>$1,250</span>
+                <span>$2,500+</span>
               </div>
             </div>
-            <input
-              aria-label="Extra monthly payment slider"
-              type="range"
-              min={0}
-              max={2500}
-              step={25}
-              value={Math.min(extraMonthly, 2500)}
-              onChange={(e) => setExtraMonthly(Number(e.target.value))}
-              className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-slate-200 accent-emerald-500 dark:bg-slate-800"
-            />
-            <div className="mt-1.5 flex justify-between text-[11px] text-slate-400">
-              <span>$0</span>
-              <span>$500</span>
-              <span>$1,250</span>
-              <span>$2,500+</span>
+          ) : (
+            /* Goal Payoff Date Input + Quick Presets */
+            <div>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="sim-goal-date-input"
+                  className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300"
+                >
+                  Target Debt-Free Month
+                </label>
+                <input
+                  id="sim-goal-date-input"
+                  type="month"
+                  min={minGoalMonth}
+                  value={goalMonth}
+                  onChange={(e) => {
+                    setGoalMonth(e.target.value);
+                    setSaveSuccessMsg(null);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[11px] text-slate-400">Quick target:</span>
+                {[
+                  { label: "1 Year", months: 12 },
+                  { label: "2 Years", months: 24 },
+                  { label: "3 Years", months: 36 },
+                  { label: "5 Years", months: 60 },
+                ].map((preset) => {
+                  const ym = addMonthsToYm(preset.months);
+                  const active = goalMonth === ym;
+                  return (
+                    <button
+                      key={preset.months}
+                      type="button"
+                      onClick={() => {
+                        setGoalMonth(ym);
+                        setSaveSuccessMsg(null);
+                      }}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                        active
+                          ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
+                          : "border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* One-Time Lump Sum Payment */}
           <div>
@@ -279,6 +554,7 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
                   onChange={(e) => {
                     const parsed = Number.parseFloat(e.target.value);
                     setLumpSum(Number.isFinite(parsed) && parsed >= 0 ? parsed : 0);
+                    setSaveSuccessMsg(null);
                   }}
                   className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-6 pr-2.5 text-right text-sm font-semibold text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                 />
@@ -291,7 +567,10 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
               max={10000}
               step={100}
               value={Math.min(lumpSum, 10000)}
-              onChange={(e) => setLumpSum(Number(e.target.value))}
+              onChange={(e) => {
+                setLumpSum(Number(e.target.value));
+                setSaveSuccessMsg(null);
+              }}
               className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-slate-200 accent-sky-500 dark:bg-slate-800"
             />
             <div className="mt-1.5 flex justify-between text-[11px] text-slate-400">
@@ -302,7 +581,76 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
             </div>
           </div>
         </div>
+
+        {/* Goal-Date Solver Result Box */}
+        {plannerMode === "goal_date" && comparison?.goal_solution && (
+          <div className="mt-6 rounded-xl border border-emerald-500/30 bg-emerald-50/70 p-4 dark:bg-emerald-950/30">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CalendarClock className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <span className="text-xs font-semibold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+                  Required Payment for {formatMonthYear(comparison.goal_solution.goal_date)} Goal (
+                  {selectedStrategy === "avalanche" ? "Avalanche" : "Snowball"})
+                </span>
+              </div>
+              {comparison.goal_solution.already_achievable_with_minimums && (
+                <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200">
+                  Achievable with Minimums
+                </span>
+              )}
+            </div>
+
+            <div className="mt-3 grid gap-4 sm:grid-cols-3">
+              <div>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Required Total Monthly Payment
+                </p>
+                <p className="mt-0.5 text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+                  {formatCurrency(comparison.goal_solution.required_monthly_payment)}
+                  <span className="text-xs font-normal text-slate-500"> / mo</span>
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Required Extra Above Minimums
+                </p>
+                <p className="mt-0.5 text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                  +{formatCurrency(comparison.goal_solution.required_extra_monthly_payment)}
+                  <span className="text-xs font-normal text-slate-500">
+                    {" "}
+                    (on {formatCurrency(comparison.goal_solution.total_monthly_minimums)} mins)
+                  </span>
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-600 dark:text-slate-400">Projected Completion</p>
+                <p className="mt-0.5 text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+                  {comparison.goal_solution.projected_months_to_debt_free} mo
+                  <span className="ml-1.5 text-xs font-medium text-slate-500">
+                    ({formatMonthYear(comparison.goal_solution.projected_debt_free_date)})
+                  </span>
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
+
+      {saveSuccessMsg && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            {saveSuccessMsg}
+          </span>
+          <button
+            type="button"
+            onClick={onViewComparison}
+            className="text-xs font-semibold underline underline-offset-2 hover:text-emerald-600 dark:hover:text-emerald-100"
+          >
+            Open Plan vs. Actual →
+          </button>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
@@ -329,11 +677,12 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
                 <p className="text-xs text-emerald-800 dark:text-emerald-300/90">
                   {comparison.months_saved_by_avalanche > 0
                     ? `Debt-free ${comparison.months_saved_by_avalanche} month${comparison.months_saved_by_avalanche === 1 ? "" : "s"} sooner with Avalanche.`
-                    : comparison.minimums
-                      ? `Adding ${formatCurrency(extraMonthly)}/mo saves ${formatCurrency(
+                    : comparison.minimums_only
+                      ? `Adding ${formatCurrency(effectiveExtraMonthly)}/mo saves ${formatCurrency(
                           Math.max(
                             0,
-                            comparison.minimums.total_interest - comparison.avalanche.total_interest
+                            comparison.minimums_only.total_interest -
+                              comparison.avalanche.total_interest
                           )
                         )} compared to minimum payments alone.`
                       : "Target highest APR first (Avalanche) or smallest balance first (Snowball)."}
@@ -345,7 +694,7 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
           {/* Strategy Comparison Cards */}
           <div
             className={`grid gap-4 ${
-              comparison.minimums ? "md:grid-cols-3" : "md:grid-cols-2"
+              comparison.minimums_only ? "md:grid-cols-3" : "md:grid-cols-2"
             }`}
           >
             {/* Avalanche Card */}
@@ -450,8 +799,8 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
               </dl>
             </button>
 
-            {/* Optional Minimums Baseline Card */}
-            {comparison.minimums && (
+            {/* Minimums Baseline Card */}
+            {comparison.minimums_only && (
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5 dark:border-slate-800 dark:bg-slate-900/60">
                 <div className="flex items-center gap-2">
                   <TrendingDown className="h-5 w-5 text-slate-400" />
@@ -463,31 +812,138 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
                   <div>
                     <dt className="text-slate-500 dark:text-slate-400">Debt-Free Date</dt>
                     <dd className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">
-                      {formatMonthYear(comparison.minimums.debt_free_date)}
+                      {comparison.minimums_only.capped_at_max_months
+                        ? "50+ yrs"
+                        : formatMonthYear(comparison.minimums_only.debt_free_date)}
                     </dd>
                   </div>
                   <div>
                     <dt className="text-slate-500 dark:text-slate-400">Time to Payoff</dt>
                     <dd className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">
-                      {comparison.minimums.months_to_debt_free} mo
+                      {comparison.minimums_only.capped_at_max_months
+                        ? "600+ mo"
+                        : `${comparison.minimums_only.months_to_debt_free} mo`}
                     </dd>
                   </div>
                   <div>
                     <dt className="text-slate-500 dark:text-slate-400">Total Interest</dt>
                     <dd className="mt-0.5 text-sm font-semibold text-rose-600 dark:text-rose-400">
-                      {formatCurrency(comparison.minimums.total_interest)}
+                      {formatCurrency(comparison.minimums_only.total_interest)}
                     </dd>
                   </div>
                   <div>
                     <dt className="text-slate-500 dark:text-slate-400">Total Paid</dt>
                     <dd className="mt-0.5 text-sm font-semibold text-slate-800 dark:text-slate-200">
-                      {formatCurrency(comparison.minimums.total_paid)}
+                      {formatCurrency(comparison.minimums_only.total_paid)}
                     </dd>
                   </div>
                 </dl>
               </div>
             )}
           </div>
+
+          {/* Step-by-Step Ordered Debt Payoff Plan */}
+          {activePlanSim && activePlanSim.payoff_order.length > 0 && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <ListOrdered className="h-4 w-4 text-emerald-500" />
+                    <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                      Ordered Debt Payoff Plan (
+                      {selectedStrategy === "avalanche"
+                        ? "Avalanche — Highest APR First"
+                        : "Snowball — Lowest Balance First"}
+                      )
+                    </h3>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    Pay minimums on every debt while directing extra funds to #1. As each debt hits
+                    $0, its minimum rolls forward into the next priority debt.
+                  </p>
+                </div>
+              </div>
+
+              <ol className="space-y-3">
+                {activePlanSim.payoff_order.map((step) => {
+                  const isFirst = step.priority === 1;
+                  return (
+                    <li
+                      key={step.debt_account_id}
+                      className={`rounded-xl border p-4 transition ${
+                        isFirst
+                          ? "border-emerald-500/40 bg-emerald-50/40 dark:bg-emerald-950/20"
+                          : "border-slate-200 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-950/40"
+                      }`}
+                    >
+                      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                        <div className="flex items-start gap-3">
+                          <span
+                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm font-bold ${
+                              isFirst
+                                ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
+                                : "bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200"
+                            }`}
+                          >
+                            #{step.priority}
+                          </span>
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                                {step.name}
+                              </h4>
+                              <span className="rounded-md bg-rose-500/10 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                                {formatPercent(step.apr, 2)} APR
+                              </span>
+                              {isFirst ? (
+                                <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                  Focus First • {formatCurrency(step.focused_monthly_payment)}/mo
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+                                  Rollover +{formatCurrency(step.rollover_amount)}/mo at Month{" "}
+                                  {step.focus_start_month} →{" "}
+                                  {formatCurrency(step.focused_monthly_payment)}/mo
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                              Starting Balance:{" "}
+                              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                {formatCurrency(step.initial_balance)}
+                              </span>{" "}
+                              • Min Payment:{" "}
+                              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                {formatCurrency(step.min_payment)}/mo
+                              </span>{" "}
+                              • Total Interest:{" "}
+                              <span className="font-semibold text-rose-600 dark:text-rose-400">
+                                {formatCurrency(step.total_interest)}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 text-left sm:text-right">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                            Projected Payoff
+                          </p>
+                          <p className="text-sm font-bold text-slate-900 dark:text-white">
+                            {step.target_payoff_date
+                              ? formatDate(step.target_payoff_date)
+                              : "Beyond 50 yrs"}
+                          </p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            Month {step.target_payoff_month}
+                          </p>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+          )}
 
           {/* Month-by-Month Amortization Curve */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
@@ -543,7 +999,7 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
                     dot={false}
                     connectNulls
                   />
-                  {comparison.minimums && (
+                  {comparison.minimums_only && (
                     <Line
                       type="monotone"
                       dataKey="minimums"
@@ -559,58 +1015,6 @@ export function PayoffSimulator({ activeDebts }: PayoffSimulatorProps) {
               </ResponsiveContainer>
             </div>
           </section>
-
-          {/* Per-Account Payoff Breakdown */}
-          {activePlan && activePlan.accounts.length > 0 && (
-            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
-              <div className="mb-4 flex items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                    Account Payoff Schedule (
-                    {selectedStrategy === "avalanche" ? "Avalanche" : "Snowball"})
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Click either strategy card above to switch breakdown
-                  </p>
-                </div>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                      <th className="pb-2.5 pr-4">Account</th>
-                      <th className="pb-2.5 pr-4">Payoff Date</th>
-                      <th className="pb-2.5 pr-4 text-right">Months</th>
-                      <th className="pb-2.5 pr-4 text-right">Interest Paid</th>
-                      <th className="pb-2.5 text-right">Total Paid</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {activePlan.accounts.map((acc) => (
-                      <tr key={acc.debt_account_id}>
-                        <td className="py-3 pr-4 font-medium text-slate-900 dark:text-white">
-                          {acc.name}
-                        </td>
-                        <td className="py-3 pr-4 text-slate-600 dark:text-slate-300">
-                          {formatDate(acc.payoff_date)}
-                        </td>
-                        <td className="py-3 pr-4 text-right tabular-nums text-slate-700 dark:text-slate-300">
-                          {acc.months_to_payoff}
-                        </td>
-                        <td className="py-3 pr-4 text-right font-medium tabular-nums text-rose-600 dark:text-rose-400">
-                          {formatCurrency(acc.total_interest)}
-                        </td>
-                        <td className="py-3 text-right font-semibold tabular-nums text-slate-900 dark:text-white">
-                          {formatCurrency(acc.total_paid)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
         </>
       )}
     </div>
