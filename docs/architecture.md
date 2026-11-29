@@ -29,4 +29,4 @@
 - `backend/app/routers/` — Auth, users, debts/payments, assets, scheduled cashflows/ledger, and analytics endpoints under `/api/*`.
 - `backend/app/services/` — Deterministic debt payment ledger, Avalanche/Snowball payoff simulation & goal-date solver, Plan-vs-Actual historical analytics, and 30/60/90-day cashflow forecasting engines.
 - `backend/app/main.py` — FastAPI application factory, CORS and security headers middleware, `/health`, custom OpenAPI schema registration, and SPA static serving/fallback.
-- `frontend/src/` — React + TypeScript SPA shell, Auth, Dashboard, Debts & Payoff Simulator, Banking & Cashflow Scheduler, and Settings pages.
+- `frontend/src/` — React + TypeScript SPA shell, Auth, Dashboard, Debts, Payoff Plan (Simulator & Plan-vs-Actual), Banking & Cashflow Scheduler, and Settings pages.

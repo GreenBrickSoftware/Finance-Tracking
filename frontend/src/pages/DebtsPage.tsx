@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
-  BarChart3,
-  Calculator,
   Calendar,
   Check,
   CreditCard,
@@ -10,20 +8,19 @@ import {
   History,
   Plus,
   Power,
+  Target,
   Trash2,
   X,
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
+import type { NavSection } from "../components/Layout";
 import { LogPaymentModal } from "../components/LogPaymentModal";
-import { PayoffSimulator } from "../components/PayoffSimulator";
-import { PlanVsActualPanel } from "../components/PlanVsActualPanel";
 import type {
   DebtAccountCreate,
   DebtAccountResponse,
   DebtCategory,
   DebtPaymentResponse,
   DebtSummaryResponse,
-  PayoffPlanResponse,
 } from "../types/api";
 import {
   DEBT_CATEGORIES,
@@ -34,7 +31,9 @@ import {
   ordinalDay,
 } from "../utils/format";
 
-type DebtsTab = "accounts" | "simulator" | "plan_vs_actual";
+interface DebtsPageProps {
+  onNavigate?: (section: NavSection) => void;
+}
 
 interface DebtFormState {
   name: string;
@@ -58,12 +57,9 @@ const EMPTY_DEBT_FORM: DebtFormState = {
   is_active: true,
 };
 
-export function DebtsPage() {
-  const [tab, setTab] = useState<DebtsTab>("accounts");
+export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [debts, setDebts] = useState<DebtAccountResponse[]>([]);
   const [summary, setSummary] = useState<DebtSummaryResponse | null>(null);
-  const [savedPlan, setSavedPlan] = useState<PayoffPlanResponse | null>(null);
-  const [comparisonRefreshKey, setComparisonRefreshKey] = useState(0);
   const [includeInactive, setIncludeInactive] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<DebtCategory | "all">("all");
   const [loading, setLoading] = useState(true);
@@ -93,15 +89,12 @@ export function DebtsPage() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [list, sum, plan] = await Promise.all([
+      const [list, sum] = await Promise.all([
         api.listDebts(includeInactive),
         api.getDebtSummary().catch(() => null),
-        api.getPayoffPlan().catch(() => null),
       ]);
       setDebts(list);
       setSummary(sum);
-      setSavedPlan(plan);
-      setComparisonRefreshKey((prev) => prev + 1);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to load debt accounts.");
     } finally {
@@ -336,72 +329,28 @@ export function DebtsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header & View Switcher */}
+      {/* Header */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Debts &amp; Payoff Planner
+            Debt Accounts
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Track balances, APRs, payment history, goal-date payoff plans, and plan-vs-actual
-            progress.
+            Track balances, APRs, credit utilization, and manual payment history.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="tablist"
-            className="inline-flex rounded-xl bg-slate-200/80 p-1 dark:bg-slate-900"
-          >
+          {onNavigate && (
             <button
               type="button"
-              role="tab"
-              aria-selected={tab === "accounts"}
-              onClick={() => setTab("accounts")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${
-                tab === "accounts"
-                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-              }`}
+              onClick={() => onNavigate("payoff-plan")}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-xs transition hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
-              <CreditCard className="h-4 w-4" />
-              Accounts
+              <Target className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              Payoff Plan
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "simulator"}
-              onClick={() => setTab("simulator")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${
-                tab === "simulator"
-                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-              }`}
-            >
-              <Calculator className="h-4 w-4" />
-              Payoff Planner
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "plan_vs_actual"}
-              onClick={() => setTab("plan_vs_actual")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${
-                tab === "plan_vs_actual"
-                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-              }`}
-            >
-              <BarChart3 className="h-4 w-4" />
-              Plan vs. Actual
-              {savedPlan && (
-                <span
-                  aria-label="Active plan saved"
-                  className="h-2 w-2 rounded-full bg-emerald-500"
-                />
-              )}
-            </button>
-          </div>
+          )}
 
           <button
             type="button"
@@ -476,29 +425,8 @@ export function DebtsPage() {
         </div>
       </section>
 
-      {tab === "simulator" ? (
-        <PayoffSimulator
-          activeDebts={activeDebts}
-          savedPlan={savedPlan}
-          onPlanSaved={(plan) => {
-            setSavedPlan(plan);
-            setComparisonRefreshKey((prev) => prev + 1);
-          }}
-          onViewComparison={() => setTab("plan_vs_actual")}
-        />
-      ) : tab === "plan_vs_actual" ? (
-        <PlanVsActualPanel
-          activePlan={savedPlan}
-          refreshKey={comparisonRefreshKey}
-          onPlanCleared={() => {
-            setSavedPlan(null);
-            setStatusMsg("Active payoff plan cleared.");
-          }}
-          onOpenPlanner={() => setTab("simulator")}
-        />
-      ) : (
-        <div className="space-y-4">
-          {/* Category Filters & Inactive Toggle */}
+      <div className="space-y-4">
+        {/* Category Filters & Inactive Toggle */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-1.5">
               <button
@@ -704,8 +632,7 @@ export function DebtsPage() {
               })}
             </div>
           )}
-        </div>
-      )}
+      </div>
 
       {/* Add / Edit Debt Account Modal */}
       {debtModalOpen && (
