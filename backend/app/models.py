@@ -58,6 +58,11 @@ class User(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    payoff_plans: Mapped[list["PayoffPlan"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
 
 class DebtAccount(Base):
@@ -245,3 +250,55 @@ class CashflowLedger(Base):
     user: Mapped["User"] = relationship(back_populates="cashflow_ledger_entries")
     asset_account: Mapped["AssetAccount"] = relationship(back_populates="cashflow_ledger_entries")
     scheduled: Mapped["ScheduledCashflow | None"] = relationship(back_populates="ledger_entries")
+
+
+class PayoffPlan(Base):
+    __tablename__ = "payoff_plans"
+    __table_args__ = (
+        CheckConstraint(
+            "strategy IN ('avalanche', 'snowball')",
+            name="ck_payoff_plans_strategy",
+        ),
+        CheckConstraint(
+            "extra_monthly_payment >= 0",
+            name="ck_payoff_plans_extra_non_negative",
+        ),
+        CheckConstraint(
+            "target_monthly_payment >= 0",
+            name="ck_payoff_plans_target_non_negative",
+        ),
+        CheckConstraint(
+            "baseline_total_debt >= 0",
+            name="ck_payoff_plans_baseline_non_negative",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    strategy: Mapped[str] = mapped_column(String(32), nullable=False)
+    goal_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    extra_monthly_payment: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), nullable=False, default=Decimal("0.00")
+    )
+    target_monthly_payment: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), nullable=False, default=Decimal("0.00")
+    )
+    baseline_total_debt: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), nullable=False, default=Decimal("0.00")
+    )
+    plan_start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    plan_snapshot_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    user: Mapped["User"] = relationship(back_populates="payoff_plans")

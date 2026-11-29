@@ -219,12 +219,15 @@ export interface UserDataExport {
   cashflow_ledger: CashflowLedgerResponse[];
 }
 
-// Analytics & Payoff Simulation (Milestone 2 & 3 contract)
+// Analytics & Payoff Simulation (Milestone 2, 3, & Goal-Date Planner contract)
+export type PlanStatus = "ahead" | "on_track" | "behind";
+
 export interface PayoffSimulationRequest {
   strategy?: PayoffStrategy;
   extra_monthly_payment?: number;
   lump_sum_payment?: number;
   start_date?: string | null;
+  goal_date?: string | null;
 }
 
 export interface PayoffAccountSummary {
@@ -234,6 +237,36 @@ export interface PayoffAccountSummary {
   months_to_payoff: number;
   total_interest: number;
   total_paid: number;
+}
+
+export interface PayoffOrderStep {
+  priority: number;
+  debt_account_id: number;
+  name: string;
+  initial_balance: number;
+  apr: number;
+  min_payment: number;
+  target_payoff_month: number;
+  target_payoff_date: string | null;
+  total_interest: number;
+  total_paid: number;
+  focus_start_month: number;
+  rollover_amount: number;
+  focused_monthly_payment: number;
+}
+
+export interface GoalDateSolution {
+  strategy: PayoffStrategy;
+  goal_date: string;
+  target_months: number;
+  is_feasible: boolean;
+  already_achievable_with_minimums: boolean;
+  total_monthly_minimums: number;
+  required_extra_monthly_payment: number;
+  required_monthly_payment: number;
+  projected_debt_free_date: string | null;
+  projected_months_to_debt_free: number;
+  message: string | null;
 }
 
 export interface PayoffSchedulePoint {
@@ -251,23 +284,101 @@ export interface PayoffSimulationResponse {
   months_to_debt_free: number;
   total_interest: number;
   total_paid: number;
+  interest_saved_vs_minimums?: number;
+  months_saved_vs_minimums?: number;
+  capped_at_max_months?: boolean;
   accounts: PayoffAccountSummary[];
+  payoff_order: PayoffOrderStep[];
   timeline: PayoffSchedulePoint[];
 }
 
 export interface PayoffComparisonResponse {
+  minimums_only: PayoffSimulationResponse;
   avalanche: PayoffSimulationResponse;
   snowball: PayoffSimulationResponse;
-  minimums?: PayoffSimulationResponse | null;
   interest_saved_by_avalanche: number;
   months_saved_by_avalanche: number;
+  interest_saved_avalanche_vs_minimums: number;
+  interest_saved_snowball_vs_minimums: number;
+  months_saved_avalanche_vs_minimums: number;
+  months_saved_snowball_vs_minimums: number;
+  goal_solution?: GoalDateSolution | null;
+}
+
+export interface PayoffPlanSchedulePoint {
+  month: string;
+  month_index: number;
+  month_date: string;
+  planned_monthly_payment: number;
+  planned_cumulative_paid: number;
+  planned_remaining_balance: number;
+  planned_cumulative_interest: number;
+  planned_cumulative_principal: number;
+}
+
+export interface PayoffPlanUpsertRequest {
+  strategy: PayoffStrategy;
+  goal_date?: string | null;
+  extra_monthly_payment?: number;
+  lump_sum_payment?: number;
+  plan_start_date?: string | null;
+}
+
+export interface PayoffPlanResponse {
+  id: number;
+  user_id: number;
+  strategy: PayoffStrategy;
+  goal_date: string | null;
+  extra_monthly_payment: number;
+  target_monthly_payment: number;
+  baseline_total_debt: number;
+  plan_start_date: string;
+  projected_debt_free_date: string | null;
+  projected_months_to_debt_free: number;
+  projected_total_interest: number;
+  projected_total_paid: number;
+  payoff_order: PayoffOrderStep[];
+  monthly_schedule: PayoffPlanSchedulePoint[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PlanActualMonthPoint {
+  month: string;
+  planned_balance: number | null;
+  actual_balance: number;
+  planned_cumulative_paid: number | null;
+  actual_cumulative_paid: number;
+  actual_monthly_paid: number;
+  planned_monthly_payment: number | null;
+}
+
+export interface PayoffPlanComparisonResponse {
+  plan_id: number;
+  strategy: PayoffStrategy;
+  plan_start_date: string;
+  goal_date: string | null;
+  as_of_date: string;
+  target_monthly_payment: number;
+  baseline_total_debt: number;
+  planned_paid_to_date: number;
+  actual_paid_to_date: number;
+  payment_variance: number;
+  planned_remaining_balance: number;
+  actual_remaining_balance: number;
+  balance_variance: number;
+  status: PlanStatus;
+  series: PlanActualMonthPoint[];
 }
 
 export interface DebtSummaryResponse {
   total_debt: number;
-  total_min_monthly_payment: number;
+  total_monthly_minimums: number;
+  total_min_monthly_payment?: number;
   weighted_avg_apr: number;
   active_debt_count: number;
+  total_debt_count?: number;
+  total_credit_balance?: number;
   total_credit_limit?: number | null;
   credit_utilization_pct?: number | null;
 }

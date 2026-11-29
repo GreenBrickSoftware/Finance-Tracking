@@ -7,16 +7,38 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
 from app.database import get_db
-from app.models import AssetAccount, DebtAccount, ScheduledCashflow, User
+from app.models import (
+    AssetAccount,
+    DebtAccount,
+    DebtPayment,
+    PayoffPlan,
+    ScheduledCashflow,
+    User,
+    utcnow,
+)
 from app.schemas.analytics import (
     CashflowForecastResponse,
     DashboardSummaryResponse,
     DebtSummaryResponse,
     PayoffComparisonResponse,
+    PayoffPlanComparisonResponse,
+    PayoffPlanResponse,
+    PayoffPlanUpsertRequest,
     PayoffSimulationRequest,
 )
+from app.schemas.common import MessageResponse, PayoffStrategy, quantize_money
 from app.services.forecast_engine import compute_cashflow_forecast, compute_dashboard_summary
-from app.services.payoff_engine import compare_payoff_strategies, compute_debt_summary
+from app.services.payoff_engine import (
+    ZERO,
+    build_plan_monthly_schedule,
+    compare_payoff_strategies,
+    compute_debt_summary,
+    compute_plan_vs_actual,
+    plan_model_to_response,
+    serialize_plan_snapshot,
+    simulate_payoff,
+    solve_goal_date_payoff,
+)
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
@@ -43,7 +65,7 @@ def run_payoff_simulation(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> PayoffComparisonResponse:
-    """Compare Minimums-Only vs. Debt Avalanche vs. Debt Snowball payoff schedules."""
+    """Compare Minimums-Only vs. Debt Avalanche vs. Debt Snowball payoff schedules (with optional Goal-Date solver)."""
     debts = list(
         db.scalars(
             select(DebtAccount)
@@ -51,11 +73,183 @@ def run_payoff_simulation(
             .order_by(DebtAccount.id.asc())
         )
     )
-    return compare_payoff_strategies(
+    try:
+        return compare_payoff_strategies(
+            debts,
+            strategy=payload.strategy,
+            extra_monthly_payment=payload.extra_monthly_payment,
+            lump_sum_payment=payload.lump_sum_payment,
+            start_date=payload.start_date,
+            goal_date=payload.goal_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+
+@router.get("/payoff-plan", response_model=PayoffPlanResponse | None)
+def get_active_payoff_plan(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> PayoffPlanResponse | None:
+    """Fetch the authenticated user's currently saved active payoff plan (or null if none saved)."""
+    plan = db.scalar(
+        select(PayoffPlan).where(PayoffPlan.user_id == current_user.id)
+    )
+    if plan is None:
+        return None
+    return plan_model_to_response(plan)
+
+
+@router.put("/payoff-plan", response_model=PayoffPlanResponse)
+def upsert_active_payoff_plan(
+    payload: PayoffPlanUpsertRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> PayoffPlanResponse:
+    """Create or replace the authenticated user's persistent active payoff plan."""
+    debts = list(
+        db.scalars(
+            select(DebtAccount)
+            .where(DebtAccount.user_id == current_user.id)
+            .order_by(DebtAccount.id.asc())
+        )
+    )
+    active_payable = [
+        d for d in debts if d.is_active and quantize_money(Decimal(str(d.balance))) > ZERO
+    ]
+    if not active_payable:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="At least one active debt with a positive balance is required to save a payoff plan.",
+        )
+
+    plan_start = payload.plan_start_date or date.today()
+    strategy_enum = PayoffStrategy(payload.strategy)
+    baseline_total_debt = quantize_money(
+        sum((quantize_money(Decimal(str(d.balance))) for d in active_payable), ZERO)
+    )
+    total_minimums = quantize_money(
+        sum((quantize_money(Decimal(str(d.min_payment))) for d in active_payable), ZERO)
+    )
+
+    if payload.goal_date is not None:
+        try:
+            solution, sim = solve_goal_date_payoff(
+                active_payable,
+                strategy=strategy_enum,
+                goal_date=payload.goal_date,
+                lump_sum_payment=payload.lump_sum_payment,
+                start_date=plan_start,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            ) from exc
+        extra_monthly = solution.required_extra_monthly_payment
+        target_monthly = solution.required_monthly_payment
+    else:
+        extra_monthly = payload.extra_monthly_payment
+        target_monthly = quantize_money(total_minimums + extra_monthly)
+        sim = simulate_payoff(
+            active_payable,
+            strategy=strategy_enum,
+            extra_monthly_payment=extra_monthly,
+            lump_sum_payment=payload.lump_sum_payment,
+            start_date=plan_start,
+        )
+
+    monthly_schedule = build_plan_monthly_schedule(sim)
+    snapshot_json = serialize_plan_snapshot(sim, monthly_schedule)
+    now = utcnow()
+
+    existing = db.scalar(
+        select(PayoffPlan).where(PayoffPlan.user_id == current_user.id)
+    )
+    if existing is None:
+        plan = PayoffPlan(
+            user_id=current_user.id,
+            strategy=payload.strategy,
+            goal_date=payload.goal_date,
+            extra_monthly_payment=extra_monthly,
+            target_monthly_payment=target_monthly,
+            baseline_total_debt=baseline_total_debt,
+            plan_start_date=plan_start,
+            plan_snapshot_json=snapshot_json,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(plan)
+    else:
+        plan = existing
+        plan.strategy = payload.strategy
+        plan.goal_date = payload.goal_date
+        plan.extra_monthly_payment = extra_monthly
+        plan.target_monthly_payment = target_monthly
+        plan.baseline_total_debt = baseline_total_debt
+        plan.plan_start_date = plan_start
+        plan.plan_snapshot_json = snapshot_json
+        plan.updated_at = now
+        db.add(plan)
+
+    db.commit()
+    db.refresh(plan)
+    return plan_model_to_response(plan)
+
+
+@router.delete("/payoff-plan", response_model=MessageResponse)
+def delete_active_payoff_plan(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    """Clear the authenticated user's active payoff plan."""
+    plan = db.scalar(
+        select(PayoffPlan).where(PayoffPlan.user_id == current_user.id)
+    )
+    if plan is not None:
+        db.delete(plan)
+        db.commit()
+    return MessageResponse(detail="Active payoff plan cleared")
+
+
+@router.get("/payoff-plan/comparison", response_model=PayoffPlanComparisonResponse)
+def get_payoff_plan_comparison(
+    as_of_date: date | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> PayoffPlanComparisonResponse:
+    """Compare the saved payoff plan against historical debt_payments and live debt balances."""
+    plan = db.scalar(
+        select(PayoffPlan).where(PayoffPlan.user_id == current_user.id)
+    )
+    if plan is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No active payoff plan found",
+        )
+
+    debts = list(
+        db.scalars(
+            select(DebtAccount)
+            .where(DebtAccount.user_id == current_user.id)
+            .order_by(DebtAccount.id.asc())
+        )
+    )
+    payments = list(
+        db.scalars(
+            select(DebtPayment)
+            .where(DebtPayment.user_id == current_user.id)
+            .order_by(DebtPayment.payment_date.asc(), DebtPayment.id.asc())
+        )
+    )
+    return compute_plan_vs_actual(
+        plan,
         debts,
-        extra_monthly_payment=payload.extra_monthly_payment,
-        lump_sum_payment=payload.lump_sum_payment,
-        start_date=payload.start_date,
+        payments,
+        as_of_date=as_of_date,
     )
 
 
