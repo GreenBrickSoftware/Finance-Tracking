@@ -4,8 +4,10 @@ import type {
   AssetAccountUpdate,
   AuthConfigResponse,
   CashflowExecuteRequest,
+  CashflowExecuteResponse,
   CashflowForecastResponse,
   CashflowLedgerResponse,
+  CashflowType,
   DashboardSummaryResponse,
   DebtAccountCreate,
   DebtAccountResponse,
@@ -211,7 +213,7 @@ export const api = {
       method: "DELETE",
     }),
 
-  // Asset Accounts (Checking, Savings, Investments)
+  // Asset Accounts (Checking, Savings, Investments, Property)
   listAssets: () => requestJson<AssetAccountResponse[]>("/api/assets"),
   createAsset: (payload: AssetAccountCreate) =>
     requestJson<AssetAccountResponse>("/api/assets", {
@@ -251,14 +253,19 @@ export const api = {
       method: "DELETE",
     }),
   executeCashflow: (cashflowId: number, payload?: CashflowExecuteRequest) =>
-    requestJson<CashflowLedgerResponse>(`/api/cashflows/${cashflowId}/execute`, {
+    requestJson<CashflowExecuteResponse>(`/api/cashflows/${cashflowId}/execute`, {
       method: "POST",
       body: payload ? JSON.stringify(payload) : JSON.stringify({}),
     }),
-  listCashflowLedger: (params?: { asset_account_id?: number; limit?: number }) =>
+  listCashflowLedger: (params?: {
+    asset_account_id?: number;
+    flow_type?: CashflowType;
+    limit?: number;
+  }) =>
     requestJson<CashflowLedgerResponse[]>(
       `/api/cashflows/ledger${buildQuery({
         asset_account_id: params?.asset_account_id,
+        flow_type: params?.flow_type,
         limit: params?.limit ?? 50,
       })}`
     ),

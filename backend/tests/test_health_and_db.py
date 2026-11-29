@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import hash_password
-from app.database import init_db
+from app.database import create_db_engine, init_db
 from app.models import (
     AssetAccount,
     CashflowLedger,
@@ -57,6 +57,7 @@ EXPECTED_TABLES = {
         "id",
         "user_id",
         "asset_account_id",
+        "to_asset_account_id",
         "linked_debt_id",
         "title",
         "flow_type",
@@ -70,6 +71,8 @@ EXPECTED_TABLES = {
         "id",
         "user_id",
         "asset_account_id",
+        "to_asset_account_id",
+        "linked_debt_id",
         "scheduled_id",
         "title",
         "flow_type",
@@ -133,7 +136,7 @@ def test_database_constraints_reject_invalid_values(db_session: Session) -> None
         DebtAccount(
             user_id=user.id,
             name="Bad Category",
-            category="mortgage",
+            category="payday_loan",
             balance=Decimal("1000.00"),
             apr=Decimal("5.500"),
             min_payment=Decimal("50.00"),
@@ -143,6 +146,26 @@ def test_database_constraints_reject_invalid_values(db_session: Session) -> None
     with pytest.raises(IntegrityError):
         db_session.commit()
     db_session.rollback()
+
+    # Valid mortgage debt category and property asset subtype succeed
+    mortgage = DebtAccount(
+        user_id=user.id,
+        name="Primary Home Mortgage",
+        category="mortgage",
+        balance=Decimal("320000.00"),
+        apr=Decimal("6.125"),
+        min_payment=Decimal("2100.00"),
+        due_day=1,
+    )
+    home = AssetAccount(
+        user_id=user.id,
+        name="Primary Residence",
+        account_type="property",
+        subtype="primary_home",
+        balance=Decimal("450000.00"),
+    )
+    db_session.add_all([mortgage, home])
+    db_session.commit()
 
     # Invalid due_day (out of 1..31 range)
     for bad_due_day in (0, 32):
@@ -230,7 +253,7 @@ def test_database_constraints_reject_invalid_values(db_session: Session) -> None
             user_id=user.id,
             asset_account_id=asset.id,
             title="Bad Flow",
-            flow_type="transfer",
+            flow_type="refund",
             amount=Decimal("50.00"),
             posted_date=date(2026, 11, 15),
         )
@@ -238,6 +261,237 @@ def test_database_constraints_reject_invalid_values(db_session: Session) -> None
     with pytest.raises(IntegrityError):
         db_session.commit()
     db_session.rollback()
+
+    # Valid transfer flow_type succeeds
+    db_session.add(
+        CashflowLedger(
+            user_id=user.id,
+            asset_account_id=asset.id,
+            linked_debt_id=debt.id,
+            title="Card Transfer",
+            flow_type="transfer",
+            amount=Decimal("50.00"),
+            posted_date=date(2026, 11, 15),
+        )
+    )
+    db_session.commit()
+
+
+def test_idempotent_sqlite_migration_upgrades_legacy_database(tmp_path: Path) -> None:
+    """Verify init_db() cleanly migrates a pre-enhancement SQLite database without data loss."""
+    legacy_db_file = tmp_path / "legacy_finance.db"
+    legacy_engine = create_db_engine(str(legacy_db_file))
+    try:
+        # Build exact pre-PR schema with old CHECK constraints and without new transfer columns.
+        with legacy_engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE users (
+                        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                        username VARCHAR(100) NOT NULL UNIQUE,
+                        email VARCHAR(255) NOT NULL UNIQUE,
+                        password_hash VARCHAR(255) NOT NULL,
+                        created_at DATETIME NOT NULL
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE debt_accounts (
+                        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        name VARCHAR(150) NOT NULL,
+                        category VARCHAR(32) NOT NULL,
+                        balance NUMERIC(12, 2) NOT NULL,
+                        apr NUMERIC(6, 3) NOT NULL,
+                        min_payment NUMERIC(12, 2) NOT NULL,
+                        due_day INTEGER NOT NULL,
+                        credit_limit NUMERIC(12, 2),
+                        is_active BOOLEAN NOT NULL,
+                        updated_at DATETIME NOT NULL,
+                        CONSTRAINT ck_debt_accounts_category CHECK (
+                            category IN ('credit_card', 'personal_loan', 'auto_loan', 'student_loan', 'line_of_credit')
+                        )
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE debt_payments (
+                        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                        debt_account_id INTEGER NOT NULL REFERENCES debt_accounts(id) ON DELETE CASCADE,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        amount NUMERIC(12, 2) NOT NULL,
+                        payment_date DATE NOT NULL,
+                        note TEXT,
+                        created_at DATETIME NOT NULL
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE asset_accounts (
+                        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        name VARCHAR(150) NOT NULL,
+                        account_type VARCHAR(32) NOT NULL,
+                        subtype VARCHAR(32),
+                        balance NUMERIC(12, 2) NOT NULL,
+                        updated_at DATETIME NOT NULL,
+                        CONSTRAINT ck_asset_accounts_account_type CHECK (
+                            account_type IN ('checking', 'savings', 'investment')
+                        ),
+                        CONSTRAINT ck_asset_accounts_subtype CHECK (
+                            subtype IS NULL OR subtype IN ('401k', 'ira', 'roth_ira', 'brokerage')
+                        )
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE scheduled_cashflows (
+                        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        asset_account_id INTEGER NOT NULL REFERENCES asset_accounts(id) ON DELETE CASCADE,
+                        linked_debt_id INTEGER REFERENCES debt_accounts(id) ON DELETE SET NULL,
+                        title VARCHAR(150) NOT NULL,
+                        flow_type VARCHAR(16) NOT NULL,
+                        amount NUMERIC(12, 2) NOT NULL,
+                        frequency VARCHAR(32) NOT NULL,
+                        next_date DATE NOT NULL,
+                        end_date DATE,
+                        is_active BOOLEAN NOT NULL,
+                        CONSTRAINT ck_scheduled_cashflows_flow_type CHECK (flow_type IN ('deposit', 'debit'))
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE cashflow_ledger (
+                        id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        asset_account_id INTEGER NOT NULL REFERENCES asset_accounts(id) ON DELETE CASCADE,
+                        scheduled_id INTEGER REFERENCES scheduled_cashflows(id) ON DELETE SET NULL,
+                        title VARCHAR(150) NOT NULL,
+                        flow_type VARCHAR(16) NOT NULL,
+                        amount NUMERIC(12, 2) NOT NULL,
+                        posted_date DATE NOT NULL,
+                        CONSTRAINT ck_cashflow_ledger_flow_type CHECK (flow_type IN ('deposit', 'debit'))
+                    )
+                    """
+                )
+            )
+
+            # Seed pre-existing records in every legacy table
+            conn.execute(
+                text(
+                    "INSERT INTO users (id, username, email, password_hash, created_at) "
+                    "VALUES (1, 'legacy_u', 'legacy@example.com', 'hash', '2026-01-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO debt_accounts (id, user_id, name, category, balance, apr, min_payment, due_day, credit_limit, is_active, updated_at) "
+                    "VALUES (10, 1, 'Legacy Card', 'credit_card', 1500.00, 19.990, 50.00, 15, 5000.00, 1, '2026-01-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO debt_payments (id, debt_account_id, user_id, amount, payment_date, note, created_at) "
+                    "VALUES (20, 10, 1, 100.00, '2026-01-10', 'Legacy pmt', '2026-01-10 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO asset_accounts (id, user_id, name, account_type, subtype, balance, updated_at) "
+                    "VALUES (30, 1, 'Legacy Checking', 'checking', NULL, 2500.00, '2026-01-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO scheduled_cashflows (id, user_id, asset_account_id, linked_debt_id, title, flow_type, amount, frequency, next_date, end_date, is_active) "
+                    "VALUES (40, 1, 30, 10, 'Legacy Autopay', 'debit', 100.00, 'monthly', '2026-02-15', NULL, 1)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO cashflow_ledger (id, user_id, asset_account_id, scheduled_id, title, flow_type, amount, posted_date) "
+                    "VALUES (50, 1, 30, 40, 'Legacy Paycheck', 'deposit', 3000.00, '2026-01-15')"
+                )
+            )
+
+        # Run init_db twice to verify idempotency
+        init_db(legacy_engine)
+        init_db(legacy_engine)
+
+        inspector = inspect(legacy_engine)
+        for table_name, expected_columns in EXPECTED_TABLES.items():
+            actual_columns = {col["name"] for col in inspector.get_columns(table_name)}
+            assert expected_columns == actual_columns, f"Migrated column mismatch on {table_name}"
+
+        with legacy_engine.begin() as conn:
+            assert str(conn.execute(text("PRAGMA journal_mode;")).scalar()).lower() == "wal"
+            assert conn.execute(text("PRAGMA foreign_keys;")).scalar() == 1
+            assert conn.execute(text("PRAGMA foreign_key_check;")).fetchall() == []
+
+            # Existing rows preserved verbatim
+            assert conn.execute(text("SELECT name FROM debt_accounts WHERE id = 10")).scalar() == "Legacy Card"
+            assert conn.execute(text("SELECT name FROM asset_accounts WHERE id = 30")).scalar() == "Legacy Checking"
+            assert conn.execute(text("SELECT title FROM scheduled_cashflows WHERE id = 40")).scalar() == "Legacy Autopay"
+            assert conn.execute(text("SELECT title FROM cashflow_ledger WHERE id = 50")).scalar() == "Legacy Paycheck"
+
+            # New enum values and columns now work on the migrated DB
+            conn.execute(
+                text(
+                    "INSERT INTO debt_accounts (user_id, name, category, balance, apr, min_payment, due_day, credit_limit, is_active, updated_at) "
+                    "VALUES (1, 'Home Mortgage', 'mortgage', 300000.00, 6.250, 1950.00, 1, NULL, 1, '2026-02-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO asset_accounts (user_id, name, account_type, subtype, balance, updated_at) "
+                    "VALUES (1, 'Primary Home', 'property', 'primary_home', 425000.00, '2026-02-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO asset_accounts (id, user_id, name, account_type, subtype, balance, updated_at) "
+                    "VALUES (32, 1, 'Savings', 'savings', NULL, 5000.00, '2026-02-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO scheduled_cashflows (user_id, asset_account_id, to_asset_account_id, linked_debt_id, title, flow_type, amount, frequency, next_date, end_date, is_active) "
+                    "VALUES (1, 30, 32, NULL, 'Savings Transfer', 'transfer', 250.00, 'monthly', '2026-03-01', NULL, 1)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO cashflow_ledger (user_id, asset_account_id, to_asset_account_id, linked_debt_id, scheduled_id, title, flow_type, amount, posted_date) "
+                    "VALUES (1, 30, 32, NULL, NULL, 'Savings Transfer', 'transfer', 250.00, '2026-02-01')"
+                )
+            )
+
+            # Verify foreign key cascade still works after table rebuilds
+            conn.execute(text("DELETE FROM users WHERE id = 1"))
+            assert conn.execute(text("SELECT COUNT(*) FROM debt_accounts")).scalar() == 0
+            assert conn.execute(text("SELECT COUNT(*) FROM debt_payments")).scalar() == 0
+            assert conn.execute(text("SELECT COUNT(*) FROM asset_accounts")).scalar() == 0
+            assert conn.execute(text("SELECT COUNT(*) FROM scheduled_cashflows")).scalar() == 0
+            assert conn.execute(text("SELECT COUNT(*) FROM cashflow_ledger")).scalar() == 0
+    finally:
+        legacy_engine.dispose()
 
 
 def test_openapi_file_matches_live_schema(client: TestClient) -> None:

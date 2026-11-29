@@ -239,6 +239,9 @@ class DashboardSummaryResponse(BaseModel):
     total_debt: MoneyDecimal
     liquid_assets: MoneyDecimal
     investment_assets: MoneyDecimal
+    property_total: MoneyDecimal = Decimal("0.00")
+    mortgage_debt: MoneyDecimal = Decimal("0.00")
+    home_equity: MoneyDecimal = Decimal("0.00")
     total_assets: MoneyDecimal
     net_worth: MoneyDecimal
     total_min_monthly_debt_payment: MoneyDecimal

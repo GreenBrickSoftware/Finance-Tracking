@@ -4,6 +4,8 @@ from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.common import (
+    INVESTMENT_SUBTYPES,
+    PROPERTY_SUBTYPES,
     AssetAccountType,
     AssetSubtype,
     CashflowFrequency,
@@ -11,6 +13,62 @@ from app.schemas.common import (
     MoneyDecimal,
 )
 from app.schemas.debt import DebtAccountResponse, DebtPaymentResponse
+
+
+def validate_asset_subtype(
+    account_type: AssetAccountType | str,
+    subtype: AssetSubtype | str | None,
+) -> None:
+    """Validate that subtype matches the account_type (investment or property)."""
+    if subtype is None:
+        return
+    acc_type_val = (
+        account_type.value if isinstance(account_type, AssetAccountType) else str(account_type)
+    )
+    sub_enum = subtype if isinstance(subtype, AssetSubtype) else AssetSubtype(str(subtype))
+
+    if acc_type_val == AssetAccountType.investment.value:
+        if sub_enum not in INVESTMENT_SUBTYPES:
+            raise ValueError(
+                "Investment accounts only support subtypes: 401k, ira, roth_ira, brokerage"
+            )
+    elif acc_type_val == AssetAccountType.property.value:
+        if sub_enum not in PROPERTY_SUBTYPES:
+            raise ValueError(
+                "Property accounts only support subtypes: primary_home, rental_property, real_estate"
+            )
+    else:
+        raise ValueError(
+            "subtype is only valid when account_type is 'investment' or 'property'"
+        )
+
+
+def validate_cashflow_targets(
+    flow_type: CashflowType | str,
+    asset_account_id: int,
+    to_asset_account_id: int | None,
+    linked_debt_id: int | None,
+) -> None:
+    """Enforce transfer vs deposit/debit target invariants."""
+    ft_val = flow_type.value if isinstance(flow_type, CashflowType) else str(flow_type)
+    if ft_val == CashflowType.transfer.value:
+        has_to_asset = to_asset_account_id is not None
+        has_debt = linked_debt_id is not None
+        if not has_to_asset and not has_debt:
+            raise ValueError(
+                "Transfer requires either a destination account (to_asset_account_id) or a linked debt (linked_debt_id)"
+            )
+        if has_to_asset and has_debt:
+            raise ValueError(
+                "Transfer cannot specify both to_asset_account_id and linked_debt_id"
+            )
+        if has_to_asset and to_asset_account_id == asset_account_id:
+            raise ValueError(
+                "Transfer destination account (to_asset_account_id) must differ from source account (asset_account_id)"
+            )
+    else:
+        if to_asset_account_id is not None:
+            raise ValueError("to_asset_account_id is only valid when flow_type is 'transfer'")
 
 
 class AssetAccountBase(BaseModel):
@@ -29,8 +87,7 @@ class AssetAccountBase(BaseModel):
 
     @model_validator(mode="after")
     def validate_subtype_for_account_type(self) -> "AssetAccountBase":
-        if self.subtype is not None and self.account_type != AssetAccountType.investment:
-            raise ValueError("subtype is only valid when account_type is 'investment'")
+        validate_asset_subtype(self.account_type, self.subtype)
         return self
 
 
@@ -69,6 +126,7 @@ class AssetAccountResponse(AssetAccountBase):
 
 class ScheduledCashflowBase(BaseModel):
     asset_account_id: int
+    to_asset_account_id: int | None = None
     linked_debt_id: int | None = None
     title: str = Field(..., min_length=1, max_length=150)
     flow_type: CashflowType
@@ -90,19 +148,28 @@ class ScheduledCashflowBase(BaseModel):
     def validate_dates(self) -> "ScheduledCashflowBase":
         if self.is_active and self.end_date is not None and self.end_date < self.next_date:
             raise ValueError("end_date cannot be earlier than next_date")
+        if self.to_asset_account_id is not None and self.to_asset_account_id == self.asset_account_id:
+            raise ValueError("to_asset_account_id must differ from asset_account_id")
         return self
 
 
 class ScheduledCashflowCreate(ScheduledCashflowBase):
     @model_validator(mode="after")
-    def validate_create_dates(self) -> "ScheduledCashflowCreate":
+    def validate_create_rules(self) -> "ScheduledCashflowCreate":
         if self.end_date is not None and self.end_date < self.next_date:
             raise ValueError("end_date cannot be earlier than next_date")
+        validate_cashflow_targets(
+            self.flow_type,
+            self.asset_account_id,
+            self.to_asset_account_id,
+            self.linked_debt_id,
+        )
         return self
 
 
 class ScheduledCashflowUpdate(BaseModel):
     asset_account_id: int | None = None
+    to_asset_account_id: int | None = None
     linked_debt_id: int | None = None
     title: str | None = Field(default=None, min_length=1, max_length=150)
     flow_type: CashflowType | None = None
@@ -132,6 +199,8 @@ class ScheduledCashflowResponse(ScheduledCashflowBase):
 
 class CashflowLedgerCreate(BaseModel):
     asset_account_id: int
+    to_asset_account_id: int | None = None
+    linked_debt_id: int | None = None
     scheduled_id: int | None = None
     title: str = Field(..., min_length=1, max_length=150)
     flow_type: CashflowType
@@ -146,6 +215,16 @@ class CashflowLedgerCreate(BaseModel):
             raise ValueError("Title cannot be blank")
         return cleaned
 
+    @model_validator(mode="after")
+    def validate_targets(self) -> "CashflowLedgerCreate":
+        validate_cashflow_targets(
+            self.flow_type,
+            self.asset_account_id,
+            self.to_asset_account_id,
+            self.linked_debt_id,
+        )
+        return self
+
 
 class CashflowLedgerResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -153,6 +232,8 @@ class CashflowLedgerResponse(BaseModel):
     id: int
     user_id: int
     asset_account_id: int
+    to_asset_account_id: int | None = None
+    linked_debt_id: int | None = None
     scheduled_id: int | None = None
     title: str
     flow_type: CashflowType
@@ -169,5 +250,6 @@ class CashflowExecuteResponse(BaseModel):
     ledger_entry: CashflowLedgerResponse
     scheduled_cashflow: ScheduledCashflowResponse
     asset_account: AssetAccountResponse
+    destination_asset_account: AssetAccountResponse | None = None
     debt_payment: DebtPaymentResponse | None = None
     debt_account: DebtAccountResponse | None = None
