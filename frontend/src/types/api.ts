@@ -5,13 +5,21 @@ export type DebtCategory =
   | "personal_loan"
   | "auto_loan"
   | "student_loan"
-  | "line_of_credit";
+  | "line_of_credit"
+  | "mortgage";
 
-export type AssetAccountType = "checking" | "savings" | "investment";
+export type AssetAccountType = "checking" | "savings" | "investment" | "property";
 
-export type AssetSubtype = "401k" | "ira" | "roth_ira" | "brokerage";
+export type AssetSubtype =
+  | "401k"
+  | "ira"
+  | "roth_ira"
+  | "brokerage"
+  | "primary_home"
+  | "rental_property"
+  | "real_estate";
 
-export type CashflowType = "deposit" | "debit";
+export type CashflowType = "deposit" | "debit" | "transfer";
 
 export type CashflowFrequency =
   | "one_time"
@@ -149,6 +157,7 @@ export interface AssetAccountResponse {
 // Scheduled Cashflows & Ledger (Milestone 2 & 3 contract)
 export interface ScheduledCashflowCreate {
   asset_account_id: number;
+  to_asset_account_id?: number | null;
   linked_debt_id?: number | null;
   title: string;
   flow_type: CashflowType;
@@ -161,6 +170,7 @@ export interface ScheduledCashflowCreate {
 
 export interface ScheduledCashflowUpdate {
   asset_account_id?: number | null;
+  to_asset_account_id?: number | null;
   linked_debt_id?: number | null;
   title?: string | null;
   flow_type?: CashflowType | null;
@@ -175,6 +185,7 @@ export interface ScheduledCashflowResponse {
   id: number;
   user_id: number;
   asset_account_id: number;
+  to_asset_account_id: number | null;
   linked_debt_id: number | null;
   title: string;
   flow_type: CashflowType;
@@ -187,10 +198,13 @@ export interface ScheduledCashflowResponse {
 
 export interface CashflowExecuteRequest {
   posted_date?: string | null;
+  amount?: number | null;
 }
 
 export interface CashflowLedgerCreate {
   asset_account_id: number;
+  to_asset_account_id?: number | null;
+  linked_debt_id?: number | null;
   scheduled_id?: number | null;
   title: string;
   flow_type: CashflowType;
@@ -202,11 +216,22 @@ export interface CashflowLedgerResponse {
   id: number;
   user_id: number;
   asset_account_id: number;
+  to_asset_account_id: number | null;
+  linked_debt_id: number | null;
   scheduled_id: number | null;
   title: string;
   flow_type: CashflowType;
   amount: number;
   posted_date: string;
+}
+
+export interface CashflowExecuteResponse {
+  ledger_entry: CashflowLedgerResponse;
+  scheduled_cashflow: ScheduledCashflowResponse;
+  asset_account: AssetAccountResponse;
+  destination_asset_account: AssetAccountResponse | null;
+  debt_payment: DebtPaymentResponse | null;
+  debt_account: DebtAccountResponse | null;
 }
 
 export interface UserDataExport {
@@ -392,6 +417,7 @@ export interface UpcomingObligationItem {
   flow_type: CashflowType;
   scheduled_cashflow_id?: number | null;
   asset_account_id?: number | null;
+  to_asset_account_id?: number | null;
   debt_account_id?: number | null;
   linked_debt_id?: number | null;
 }
@@ -403,28 +429,41 @@ export interface CashflowProjectionPoint {
   delta: number;
   events: string[];
   is_negative: boolean;
+  is_low_balance?: boolean;
 }
 
 export interface CashflowForecastResponse {
   start_date: string;
   end_date: string;
+  starting_liquid_balance?: number;
   has_negative_balance_warning: boolean;
+  has_low_balance_warning?: boolean;
+  low_balance_threshold?: number;
   lowest_balance: number;
   lowest_balance_date: string | null;
+  negative_balance_dates?: string[];
+  low_balance_dates?: string[];
   points: CashflowProjectionPoint[];
 }
 
 export interface DashboardSummaryResponse {
   total_debt: number;
+  liquid_assets: number;
+  investment_assets: number;
+  property_total: number;
+  mortgage_debt: number;
+  home_equity: number;
   total_assets: number;
   net_worth: number;
   liquid_cash?: number;
   investments?: number;
   total_min_monthly_debt_payment: number;
   weighted_avg_apr: number;
+  credit_utilization_pct?: number;
   active_debt_count: number;
   asset_account_count: number;
   upcoming_cashflows_count: number;
+  upcoming_14d_obligations_amount?: number;
   estimated_debt_free_date: string | null;
   upcoming_obligations?: UpcomingObligationItem[];
 }

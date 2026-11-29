@@ -481,8 +481,8 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                 No debt accounts found
               </p>
               <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                Add a credit card, loan, or line of credit to begin tracking payments and payoff
-                projections.
+                Add a credit card, loan, mortgage, or line of credit to begin tracking payments and
+                payoff projections.
               </p>
               <button
                 type="button"
@@ -670,7 +670,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                     type="text"
                     required
                     maxLength={150}
-                    placeholder="e.g., Chase Sapphire Preferred"
+                    placeholder="e.g., Chase Sapphire Preferred or Primary Mortgage"
                     value={debtForm.name}
                     onChange={(e) => setDebtForm({ ...debtForm, name: e.target.value })}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"

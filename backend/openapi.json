@@ -969,7 +969,7 @@
           "assets"
         ],
         "summary": "Create Asset",
-        "description": "Create a manual-entry checking, savings, or investment account.",
+        "description": "Create a manual-entry checking, savings, investment, or property account.",
         "operationId": "create_asset_api_assets_post",
         "requestBody": {
           "required": true,
@@ -1341,7 +1341,7 @@
           "cashflows"
         ],
         "summary": "Create Manual Ledger Entry",
-        "description": "Manually post a ledger entry and atomically update the asset account balance.",
+        "description": "Manually post a ledger entry (deposit, debit, or transfer) and atomically update balances.",
         "operationId": "create_manual_ledger_entry_api_cashflows_ledger_post",
         "requestBody": {
           "required": true,
@@ -1477,7 +1477,7 @@
           "cashflows"
         ],
         "summary": "Create Scheduled Cashflow",
-        "description": "Create a manual scheduled deposit or debit cashflow.",
+        "description": "Create a manual scheduled deposit, debit, or transfer cashflow.",
         "operationId": "create_scheduled_cashflow_api_cashflows_post",
         "requestBody": {
           "required": true,
@@ -2066,7 +2066,7 @@
           "analytics"
         ],
         "summary": "Get Dashboard Summary",
-        "description": "Return Net Worth ((Checking + Savings) + Investments - Total Debt), 14-day obligations, and KPIs.",
+        "description": "Return Net Worth ((Checking + Savings) + Investments + Property - Total Debt), 14-day obligations, and KPIs.",
         "operationId": "get_dashboard_summary_api_analytics_dashboard_summary_get",
         "responses": {
           "200": {
@@ -2088,7 +2088,7 @@
           "analytics"
         ],
         "summary": "Get Dashboard Summary",
-        "description": "Return Net Worth ((Checking + Savings) + Investments - Total Debt), 14-day obligations, and KPIs.",
+        "description": "Return Net Worth ((Checking + Savings) + Investments + Property - Total Debt), 14-day obligations, and KPIs.",
         "operationId": "get_dashboard_summary_api_analytics_dashboard_get",
         "responses": {
           "200": {
@@ -2225,7 +2225,8 @@
         "enum": [
           "checking",
           "savings",
-          "investment"
+          "investment",
+          "property"
         ],
         "title": "AssetAccountType"
       },
@@ -2308,7 +2309,10 @@
           "401k",
           "ira",
           "roth_ira",
-          "brokerage"
+          "brokerage",
+          "primary_home",
+          "rental_property",
+          "real_estate"
         ],
         "title": "AssetSubtype"
       },
@@ -2372,6 +2376,16 @@
           },
           "asset_account": {
             "$ref": "#/components/schemas/AssetAccountResponse"
+          },
+          "destination_asset_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetAccountResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "debt_payment": {
             "anyOf": [
@@ -2504,6 +2518,28 @@
             "type": "integer",
             "title": "Asset Account Id"
           },
+          "to_asset_account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Asset Account Id"
+          },
+          "linked_debt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Debt Id"
+          },
           "scheduled_id": {
             "anyOf": [
               {
@@ -2565,6 +2601,28 @@
           "asset_account_id": {
             "type": "integer",
             "title": "Asset Account Id"
+          },
+          "to_asset_account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Asset Account Id"
+          },
+          "linked_debt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Debt Id"
           },
           "scheduled_id": {
             "anyOf": [
@@ -2657,7 +2715,8 @@
         "type": "string",
         "enum": [
           "deposit",
-          "debit"
+          "debit",
+          "transfer"
         ],
         "title": "CashflowType"
       },
@@ -2674,6 +2733,21 @@
           "investment_assets": {
             "type": "number",
             "title": "Investment Assets"
+          },
+          "property_total": {
+            "type": "number",
+            "title": "Property Total",
+            "default": 0.0
+          },
+          "mortgage_debt": {
+            "type": "number",
+            "title": "Mortgage Debt",
+            "default": 0.0
+          },
+          "home_equity": {
+            "type": "number",
+            "title": "Home Equity",
+            "default": 0.0
           },
           "total_assets": {
             "type": "number",
@@ -3042,7 +3116,8 @@
           "personal_loan",
           "auto_loan",
           "student_loan",
-          "line_of_credit"
+          "line_of_credit",
+          "mortgage"
         ],
         "title": "DebtCategory"
       },
@@ -4147,6 +4222,17 @@
             "type": "integer",
             "title": "Asset Account Id"
           },
+          "to_asset_account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Asset Account Id"
+          },
           "linked_debt_id": {
             "anyOf": [
               {
@@ -4221,6 +4307,17 @@
           "asset_account_id": {
             "type": "integer",
             "title": "Asset Account Id"
+          },
+          "to_asset_account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Asset Account Id"
           },
           "linked_debt_id": {
             "anyOf": [
@@ -4305,6 +4402,17 @@
               }
             ],
             "title": "Asset Account Id"
+          },
+          "to_asset_account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Asset Account Id"
           },
           "linked_debt_id": {
             "anyOf": [

@@ -1,7 +1,7 @@
 from datetime import date
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
@@ -23,6 +23,7 @@ from app.schemas.cashflow import (
     ScheduledCashflowCreate,
     ScheduledCashflowResponse,
     ScheduledCashflowUpdate,
+    validate_cashflow_targets,
 )
 from app.schemas.common import CashflowFrequency, CashflowType, MessageResponse, quantize_money
 from app.schemas.debt import DebtAccountResponse, DebtPaymentResponse
@@ -104,7 +105,12 @@ def list_cashflow_ledger(
     """List posted cashflow ledger entries owned by the authenticated user."""
     stmt = select(CashflowLedger).where(CashflowLedger.user_id == current_user.id)
     if asset_account_id is not None:
-        stmt = stmt.where(CashflowLedger.asset_account_id == asset_account_id)
+        stmt = stmt.where(
+            or_(
+                CashflowLedger.asset_account_id == asset_account_id,
+                CashflowLedger.to_asset_account_id == asset_account_id,
+            )
+        )
     if flow_type is not None:
         stmt = stmt.where(CashflowLedger.flow_type == flow_type.value)
     stmt = stmt.order_by(CashflowLedger.posted_date.desc(), CashflowLedger.id.desc())
@@ -124,8 +130,18 @@ def create_manual_ledger_entry(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> CashflowLedgerResponse:
-    """Manually post a ledger entry and atomically update the asset account balance."""
+    """Manually post a ledger entry (deposit, debit, or transfer) and atomically update balances."""
     asset = _get_owned_asset_or_404(db, payload.asset_account_id, current_user.id)
+    dest_asset = (
+        _get_owned_asset_or_404(db, payload.to_asset_account_id, current_user.id)
+        if payload.to_asset_account_id is not None
+        else None
+    )
+    linked_debt = (
+        _get_owned_debt_or_404(db, payload.linked_debt_id, current_user.id)
+        if payload.linked_debt_id is not None
+        else None
+    )
     if payload.scheduled_id is not None:
         _get_owned_cashflow_or_404(db, payload.scheduled_id, current_user.id)
 
@@ -140,6 +156,8 @@ def create_manual_ledger_entry(
     entry = CashflowLedger(
         user_id=current_user.id,
         asset_account_id=asset.id,
+        to_asset_account_id=dest_asset.id if dest_asset is not None else None,
+        linked_debt_id=linked_debt.id if linked_debt is not None else None,
         scheduled_id=payload.scheduled_id,
         title=payload.title,
         flow_type=payload.flow_type.value,
@@ -148,6 +166,23 @@ def create_manual_ledger_entry(
     )
     try:
         db.add(asset)
+        if dest_asset is not None and payload.flow_type == CashflowType.transfer:
+            dest_bal = to_money(dest_asset.balance)
+            dest_asset.balance = quantize_money(dest_bal + amt)
+            dest_asset.updated_at = utcnow()
+            db.add(dest_asset)
+        if linked_debt is not None and payload.flow_type in (
+            CashflowType.debit,
+            CashflowType.transfer,
+        ):
+            apply_debt_payment(
+                db,
+                linked_debt,
+                user_id=current_user.id,
+                amount=amt,
+                payment_date=payload.posted_date,
+                note=f"Posted from ledger: {payload.title}",
+            )
         db.add(entry)
         db.commit()
         db.refresh(entry)
@@ -178,7 +213,12 @@ def list_scheduled_cashflows(
     elif not include_inactive:
         stmt = stmt.where(ScheduledCashflow.is_active.is_(True))
     if asset_account_id is not None:
-        stmt = stmt.where(ScheduledCashflow.asset_account_id == asset_account_id)
+        stmt = stmt.where(
+            or_(
+                ScheduledCashflow.asset_account_id == asset_account_id,
+                ScheduledCashflow.to_asset_account_id == asset_account_id,
+            )
+        )
     if flow_type is not None:
         stmt = stmt.where(ScheduledCashflow.flow_type == flow_type.value)
     stmt = stmt.order_by(ScheduledCashflow.next_date.asc(), ScheduledCashflow.id.asc())
@@ -197,14 +237,17 @@ def create_scheduled_cashflow(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ScheduledCashflowResponse:
-    """Create a manual scheduled deposit or debit cashflow."""
+    """Create a manual scheduled deposit, debit, or transfer cashflow."""
     _get_owned_asset_or_404(db, payload.asset_account_id, current_user.id)
+    if payload.to_asset_account_id is not None:
+        _get_owned_asset_or_404(db, payload.to_asset_account_id, current_user.id)
     if payload.linked_debt_id is not None:
         _get_owned_debt_or_404(db, payload.linked_debt_id, current_user.id)
 
     cashflow = ScheduledCashflow(
         user_id=current_user.id,
         asset_account_id=payload.asset_account_id,
+        to_asset_account_id=payload.to_asset_account_id,
         linked_debt_id=payload.linked_debt_id,
         title=payload.title,
         flow_type=payload.flow_type.value,
@@ -252,8 +295,42 @@ def update_scheduled_cashflow(
 
     if "asset_account_id" in updates:
         _get_owned_asset_or_404(db, updates["asset_account_id"], current_user.id)
+    if "to_asset_account_id" in updates and updates["to_asset_account_id"] is not None:
+        _get_owned_asset_or_404(db, updates["to_asset_account_id"], current_user.id)
     if "linked_debt_id" in updates and updates["linked_debt_id"] is not None:
         _get_owned_debt_or_404(db, updates["linked_debt_id"], current_user.id)
+
+    effective_flow_type = updates.get("flow_type", cashflow.flow_type)
+    effective_flow_type_str = (
+        effective_flow_type.value
+        if isinstance(effective_flow_type, CashflowType)
+        else str(effective_flow_type)
+    )
+    effective_asset_id = updates.get("asset_account_id", cashflow.asset_account_id)
+    if "to_asset_account_id" in updates:
+        effective_to_asset_id = updates["to_asset_account_id"]
+    elif effective_flow_type_str != CashflowType.transfer.value:
+        effective_to_asset_id = None
+        updates["to_asset_account_id"] = None
+    else:
+        effective_to_asset_id = cashflow.to_asset_account_id
+
+    effective_linked_debt_id = (
+        updates["linked_debt_id"] if "linked_debt_id" in updates else cashflow.linked_debt_id
+    )
+
+    try:
+        validate_cashflow_targets(
+            effective_flow_type_str,
+            effective_asset_id,
+            effective_to_asset_id,
+            effective_linked_debt_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
 
     effective_is_active = updates.get("is_active", cashflow.is_active)
     effective_next_date = updates.get("next_date", cashflow.next_date)
@@ -316,6 +393,37 @@ def execute_scheduled_cashflow(
         )
 
     asset = _get_owned_asset_or_404(db, cashflow.asset_account_id, current_user.id)
+    dest_asset: AssetAccount | None = None
+    linked_debt: DebtAccount | None = None
+
+    if cashflow.flow_type == CashflowType.transfer.value:
+        if cashflow.to_asset_account_id is None and cashflow.linked_debt_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot execute transfer without a valid destination account or linked debt",
+            )
+        if cashflow.to_asset_account_id is not None:
+            if cashflow.to_asset_account_id == cashflow.asset_account_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Transfer destination account must differ from source account",
+                )
+            dest_asset = _get_owned_asset_or_404(
+                db, cashflow.to_asset_account_id, current_user.id
+            )
+        if cashflow.linked_debt_id is not None:
+            linked_debt = _get_owned_debt_or_404(db, cashflow.linked_debt_id, current_user.id)
+    elif (
+        cashflow.linked_debt_id is not None
+        and cashflow.flow_type == CashflowType.debit.value
+    ):
+        linked_debt = db.scalar(
+            select(DebtAccount).where(
+                DebtAccount.id == cashflow.linked_debt_id,
+                DebtAccount.user_id == current_user.id,
+            )
+        )
+
     posted_date = payload.posted_date if payload and payload.posted_date else date.today()
     effective_amount = (
         to_money(payload.amount)
@@ -332,9 +440,17 @@ def execute_scheduled_cashflow(
         asset.updated_at = utcnow()
         db.add(asset)
 
+        if dest_asset is not None:
+            dest_balance = to_money(dest_asset.balance)
+            dest_asset.balance = quantize_money(dest_balance + effective_amount)
+            dest_asset.updated_at = utcnow()
+            db.add(dest_asset)
+
         ledger_entry = CashflowLedger(
             user_id=current_user.id,
             asset_account_id=asset.id,
+            to_asset_account_id=dest_asset.id if dest_asset is not None else None,
+            linked_debt_id=linked_debt.id if linked_debt is not None else None,
             scheduled_id=cashflow.id,
             title=cashflow.title,
             flow_type=cashflow.flow_type,
@@ -344,26 +460,23 @@ def execute_scheduled_cashflow(
         db.add(ledger_entry)
 
         debt_payment = None
-        linked_debt = None
-        if (
-            cashflow.linked_debt_id is not None
-            and cashflow.flow_type == CashflowType.debit.value
+        if linked_debt is not None and cashflow.flow_type in (
+            CashflowType.debit.value,
+            CashflowType.transfer.value,
         ):
-            linked_debt = db.scalar(
-                select(DebtAccount).where(
-                    DebtAccount.id == cashflow.linked_debt_id,
-                    DebtAccount.user_id == current_user.id,
-                )
+            note_prefix = (
+                f"Transfer from {asset.name}"
+                if cashflow.flow_type == CashflowType.transfer.value
+                else "Posted from scheduled cashflow"
             )
-            if linked_debt is not None:
-                debt_payment = apply_debt_payment(
-                    db,
-                    linked_debt,
-                    user_id=current_user.id,
-                    amount=effective_amount,
-                    payment_date=posted_date,
-                    note=f"Posted from scheduled cashflow: {cashflow.title}",
-                )
+            debt_payment = apply_debt_payment(
+                db,
+                linked_debt,
+                user_id=current_user.id,
+                amount=effective_amount,
+                payment_date=posted_date,
+                note=f"{note_prefix}: {cashflow.title}",
+            )
 
         advance_scheduled_cashflow_in_place(cashflow)
         db.add(cashflow)
@@ -372,6 +485,8 @@ def execute_scheduled_cashflow(
         db.refresh(ledger_entry)
         db.refresh(cashflow)
         db.refresh(asset)
+        if dest_asset is not None:
+            db.refresh(dest_asset)
         if debt_payment is not None:
             db.refresh(debt_payment)
         if linked_debt is not None:
@@ -384,6 +499,9 @@ def execute_scheduled_cashflow(
         ledger_entry=CashflowLedgerResponse.model_validate(ledger_entry),
         scheduled_cashflow=ScheduledCashflowResponse.model_validate(cashflow),
         asset_account=AssetAccountResponse.model_validate(asset),
+        destination_asset_account=(
+            AssetAccountResponse.model_validate(dest_asset) if dest_asset else None
+        ),
         debt_payment=DebtPaymentResponse.model_validate(debt_payment) if debt_payment else None,
         debt_account=DebtAccountResponse.model_validate(linked_debt) if linked_debt else None,
     )

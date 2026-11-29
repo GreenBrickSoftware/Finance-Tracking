@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import {
   Check,
   Edit3,
+  Home,
   Landmark,
   LineChart,
   PiggyBank,
@@ -21,9 +22,10 @@ import type {
   ScheduledCashflowResponse,
 } from "../types/api";
 import {
-  ASSET_SUBTYPES,
   ASSET_SUBTYPE_LABELS,
   ASSET_TYPE_LABELS,
+  INVESTMENT_SUBTYPES,
+  PROPERTY_SUBTYPES,
   computeAssetTotals,
   formatCurrency,
   formatDate,
@@ -70,6 +72,13 @@ const SECTION_META: Array<{
     description: "401(k), Traditional IRA, Roth IRA, and Brokerage holdings",
     icon: LineChart,
     accent: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400",
+  },
+  {
+    type: "property",
+    title: "Property & Real Estate",
+    description: "Primary home, rental properties, and real estate values tracked in Net Worth",
+    icon: Home,
+    accent: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
   },
 ];
 
@@ -146,7 +155,9 @@ export function BankingPage() {
       });
       setAssets((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
       setInlineEditId(null);
-      setStatusMsg(`Updated ${updated.name} balance to ${formatCurrency(updated.balance)}.`);
+      setStatusMsg(
+        `Updated ${updated.name} ${updated.account_type === "property" ? "value" : "balance"} to ${formatCurrency(updated.balance)}.`
+      );
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to update balance.");
     } finally {
@@ -159,7 +170,12 @@ export function BankingPage() {
     setAssetForm({
       name: "",
       account_type: defaultType,
-      subtype: defaultType === "investment" ? "brokerage" : "",
+      subtype:
+        defaultType === "investment"
+          ? "brokerage"
+          : defaultType === "property"
+            ? "primary_home"
+            : "",
       balance: "0.00",
     });
     setAssetModalOpen(true);
@@ -183,12 +199,13 @@ export function BankingPage() {
 
     const balance = Number.parseFloat(assetForm.balance);
     if (!Number.isFinite(balance)) {
-      setErrorMsg("Please enter a valid balance.");
+      setErrorMsg("Please enter a valid numeric value.");
       return;
     }
 
     const subtypeValue: AssetSubtype | null =
-      assetForm.account_type === "investment" && assetForm.subtype
+      (assetForm.account_type === "investment" || assetForm.account_type === "property") &&
+      assetForm.subtype
         ? (assetForm.subtype as AssetSubtype)
         : null;
 
@@ -245,7 +262,8 @@ export function BankingPage() {
             Banking &amp; Cashflow
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Manually track checking, savings, and investment balances alongside recurring cashflows.
+            Manually track checking, savings, investment, and property values alongside scheduled
+            transfers, deposits, and expenses.
           </p>
         </div>
 
@@ -271,7 +289,7 @@ export function BankingPage() {
       )}
 
       {/* Asset Totals Strip */}
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
             Total Assets
@@ -313,6 +331,18 @@ export function BankingPage() {
           </p>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             Retirement &amp; brokerage
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Property Value
+          </p>
+          <p className="mt-1.5 text-xl font-bold text-amber-600 tabular-nums dark:text-amber-400">
+            {formatCurrency(totals.property)}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            Home &amp; real estate
           </p>
         </div>
       </section>
@@ -385,7 +415,13 @@ export function BankingPage() {
                                   {ASSET_TYPE_LABELS[acc.account_type]}
                                 </span>
                                 {acc.subtype && (
-                                  <span className="rounded-md bg-indigo-500/15 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                                  <span
+                                    className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                      acc.account_type === "property"
+                                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                        : "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300"
+                                    }`}
+                                  >
                                     {ASSET_SUBTYPE_LABELS[acc.subtype]}
                                   </span>
                                 )}
@@ -486,7 +522,7 @@ export function BankingPage() {
                                   onClick={() => startInlineEdit(acc)}
                                   className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                                 >
-                                  Update Balance
+                                  {acc.account_type === "property" ? "Update Value" : "Update Balance"}
                                 </button>
                               </div>
                             )}
@@ -557,7 +593,11 @@ export function BankingPage() {
                   type="text"
                   required
                   maxLength={150}
-                  placeholder="e.g., Main Checking, Ally HYSA, Fidelity Roth IRA"
+                  placeholder={
+                    assetForm.account_type === "property"
+                      ? "e.g., Primary Residence, Rental Duplex"
+                      : "e.g., Main Checking, Ally HYSA, Fidelity Roth IRA"
+                  }
                   value={assetForm.name}
                   onChange={(e) => setAssetForm({ ...assetForm, name: e.target.value })}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
@@ -577,8 +617,14 @@ export function BankingPage() {
                       account_type: nextType,
                       subtype:
                         nextType === "investment"
-                          ? assetForm.subtype || "brokerage"
-                          : "",
+                          ? INVESTMENT_SUBTYPES.includes(assetForm.subtype as AssetSubtype)
+                            ? assetForm.subtype
+                            : "brokerage"
+                          : nextType === "property"
+                            ? PROPERTY_SUBTYPES.includes(assetForm.subtype as AssetSubtype)
+                              ? assetForm.subtype
+                              : "primary_home"
+                            : "",
                     });
                   }}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
@@ -586,6 +632,7 @@ export function BankingPage() {
                   <option value="checking">Checking</option>
                   <option value="savings">Savings</option>
                   <option value="investment">Investment</option>
+                  <option value="property">Property / Real Estate</option>
                 </select>
               </div>
 
@@ -605,7 +652,32 @@ export function BankingPage() {
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   >
                     <option value="">Unspecified Investment</option>
-                    {ASSET_SUBTYPES.map((sub) => (
+                    {INVESTMENT_SUBTYPES.map((sub) => (
+                      <option key={sub} value={sub}>
+                        {ASSET_SUBTYPE_LABELS[sub]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {assetForm.account_type === "property" && (
+                <div>
+                  <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Property Type
+                  </label>
+                  <select
+                    value={assetForm.subtype}
+                    onChange={(e) =>
+                      setAssetForm({
+                        ...assetForm,
+                        subtype: e.target.value as AssetSubtype | "",
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  >
+                    <option value="">Unspecified Property</option>
+                    {PROPERTY_SUBTYPES.map((sub) => (
                       <option key={sub} value={sub}>
                         {ASSET_SUBTYPE_LABELS[sub]}
                       </option>
@@ -616,7 +688,9 @@ export function BankingPage() {
 
               <div>
                 <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Current Balance ($)
+                  {assetForm.account_type === "property"
+                    ? "Estimated Property Value ($)"
+                    : "Current Balance ($)"}
                 </label>
                 <input
                   type="number"
