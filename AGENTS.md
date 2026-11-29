@@ -30,7 +30,7 @@ This application is **strictly manual entry** for debt balances, debt payments, 
 
 Order of authority:
 1. Linear Milestone / Ticket Acceptance Criteria & Owner Decisions
-2. Documentation under `/docs` (and `MASTER_PROJECT_SPECS.md` where aligned with active milestones)
+2. Documentation under `/docs`
 3. Locked OpenAPI Specification (`backend/openapi.json` and live `GET /openapi.json`)
 4. Canonical SQLite Schema (`backend/app/models.py`) and Pydantic Contracts (`backend/app/schemas.py`)
 5. Frontend TypeScript Contracts (`frontend/src/types/api.ts`)

@@ -8,13 +8,14 @@ import {
   Moon,
   Settings,
   Sun,
+  Target,
   Wallet,
   X,
 } from "lucide-react";
 import type { Theme } from "../hooks/useTheme";
 import type { UserResponse } from "../types/api";
 
-export type NavSection = "dashboard" | "debts" | "banking" | "settings";
+export type NavSection = "dashboard" | "debts" | "payoff-plan" | "banking" | "settings";
 
 interface LayoutProps {
   user: UserResponse;
@@ -34,6 +35,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: "dashboard", label: "Dashboard", shortLabel: "Dashboard", icon: LayoutDashboard },
   { id: "debts", label: "Debts", shortLabel: "Debts", icon: CreditCard },
+  { id: "payoff-plan", label: "Payoff Plan", shortLabel: "Payoff", icon: Target },
   { id: "banking", label: "Banking & Cashflow", shortLabel: "Banking", icon: Landmark },
   { id: "settings", label: "Settings", shortLabel: "Settings", icon: Settings },
 ];
@@ -202,7 +204,7 @@ export function Layout({
       {/* Mobile Bottom Tab Bar */}
       <nav
         aria-label="Mobile quick navigation"
-        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 lg:hidden"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
