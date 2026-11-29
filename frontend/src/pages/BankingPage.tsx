@@ -1,0 +1,653 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  Check,
+  Edit3,
+  Landmark,
+  LineChart,
+  PiggyBank,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
+import { ApiError, api } from "../api/client";
+import { CashflowScheduler } from "../components/CashflowScheduler";
+import type {
+  AssetAccountCreate,
+  AssetAccountResponse,
+  AssetAccountType,
+  AssetSubtype,
+  CashflowLedgerResponse,
+  DebtAccountResponse,
+  ScheduledCashflowResponse,
+} from "../types/api";
+import {
+  ASSET_SUBTYPES,
+  ASSET_SUBTYPE_LABELS,
+  ASSET_TYPE_LABELS,
+  computeAssetTotals,
+  formatCurrency,
+  formatDate,
+} from "../utils/format";
+
+interface AssetFormState {
+  name: string;
+  account_type: AssetAccountType;
+  subtype: AssetSubtype | "";
+  balance: string;
+}
+
+const EMPTY_ASSET_FORM: AssetFormState = {
+  name: "",
+  account_type: "checking",
+  subtype: "",
+  balance: "0.00",
+};
+
+const SECTION_META: Array<{
+  type: AssetAccountType;
+  title: string;
+  description: string;
+  icon: typeof Landmark;
+  accent: string;
+}> = [
+  {
+    type: "checking",
+    title: "Checking Accounts",
+    description: "Primary operating cash for paychecks and recurring bills",
+    icon: Landmark,
+    accent: "bg-sky-500/15 text-sky-600 dark:text-sky-400",
+  },
+  {
+    type: "savings",
+    title: "Savings Accounts",
+    description: "Emergency funds and high-yield cash reserves",
+    icon: PiggyBank,
+    accent: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+  },
+  {
+    type: "investment",
+    title: "Investment Accounts",
+    description: "401(k), Traditional IRA, Roth IRA, and Brokerage holdings",
+    icon: LineChart,
+    accent: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400",
+  },
+];
+
+export function BankingPage() {
+  const [assets, setAssets] = useState<AssetAccountResponse[]>([]);
+  const [debts, setDebts] = useState<DebtAccountResponse[]>([]);
+  const [cashflows, setCashflows] = useState<ScheduledCashflowResponse[]>([]);
+  const [ledger, setLedger] = useState<CashflowLedgerResponse[]>([]);
+
+  const [includeInactiveCashflows, setIncludeInactiveCashflows] = useState(false);
+  const [ledgerAccountFilter, setLedgerAccountFilter] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  // Inline balance editing state
+  const [inlineEditId, setInlineEditId] = useState<number | null>(null);
+  const [inlineBalance, setInlineBalance] = useState<string>("");
+  const [savingInlineId, setSavingInlineId] = useState<number | null>(null);
+
+  // Add / Edit Asset modal state
+  const [assetModalOpen, setAssetModalOpen] = useState(false);
+  const [editingAsset, setEditingAsset] = useState<AssetAccountResponse | null>(null);
+  const [assetForm, setAssetForm] = useState<AssetFormState>(EMPTY_ASSET_FORM);
+  const [savingAsset, setSavingAsset] = useState(false);
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const [assetList, debtList, cashflowList, ledgerList] = await Promise.all([
+        api.listAssets(),
+        api.listDebts(false),
+        api.listCashflows(includeInactiveCashflows),
+        api.listCashflowLedger({
+          asset_account_id: ledgerAccountFilter ?? undefined,
+          limit: 50,
+        }),
+      ]);
+      setAssets(assetList);
+      setDebts(debtList);
+      setCashflows(cashflowList);
+      setLedger(ledgerList);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to load banking & cashflow data.");
+    } finally {
+      setLoading(false);
+    }
+  }, [includeInactiveCashflows, ledgerAccountFilter]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const totals = useMemo(() => computeAssetTotals(assets), [assets]);
+
+  function startInlineEdit(account: AssetAccountResponse) {
+    setInlineEditId(account.id);
+    setInlineBalance(account.balance.toFixed(2));
+  }
+
+  async function saveInlineBalance(account: AssetAccountResponse) {
+    const parsed = Number.parseFloat(inlineBalance);
+    if (!Number.isFinite(parsed)) {
+      setErrorMsg("Please enter a valid numeric balance.");
+      return;
+    }
+    setSavingInlineId(account.id);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const updated = await api.updateAsset(account.id, {
+        balance: Number(parsed.toFixed(2)),
+      });
+      setAssets((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+      setInlineEditId(null);
+      setStatusMsg(`Updated ${updated.name} balance to ${formatCurrency(updated.balance)}.`);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to update balance.");
+    } finally {
+      setSavingInlineId(null);
+    }
+  }
+
+  function openCreateAssetModal(defaultType: AssetAccountType = "checking") {
+    setEditingAsset(null);
+    setAssetForm({
+      name: "",
+      account_type: defaultType,
+      subtype: defaultType === "investment" ? "brokerage" : "",
+      balance: "0.00",
+    });
+    setAssetModalOpen(true);
+  }
+
+  function openEditAssetModal(account: AssetAccountResponse) {
+    setEditingAsset(account);
+    setAssetForm({
+      name: account.name,
+      account_type: account.account_type,
+      subtype: account.subtype ?? "",
+      balance: account.balance.toFixed(2),
+    });
+    setAssetModalOpen(true);
+  }
+
+  async function handleSaveAsset(event: FormEvent) {
+    event.preventDefault();
+    setErrorMsg(null);
+    setStatusMsg(null);
+
+    const balance = Number.parseFloat(assetForm.balance);
+    if (!Number.isFinite(balance)) {
+      setErrorMsg("Please enter a valid balance.");
+      return;
+    }
+
+    const subtypeValue: AssetSubtype | null =
+      assetForm.account_type === "investment" && assetForm.subtype
+        ? (assetForm.subtype as AssetSubtype)
+        : null;
+
+    const payload: AssetAccountCreate = {
+      name: assetForm.name.trim(),
+      account_type: assetForm.account_type,
+      subtype: subtypeValue,
+      balance: Number(balance.toFixed(2)),
+    };
+
+    setSavingAsset(true);
+    try {
+      if (editingAsset) {
+        await api.updateAsset(editingAsset.id, payload);
+        setStatusMsg(`Updated "${payload.name}".`);
+      } else {
+        await api.createAsset(payload);
+        setStatusMsg(`Added "${payload.name}".`);
+      }
+      setAssetModalOpen(false);
+      await loadAll();
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to save asset account.");
+    } finally {
+      setSavingAsset(false);
+    }
+  }
+
+  async function handleDeleteAsset(account: AssetAccountResponse) {
+    if (
+      !window.confirm(
+        `Delete "${account.name}"? Any scheduled cashflows and ledger entries tied to this account will also be deleted.`
+      )
+    ) {
+      return;
+    }
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await api.deleteAsset(account.id);
+      setStatusMsg(`Deleted "${account.name}".`);
+      await loadAll();
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete asset account.");
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Banking &amp; Cashflow
+          </h1>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Manually track checking, savings, and investment balances alongside recurring cashflows.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => openCreateAssetModal("checking")}
+          className="inline-flex items-center gap-1.5 self-start rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+        >
+          <Plus className="h-4 w-4" />
+          Add Account
+        </button>
+      </div>
+
+      {errorMsg && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+          {errorMsg}
+        </div>
+      )}
+      {statusMsg && (
+        <div className="rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200">
+          {statusMsg}
+        </div>
+      )}
+
+      {/* Asset Totals Strip */}
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Total Assets
+          </p>
+          <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums dark:text-white">
+            {formatCurrency(totals.totalAssets)}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            {assets.length} total account{assets.length === 1 ? "" : "s"}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Checking
+          </p>
+          <p className="mt-1.5 text-xl font-bold text-sky-600 tabular-nums dark:text-sky-400">
+            {formatCurrency(totals.checking)}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">Operating cash</p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Savings
+          </p>
+          <p className="mt-1.5 text-xl font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
+            {formatCurrency(totals.savings)}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">Liquid reserves</p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Investments
+          </p>
+          <p className="mt-1.5 text-xl font-bold text-indigo-600 tabular-nums dark:text-indigo-400">
+            {formatCurrency(totals.investments)}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            Retirement &amp; brokerage
+          </p>
+        </div>
+      </section>
+
+      {/* Account Groups: Checking, Savings, Investment */}
+      {loading && assets.length === 0 ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+          Loading accounts...
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {SECTION_META.map((section) => {
+            const Icon = section.icon;
+            const group = assets.filter((a) => a.account_type === section.type);
+            const groupTotal = group.reduce((s, a) => s + a.balance, 0);
+
+            return (
+              <section key={section.type} className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className={`flex h-8 w-8 items-center justify-center rounded-lg ${section.accent}`}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                        {section.title}
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {section.description}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm font-bold tabular-nums text-slate-900 dark:text-white">
+                      {formatCurrency(groupTotal)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openCreateAssetModal(section.type)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add {ASSET_TYPE_LABELS[section.type]}
+                    </button>
+                  </div>
+                </div>
+
+                {group.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-300 bg-white/60 px-5 py-6 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-400">
+                    No {ASSET_TYPE_LABELS[section.type].toLowerCase()} accounts added yet.
+                  </div>
+                ) : (
+                  <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {group.map((acc) => {
+                      const isEditingBalance = inlineEditId === acc.id;
+                      const isSavingBalance = savingInlineId === acc.id;
+
+                      return (
+                        <article
+                          key={acc.id}
+                          className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                  {ASSET_TYPE_LABELS[acc.account_type]}
+                                </span>
+                                {acc.subtype && (
+                                  <span className="rounded-md bg-indigo-500/15 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                                    {ASSET_SUBTYPE_LABELS[acc.subtype]}
+                                  </span>
+                                )}
+                              </div>
+                              <h3 className="mt-1.5 truncate text-base font-semibold text-slate-900 dark:text-white">
+                                {acc.name}
+                              </h3>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditAssetModal(acc)}
+                                aria-label={`Edit ${acc.name}`}
+                                title="Edit account details"
+                                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteAsset(acc)}
+                                aria-label={`Delete ${acc.name}`}
+                                title="Delete account"
+                                className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Quick Inline Balance Editor */}
+                          <div className="mt-4">
+                            {isEditingBalance ? (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  void saveInlineBalance(acc);
+                                }}
+                                className="flex items-center gap-2"
+                              >
+                                <div className="relative flex-1">
+                                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                                    $
+                                  </span>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    autoFocus
+                                    aria-label={`Balance for ${acc.name}`}
+                                    value={inlineBalance}
+                                    onChange={(e) => setInlineBalance(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Escape") {
+                                        setInlineEditId(null);
+                                      }
+                                    }}
+                                    className="w-full rounded-xl border border-emerald-500 bg-white py-1.5 pl-7 pr-3 text-base font-bold text-slate-900 outline-none ring-2 ring-emerald-500/20 dark:bg-slate-950 dark:text-white"
+                                  />
+                                </div>
+                                <button
+                                  type="submit"
+                                  disabled={isSavingBalance}
+                                  aria-label="Save balance"
+                                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50"
+                                >
+                                  <Check className="h-4 w-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setInlineEditId(null)}
+                                  aria-label="Cancel balance edit"
+                                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                                >
+                                  <X className="h-4 w-4" />
+                                </button>
+                              </form>
+                            ) : (
+                              <div className="flex items-center justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => startInlineEdit(acc)}
+                                  title="Click to edit balance inline"
+                                  className="group inline-flex items-baseline gap-2 rounded-lg text-left transition hover:text-emerald-600 dark:hover:text-emerald-400"
+                                >
+                                  <span
+                                    className={`text-2xl font-bold tracking-tight tabular-nums ${
+                                      acc.balance < 0
+                                        ? "text-rose-600 dark:text-rose-400"
+                                        : "text-slate-900 group-hover:text-emerald-600 dark:text-white dark:group-hover:text-emerald-400"
+                                    }`}
+                                  >
+                                    {formatCurrency(acc.balance)}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => startInlineEdit(acc)}
+                                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                                >
+                                  Update Balance
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
+                            Updated {formatDate(acc.updated_at)}
+                          </p>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Cashflow Scheduler & Ledger Section */}
+      <CashflowScheduler
+        assets={assets}
+        debts={debts}
+        cashflows={cashflows}
+        ledger={ledger}
+        includeInactive={includeInactiveCashflows}
+        onToggleIncludeInactive={setIncludeInactiveCashflows}
+        ledgerAccountFilter={ledgerAccountFilter}
+        onLedgerAccountFilterChange={setLedgerAccountFilter}
+        onChanged={async (msg) => {
+          if (msg) setStatusMsg(msg);
+          await loadAll();
+        }}
+      />
+
+      {/* Add / Edit Asset Account Modal */}
+      {assetModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="asset-modal-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-5 flex items-center justify-between">
+              <h2
+                id="asset-modal-title"
+                className="text-lg font-semibold text-slate-900 dark:text-white"
+              >
+                {editingAsset ? "Edit Asset Account" : "Add Asset Account"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAssetModalOpen(false)}
+                aria-label="Close modal"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveAsset} className="space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Account Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={150}
+                  placeholder="e.g., Main Checking, Ally HYSA, Fidelity Roth IRA"
+                  value={assetForm.name}
+                  onChange={(e) => setAssetForm({ ...assetForm, name: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Account Type
+                </label>
+                <select
+                  value={assetForm.account_type}
+                  onChange={(e) => {
+                    const nextType = e.target.value as AssetAccountType;
+                    setAssetForm({
+                      ...assetForm,
+                      account_type: nextType,
+                      subtype:
+                        nextType === "investment"
+                          ? assetForm.subtype || "brokerage"
+                          : "",
+                    });
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                >
+                  <option value="checking">Checking</option>
+                  <option value="savings">Savings</option>
+                  <option value="investment">Investment</option>
+                </select>
+              </div>
+
+              {assetForm.account_type === "investment" && (
+                <div>
+                  <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Investment Subtype
+                  </label>
+                  <select
+                    value={assetForm.subtype}
+                    onChange={(e) =>
+                      setAssetForm({
+                        ...assetForm,
+                        subtype: e.target.value as AssetSubtype | "",
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  >
+                    <option value="">Unspecified Investment</option>
+                    {ASSET_SUBTYPES.map((sub) => (
+                      <option key={sub} value={sub}>
+                        {ASSET_SUBTYPE_LABELS[sub]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Current Balance ($)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  value={assetForm.balance}
+                  onChange={(e) => setAssetForm({ ...assetForm, balance: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAssetModalOpen(false)}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingAsset}
+                  className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                >
+                  {savingAsset ? "Saving..." : editingAsset ? "Save Changes" : "Create Account"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
