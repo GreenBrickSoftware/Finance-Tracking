@@ -199,6 +199,10 @@ export interface ScheduledCashflowResponse {
 export interface CashflowExecuteRequest {
   posted_date?: string | null;
   amount?: number | null;
+  title?: string | null;
+  asset_account_id?: number | null;
+  to_asset_account_id?: number | null;
+  linked_debt_id?: number | null;
 }
 
 export interface CashflowLedgerCreate {
@@ -212,17 +216,42 @@ export interface CashflowLedgerCreate {
   posted_date: string;
 }
 
+export interface CashflowLedgerUpdate {
+  asset_account_id?: number | null;
+  to_asset_account_id?: number | null;
+  linked_debt_id?: number | null;
+  title?: string | null;
+  flow_type?: CashflowType | null;
+  amount?: number | null;
+  posted_date?: string | null;
+}
+
 export interface CashflowLedgerResponse {
   id: number;
   user_id: number;
   asset_account_id: number;
   to_asset_account_id: number | null;
   linked_debt_id: number | null;
+  linked_payment_id: number | null;
   scheduled_id: number | null;
   title: string;
   flow_type: CashflowType;
   amount: number;
   posted_date: string;
+  is_reversed: boolean;
+  reversed_entry_id: number | null;
+}
+
+export interface CashflowLedgerReverseRequest {
+  posted_date?: string | null;
+}
+
+export interface CashflowLedgerReverseResponse {
+  original_entry: CashflowLedgerResponse;
+  reversal_entry: CashflowLedgerResponse;
+  asset_account: AssetAccountResponse;
+  destination_asset_account: AssetAccountResponse | null;
+  debt_account: DebtAccountResponse | null;
 }
 
 export interface CashflowExecuteResponse {

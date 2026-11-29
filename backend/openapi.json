@@ -1377,6 +1377,160 @@
         }
       }
     },
+    "/api/cashflows/ledger/{ledger_id}": {
+      "patch": {
+        "tags": [
+          "cashflows"
+        ],
+        "summary": "Update Ledger Entry",
+        "description": "Atomically edit a recorded ledger entry and reconcile affected asset and debt balances.",
+        "operationId": "update_ledger_entry_api_cashflows_ledger__ledger_id__patch",
+        "parameters": [
+          {
+            "name": "ledger_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Ledger Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashflowLedgerUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashflowLedgerResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "cashflows"
+        ],
+        "summary": "Delete Ledger Entry",
+        "description": "Atomically roll back a ledger entry's balance/debt effects (unless already reversed) and delete it.",
+        "operationId": "delete_ledger_entry_api_cashflows_ledger__ledger_id__delete",
+        "parameters": [
+          {
+            "name": "ledger_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Ledger Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cashflows/ledger/{ledger_id}/reverse": {
+      "post": {
+        "tags": [
+          "cashflows"
+        ],
+        "summary": "Reverse Ledger Entry",
+        "description": "Atomically reverse a recorded ledger entry, restoring balances and inserting a reversal row.",
+        "operationId": "reverse_ledger_entry_api_cashflows_ledger__ledger_id__reverse_post",
+        "parameters": [
+          {
+            "name": "ledger_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Ledger Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CashflowLedgerReverseRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashflowLedgerReverseResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/cashflows": {
       "get": {
         "tags": [
@@ -2361,6 +2515,52 @@
               }
             ],
             "title": "Amount"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "asset_account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Account Id"
+          },
+          "to_asset_account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Asset Account Id"
+          },
+          "linked_debt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Debt Id"
           }
         },
         "type": "object",
@@ -2624,6 +2824,17 @@
             ],
             "title": "Linked Debt Id"
           },
+          "linked_payment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Payment Id"
+          },
           "scheduled_id": {
             "anyOf": [
               {
@@ -2650,6 +2861,22 @@
             "type": "string",
             "format": "date",
             "title": "Posted Date"
+          },
+          "is_reversed": {
+            "type": "boolean",
+            "title": "Is Reversed",
+            "default": false
+          },
+          "reversed_entry_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reversed Entry Id"
           }
         },
         "type": "object",
@@ -2663,6 +2890,157 @@
           "posted_date"
         ],
         "title": "CashflowLedgerResponse"
+      },
+      "CashflowLedgerReverseRequest": {
+        "properties": {
+          "posted_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posted Date"
+          }
+        },
+        "type": "object",
+        "title": "CashflowLedgerReverseRequest"
+      },
+      "CashflowLedgerReverseResponse": {
+        "properties": {
+          "original_entry": {
+            "$ref": "#/components/schemas/CashflowLedgerResponse"
+          },
+          "reversal_entry": {
+            "$ref": "#/components/schemas/CashflowLedgerResponse"
+          },
+          "asset_account": {
+            "$ref": "#/components/schemas/AssetAccountResponse"
+          },
+          "destination_asset_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetAccountResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "debt_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DebtAccountResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "original_entry",
+          "reversal_entry",
+          "asset_account"
+        ],
+        "title": "CashflowLedgerReverseResponse"
+      },
+      "CashflowLedgerUpdate": {
+        "properties": {
+          "asset_account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Account Id"
+          },
+          "to_asset_account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Asset Account Id"
+          },
+          "linked_debt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Debt Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "flow_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashflowType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "gt": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "posted_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posted Date"
+          }
+        },
+        "type": "object",
+        "title": "CashflowLedgerUpdate"
       },
       "CashflowProjectionPoint": {
         "properties": {

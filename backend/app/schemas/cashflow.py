@@ -226,6 +226,26 @@ class CashflowLedgerCreate(BaseModel):
         return self
 
 
+class CashflowLedgerUpdate(BaseModel):
+    asset_account_id: int | None = None
+    to_asset_account_id: int | None = None
+    linked_debt_id: int | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=150)
+    flow_type: CashflowType | None = None
+    amount: MoneyDecimal | None = Field(default=None, gt=Decimal("0.00"))
+    posted_date: date | None = None
+
+    @field_validator("title")
+    @classmethod
+    def strip_optional_title(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Title cannot be blank")
+        return cleaned
+
+
 class CashflowLedgerResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -234,16 +254,45 @@ class CashflowLedgerResponse(BaseModel):
     asset_account_id: int
     to_asset_account_id: int | None = None
     linked_debt_id: int | None = None
+    linked_payment_id: int | None = None
     scheduled_id: int | None = None
     title: str
     flow_type: CashflowType
     amount: MoneyDecimal
     posted_date: date
+    is_reversed: bool = False
+    reversed_entry_id: int | None = None
+
+
+class CashflowLedgerReverseRequest(BaseModel):
+    posted_date: date | None = None
+
+
+class CashflowLedgerReverseResponse(BaseModel):
+    original_entry: CashflowLedgerResponse
+    reversal_entry: CashflowLedgerResponse
+    asset_account: AssetAccountResponse
+    destination_asset_account: AssetAccountResponse | None = None
+    debt_account: DebtAccountResponse | None = None
 
 
 class CashflowExecuteRequest(BaseModel):
     posted_date: date | None = None
     amount: MoneyDecimal | None = Field(default=None, gt=Decimal("0.00"))
+    title: str | None = Field(default=None, min_length=1, max_length=150)
+    asset_account_id: int | None = None
+    to_asset_account_id: int | None = None
+    linked_debt_id: int | None = None
+
+    @field_validator("title")
+    @classmethod
+    def strip_optional_title(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Title cannot be blank")
+        return cleaned
 
 
 class CashflowExecuteResponse(BaseModel):
