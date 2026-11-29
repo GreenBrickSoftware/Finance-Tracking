@@ -1,0 +1,1917 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Debt & Cashflow Tracker",
+    "description": "Manual-entry Debt & Cashflow Tracker API. Milestone 1 locks the SQLite schema, authentication foundation, and canonical OpenAPI models.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/auth/config": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get Auth Config",
+        "description": "Return public authentication configuration.",
+        "operationId": "get_auth_config_api_auth_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthConfigResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/register": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Register",
+        "description": "Create a new user account when registration is enabled.",
+        "operationId": "register_api_auth_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserRegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Login",
+        "description": "Authenticate an existing user by username or email and set session cookie.",
+        "operationId": "login_api_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Logout",
+        "description": "Clear the authenticated user's session cookie.",
+        "operationId": "logout_api_auth_logout_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get Me",
+        "description": "Return the currently authenticated user profile.",
+        "operationId": "get_me_api_auth_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/password": {
+      "put": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Update Password",
+        "description": "Update the authenticated user's password after verifying the current password.",
+        "operationId": "update_password_api_users_password_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/export": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Export User Data",
+        "description": "Export all financial records owned by the authenticated user.",
+        "operationId": "export_user_data_api_users_export_get",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "type": "string",
+              "default": "json",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exported user financial data as JSON or CSV",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/csv": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/me": {
+      "delete": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Delete Account",
+        "description": "Permanently delete the authenticated user and cascade-delete all owned data.",
+        "operationId": "delete_account_api_users_me_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Health Check",
+        "description": "Return service and database connectivity status.",
+        "operationId": "health_check_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AuthConfigResponse": {
+        "properties": {
+          "allow_registration": {
+            "type": "boolean",
+            "title": "Allow Registration"
+          }
+        },
+        "type": "object",
+        "required": [
+          "allow_registration"
+        ],
+        "title": "AuthConfigResponse"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status",
+            "default": "ok"
+          },
+          "db": {
+            "type": "string",
+            "const": "connected",
+            "title": "Db",
+            "default": "connected"
+          }
+        },
+        "type": "object",
+        "title": "HealthResponse"
+      },
+      "MessageResponse": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "MessageResponse"
+      },
+      "PasswordChangeRequest": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Current Password"
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "New Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "PasswordChangeRequest"
+      },
+      "UserLoginRequest": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Username",
+            "description": "Username or email address"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "UserLoginRequest"
+      },
+      "UserRegisterRequest": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 3,
+            "pattern": "^[A-Za-z0-9_.-]+$",
+            "title": "Username"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 8,
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "username",
+          "email",
+          "password"
+        ],
+        "title": "UserRegisterRequest"
+      },
+      "UserResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "title": "Email"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "email",
+          "created_at"
+        ],
+        "title": "UserResponse"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "AssetAccountCreate": {
+        "properties": {
+          "name": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "account_type": {
+            "$ref": "#/components/schemas/AssetAccountType"
+          },
+          "subtype": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetSubtype"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0.00",
+            "title": "Balance"
+          }
+        },
+        "required": [
+          "name",
+          "account_type"
+        ],
+        "title": "AssetAccountCreate",
+        "type": "object"
+      },
+      "AssetAccountResponse": {
+        "properties": {
+          "name": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "account_type": {
+            "$ref": "#/components/schemas/AssetAccountType"
+          },
+          "subtype": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetSubtype"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "balance": {
+            "default": 0.0,
+            "title": "Balance",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "account_type",
+          "id",
+          "user_id",
+          "updated_at"
+        ],
+        "title": "AssetAccountResponse",
+        "type": "object"
+      },
+      "AssetAccountType": {
+        "enum": [
+          "checking",
+          "savings",
+          "investment"
+        ],
+        "title": "AssetAccountType",
+        "type": "string"
+      },
+      "AssetAccountUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 150,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Name"
+          },
+          "account_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetAccountType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "subtype": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetSubtype"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Balance"
+          }
+        },
+        "title": "AssetAccountUpdate",
+        "type": "object"
+      },
+      "AssetSubtype": {
+        "enum": [
+          "401k",
+          "ira",
+          "roth_ira",
+          "brokerage"
+        ],
+        "title": "AssetSubtype",
+        "type": "string"
+      },
+      "CashflowForecastResponse": {
+        "properties": {
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "has_negative_balance_warning": {
+            "title": "Has Negative Balance Warning",
+            "type": "boolean"
+          },
+          "lowest_balance": {
+            "title": "Lowest Balance",
+            "type": "number"
+          },
+          "lowest_balance_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lowest Balance Date"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/CashflowProjectionPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date",
+          "has_negative_balance_warning",
+          "lowest_balance",
+          "points"
+        ],
+        "title": "CashflowForecastResponse",
+        "type": "object"
+      },
+      "CashflowFrequency": {
+        "enum": [
+          "one_time",
+          "weekly",
+          "bi_weekly",
+          "semi_monthly",
+          "monthly",
+          "quarterly",
+          "annually"
+        ],
+        "title": "CashflowFrequency",
+        "type": "string"
+      },
+      "CashflowLedgerCreate": {
+        "properties": {
+          "asset_account_id": {
+            "title": "Asset Account Id",
+            "type": "integer"
+          },
+          "scheduled_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scheduled Id"
+          },
+          "title": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "flow_type": {
+            "$ref": "#/components/schemas/CashflowType"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "posted_date": {
+            "format": "date",
+            "title": "Posted Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset_account_id",
+          "title",
+          "flow_type",
+          "amount",
+          "posted_date"
+        ],
+        "title": "CashflowLedgerCreate",
+        "type": "object"
+      },
+      "CashflowLedgerResponse": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "asset_account_id": {
+            "title": "Asset Account Id",
+            "type": "integer"
+          },
+          "scheduled_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scheduled Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "flow_type": {
+            "$ref": "#/components/schemas/CashflowType"
+          },
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "posted_date": {
+            "format": "date",
+            "title": "Posted Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "asset_account_id",
+          "title",
+          "flow_type",
+          "amount",
+          "posted_date"
+        ],
+        "title": "CashflowLedgerResponse",
+        "type": "object"
+      },
+      "CashflowProjectionPoint": {
+        "properties": {
+          "projection_date": {
+            "format": "date",
+            "title": "Projection Date",
+            "type": "string"
+          },
+          "asset_account_id": {
+            "title": "Asset Account Id",
+            "type": "integer"
+          },
+          "projected_balance": {
+            "title": "Projected Balance",
+            "type": "number"
+          },
+          "delta": {
+            "title": "Delta",
+            "type": "number"
+          },
+          "events": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "is_negative": {
+            "title": "Is Negative",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projection_date",
+          "asset_account_id",
+          "projected_balance",
+          "delta",
+          "events",
+          "is_negative"
+        ],
+        "title": "CashflowProjectionPoint",
+        "type": "object"
+      },
+      "CashflowType": {
+        "enum": [
+          "deposit",
+          "debit"
+        ],
+        "title": "CashflowType",
+        "type": "string"
+      },
+      "DashboardSummaryResponse": {
+        "properties": {
+          "total_debt": {
+            "title": "Total Debt",
+            "type": "number"
+          },
+          "total_assets": {
+            "title": "Total Assets",
+            "type": "number"
+          },
+          "net_worth": {
+            "title": "Net Worth",
+            "type": "number"
+          },
+          "total_min_monthly_debt_payment": {
+            "title": "Total Min Monthly Debt Payment",
+            "type": "number"
+          },
+          "weighted_avg_apr": {
+            "title": "Weighted Avg Apr",
+            "type": "number"
+          },
+          "active_debt_count": {
+            "title": "Active Debt Count",
+            "type": "integer"
+          },
+          "asset_account_count": {
+            "title": "Asset Account Count",
+            "type": "integer"
+          },
+          "upcoming_cashflows_count": {
+            "title": "Upcoming Cashflows Count",
+            "type": "integer"
+          },
+          "estimated_debt_free_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Estimated Debt Free Date"
+          }
+        },
+        "required": [
+          "total_debt",
+          "total_assets",
+          "net_worth",
+          "total_min_monthly_debt_payment",
+          "weighted_avg_apr",
+          "active_debt_count",
+          "asset_account_count",
+          "upcoming_cashflows_count"
+        ],
+        "title": "DashboardSummaryResponse",
+        "type": "object"
+      },
+      "DebtAccountCreate": {
+        "properties": {
+          "name": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/DebtCategory"
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Balance"
+          },
+          "apr": {
+            "anyOf": [
+              {
+                "maximum": 999.999,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Apr"
+          },
+          "min_payment": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Min Payment"
+          },
+          "due_day": {
+            "maximum": 31,
+            "minimum": 1,
+            "title": "Due Day",
+            "type": "integer"
+          },
+          "credit_limit": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Credit Limit"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "category",
+          "balance",
+          "apr",
+          "min_payment",
+          "due_day"
+        ],
+        "title": "DebtAccountCreate",
+        "type": "object"
+      },
+      "DebtAccountResponse": {
+        "properties": {
+          "name": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/DebtCategory"
+          },
+          "balance": {
+            "title": "Balance",
+            "type": "number"
+          },
+          "apr": {
+            "title": "Apr",
+            "type": "number"
+          },
+          "min_payment": {
+            "title": "Min Payment",
+            "type": "number"
+          },
+          "due_day": {
+            "maximum": 31,
+            "minimum": 1,
+            "title": "Due Day",
+            "type": "integer"
+          },
+          "credit_limit": {
+            "anyOf": [
+              {
+                "ge": "0.00",
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Credit Limit"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "category",
+          "balance",
+          "apr",
+          "min_payment",
+          "due_day",
+          "id",
+          "user_id",
+          "updated_at"
+        ],
+        "title": "DebtAccountResponse",
+        "type": "object"
+      },
+      "DebtAccountUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 150,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Name"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DebtCategory"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Balance"
+          },
+          "apr": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.000",
+                "le": "999.999"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Apr"
+          },
+          "min_payment": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Min Payment"
+          },
+          "due_day": {
+            "anyOf": [
+              {
+                "maximum": 31,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Due Day"
+          },
+          "credit_limit": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Credit Limit"
+          },
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Is Active"
+          }
+        },
+        "title": "DebtAccountUpdate",
+        "type": "object"
+      },
+      "DebtCategory": {
+        "enum": [
+          "credit_card",
+          "personal_loan",
+          "auto_loan",
+          "student_loan",
+          "line_of_credit"
+        ],
+        "title": "DebtCategory",
+        "type": "string"
+      },
+      "DebtPaymentCreate": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "payment_date": {
+            "format": "date",
+            "title": "Payment Date",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Note"
+          }
+        },
+        "required": [
+          "amount",
+          "payment_date"
+        ],
+        "title": "DebtPaymentCreate",
+        "type": "object"
+      },
+      "DebtPaymentResponse": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "debt_account_id": {
+            "title": "Debt Account Id",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "payment_date": {
+            "format": "date",
+            "title": "Payment Date",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Note"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "debt_account_id",
+          "user_id",
+          "amount",
+          "payment_date",
+          "created_at"
+        ],
+        "title": "DebtPaymentResponse",
+        "type": "object"
+      },
+      "PayoffAccountSummary": {
+        "properties": {
+          "debt_account_id": {
+            "title": "Debt Account Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "payoff_date": {
+            "format": "date",
+            "title": "Payoff Date",
+            "type": "string"
+          },
+          "months_to_payoff": {
+            "title": "Months To Payoff",
+            "type": "integer"
+          },
+          "total_interest": {
+            "title": "Total Interest",
+            "type": "number"
+          },
+          "total_paid": {
+            "title": "Total Paid",
+            "type": "number"
+          }
+        },
+        "required": [
+          "debt_account_id",
+          "name",
+          "payoff_date",
+          "months_to_payoff",
+          "total_interest",
+          "total_paid"
+        ],
+        "title": "PayoffAccountSummary",
+        "type": "object"
+      },
+      "PayoffComparisonResponse": {
+        "properties": {
+          "avalanche": {
+            "$ref": "#/components/schemas/PayoffSimulationResponse"
+          },
+          "snowball": {
+            "$ref": "#/components/schemas/PayoffSimulationResponse"
+          },
+          "interest_saved_by_avalanche": {
+            "title": "Interest Saved By Avalanche",
+            "type": "number"
+          },
+          "months_saved_by_avalanche": {
+            "title": "Months Saved By Avalanche",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "avalanche",
+          "snowball",
+          "interest_saved_by_avalanche",
+          "months_saved_by_avalanche"
+        ],
+        "title": "PayoffComparisonResponse",
+        "type": "object"
+      },
+      "PayoffSchedulePoint": {
+        "properties": {
+          "month_index": {
+            "title": "Month Index",
+            "type": "integer"
+          },
+          "month_date": {
+            "format": "date",
+            "title": "Month Date",
+            "type": "string"
+          },
+          "total_balance": {
+            "title": "Total Balance",
+            "type": "number"
+          },
+          "total_interest_paid": {
+            "title": "Total Interest Paid",
+            "type": "number"
+          },
+          "total_principal_paid": {
+            "title": "Total Principal Paid",
+            "type": "number"
+          },
+          "balances_by_debt": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Balances By Debt",
+            "type": "object"
+          }
+        },
+        "required": [
+          "month_index",
+          "month_date",
+          "total_balance",
+          "total_interest_paid",
+          "total_principal_paid",
+          "balances_by_debt"
+        ],
+        "title": "PayoffSchedulePoint",
+        "type": "object"
+      },
+      "PayoffSimulationRequest": {
+        "properties": {
+          "strategy": {
+            "$ref": "#/components/schemas/PayoffStrategy",
+            "default": "avalanche"
+          },
+          "extra_monthly_payment": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0.00",
+            "title": "Extra Monthly Payment"
+          },
+          "lump_sum_payment": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0.00",
+            "title": "Lump Sum Payment"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Start Date"
+          }
+        },
+        "title": "PayoffSimulationRequest",
+        "type": "object"
+      },
+      "PayoffSimulationResponse": {
+        "properties": {
+          "strategy": {
+            "$ref": "#/components/schemas/PayoffStrategy"
+          },
+          "debt_free_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Debt Free Date"
+          },
+          "months_to_debt_free": {
+            "title": "Months To Debt Free",
+            "type": "integer"
+          },
+          "total_interest": {
+            "title": "Total Interest",
+            "type": "number"
+          },
+          "total_paid": {
+            "title": "Total Paid",
+            "type": "number"
+          },
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/PayoffAccountSummary"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "timeline": {
+            "items": {
+              "$ref": "#/components/schemas/PayoffSchedulePoint"
+            },
+            "title": "Timeline",
+            "type": "array"
+          }
+        },
+        "required": [
+          "strategy",
+          "months_to_debt_free",
+          "total_interest",
+          "total_paid",
+          "accounts",
+          "timeline"
+        ],
+        "title": "PayoffSimulationResponse",
+        "type": "object"
+      },
+      "PayoffStrategy": {
+        "enum": [
+          "avalanche",
+          "snowball"
+        ],
+        "title": "PayoffStrategy",
+        "type": "string"
+      },
+      "ScheduledCashflowCreate": {
+        "properties": {
+          "asset_account_id": {
+            "title": "Asset Account Id",
+            "type": "integer"
+          },
+          "linked_debt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Linked Debt Id"
+          },
+          "title": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "flow_type": {
+            "$ref": "#/components/schemas/CashflowType"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "frequency": {
+            "$ref": "#/components/schemas/CashflowFrequency"
+          },
+          "next_date": {
+            "format": "date",
+            "title": "Next Date",
+            "type": "string"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "End Date"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "asset_account_id",
+          "title",
+          "flow_type",
+          "amount",
+          "frequency",
+          "next_date"
+        ],
+        "title": "ScheduledCashflowCreate",
+        "type": "object"
+      },
+      "ScheduledCashflowResponse": {
+        "properties": {
+          "asset_account_id": {
+            "title": "Asset Account Id",
+            "type": "integer"
+          },
+          "linked_debt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Linked Debt Id"
+          },
+          "title": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "flow_type": {
+            "$ref": "#/components/schemas/CashflowType"
+          },
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "frequency": {
+            "$ref": "#/components/schemas/CashflowFrequency"
+          },
+          "next_date": {
+            "format": "date",
+            "title": "Next Date",
+            "type": "string"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "End Date"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "asset_account_id",
+          "title",
+          "flow_type",
+          "amount",
+          "frequency",
+          "next_date",
+          "id",
+          "user_id"
+        ],
+        "title": "ScheduledCashflowResponse",
+        "type": "object"
+      },
+      "ScheduledCashflowUpdate": {
+        "properties": {
+          "asset_account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Asset Account Id"
+          },
+          "linked_debt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Linked Debt Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 150,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Title"
+          },
+          "flow_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashflowType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "gt": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Amount"
+          },
+          "frequency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashflowFrequency"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "next_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Next Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "End Date"
+          },
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Is Active"
+          }
+        },
+        "title": "ScheduledCashflowUpdate",
+        "type": "object"
+      },
+      "UserDataExport": {
+        "properties": {
+          "exported_at": {
+            "format": "date-time",
+            "title": "Exported At",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserResponse"
+          },
+          "debt_accounts": {
+            "items": {
+              "$ref": "#/components/schemas/DebtAccountResponse"
+            },
+            "title": "Debt Accounts",
+            "type": "array"
+          },
+          "debt_payments": {
+            "items": {
+              "$ref": "#/components/schemas/DebtPaymentResponse"
+            },
+            "title": "Debt Payments",
+            "type": "array"
+          },
+          "asset_accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AssetAccountResponse"
+            },
+            "title": "Asset Accounts",
+            "type": "array"
+          },
+          "scheduled_cashflows": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduledCashflowResponse"
+            },
+            "title": "Scheduled Cashflows",
+            "type": "array"
+          },
+          "cashflow_ledger": {
+            "items": {
+              "$ref": "#/components/schemas/CashflowLedgerResponse"
+            },
+            "title": "Cashflow Ledger",
+            "type": "array"
+          }
+        },
+        "required": [
+          "exported_at",
+          "user",
+          "debt_accounts",
+          "debt_payments",
+          "asset_accounts",
+          "scheduled_cashflows",
+          "cashflow_ledger"
+        ],
+        "title": "UserDataExport",
+        "type": "object"
+      }
+    }
+  }
+}

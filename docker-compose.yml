@@ -1,0 +1,16 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_PATH: /data/finance.db
+      SECRET_KEY: ${SECRET_KEY:-dev-insecure-change-me-in-production-32bytes}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-*}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
