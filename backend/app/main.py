@@ -10,7 +10,11 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import check_db_connection, get_db, init_db
+from app.routers.analytics import router as analytics_router
+from app.routers.assets import router as assets_router
 from app.routers.auth import router as auth_router
+from app.routers.cashflows import router as cashflows_router
+from app.routers.debts import router as debts_router
 from app.routers.users import router as users_router
 from app.schemas import CANONICAL_OPENAPI_SCHEMAS, HealthResponse
 
@@ -29,8 +33,9 @@ def create_app() -> FastAPI:
         title=app_settings.APP_NAME,
         version=app_settings.APP_VERSION,
         description=(
-            "Manual-entry Debt & Cashflow Tracker API. "
-            "Milestone 1 locks the SQLite schema, authentication foundation, and canonical OpenAPI models."
+            "Manual-entry Debt & Cashflow Tracker API covering authentication, debt & payment "
+            "tracking, Snowball vs. Avalanche payoff analytics, asset accounts, scheduled "
+            "cashflows, ledger execution, and 30/60/90-day liquid cashflow forecasting."
         ),
         lifespan=lifespan,
     )
@@ -45,6 +50,10 @@ def create_app() -> FastAPI:
 
     application.include_router(auth_router)
     application.include_router(users_router)
+    application.include_router(debts_router)
+    application.include_router(assets_router)
+    application.include_router(cashflows_router)
+    application.include_router(analytics_router)
 
     @application.get("/health", response_model=HealthResponse, tags=["system"])
     def health_check(db: Session = Depends(get_db)) -> HealthResponse:
