@@ -108,12 +108,13 @@ def get_cashflow_forecast(
     )
 
 
+@router.get("/dashboard", response_model=DashboardSummaryResponse)
 @router.get("/dashboard-summary", response_model=DashboardSummaryResponse)
 def get_dashboard_summary(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DashboardSummaryResponse:
-    """Return Net Worth ((Checking + Savings) + Investments - Total Debt) and dashboard KPIs."""
+    """Return Net Worth ((Checking + Savings) + Investments - Total Debt), 14-day obligations, and KPIs."""
     assets = list(
         db.scalars(
             select(AssetAccount)

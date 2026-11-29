@@ -84,14 +84,18 @@ def test_asset_crud_subtypes_and_inline_balance_update(client: TestClient) -> No
     assert len(client.get("/api/assets").json()) == 6
     assert len(client.get("/api/assets?account_type=investment").json()) == 4
 
-    # Inline balance update via PATCH /api/assets/{id}/balance
-    patched = client.patch(f"/api/assets/{checking['id']}/balance", json={"balance": 3125.75})
+    # Inline balance update via PATCH /api/assets/{id} (primary locked route) and /balance
+    patched = client.patch(f"/api/assets/{checking['id']}", json={"balance": 3000.00})
     assert patched.status_code == 200
-    assert patched.json()["balance"] == 3125.75
+    assert patched.json()["balance"] == 3000.00
 
-    # Refusal: setting subtype on checking via PUT
+    patched_bal = client.patch(f"/api/assets/{checking['id']}/balance", json={"balance": 3125.75})
+    assert patched_bal.status_code == 200
+    assert patched_bal.json()["balance"] == 3125.75
+
+    # Refusal: setting subtype on checking via PATCH
     assert (
-        client.put(f"/api/assets/{checking['id']}", json={"subtype": "ira"}).status_code == 422
+        client.patch(f"/api/assets/{checking['id']}", json={"subtype": "ira"}).status_code == 422
     )
     assert client.get(f"/api/assets/{checking['id']}").json()["subtype"] is None
 
@@ -169,9 +173,18 @@ def test_scheduled_cashflow_crud_execute_now_deactivation_and_linked_debt(
     assert client.post(f"/api/cashflows/{paycheck['id']}/execute").status_code == 400
     assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 2500.00
 
-    # Completed deactivated cashflow still serializes cleanly on GET /api/cashflows and /api/users/export
-    assert client.get("/api/cashflows").status_code == 200
+    # Completed deactivated cashflow still serializes cleanly and respects include_inactive filter
+    assert len(client.get("/api/cashflows?include_inactive=true").json()) == 1
+    assert len(client.get("/api/cashflows?include_inactive=false").json()) == 0
     assert client.get("/api/users/export?format=json").status_code == 200
+
+    # Edit cashflow title via PATCH /api/cashflows/{id}
+    patched_cf = client.patch(
+        f"/api/cashflows/{paycheck['id']}",
+        json={"title": "Biweekly Paycheck (Completed)"},
+    )
+    assert patched_cf.status_code == 200
+    assert patched_cf.json()["title"] == "Biweekly Paycheck (Completed)"
 
     # 2. One-time debit linked to Car Loan -> atomically deducts checking AND logs debt payment
     car_cf = client.post(
@@ -343,8 +356,9 @@ def test_cashflow_forecast_30_60_90_no_double_counting_and_net_worth_kpi(
     assert "2026-12-10" in fc30["negative_balance_dates"]
     assert "2026-12-12" in fc30["negative_balance_dates"]
 
-    # Net Worth KPI: (Checking 1000 + Savings 500) + Investments 20000 - Total Debt 2000 = 19500
-    dash = client.get("/api/analytics/dashboard-summary")
+    # Net Worth KPI via primary /api/analytics/dashboard route:
+    # (Checking 1000 + Savings 500) + Investments 20000 - Total Debt 2000 = 19500
+    dash = client.get("/api/analytics/dashboard")
     assert dash.status_code == 200
     d = dash.json()
     assert d["liquid_assets"] == 1500.00
@@ -354,6 +368,7 @@ def test_cashflow_forecast_30_60_90_no_double_counting_and_net_worth_kpi(
     assert d["net_worth"] == 19500.00
     assert d["asset_account_count"] == 3
     assert d["active_debt_count"] == 2
+    assert d["upcoming_14d_obligations_amount"] >= 0.0
     assert d["estimated_debt_free_date"] is not None
 
 

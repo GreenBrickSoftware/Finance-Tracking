@@ -70,6 +70,7 @@ def _get_owned_payment_or_404(db: Session, payment_id: int, user_id: int) -> Deb
 
 @router.get("/api/debts", response_model=list[DebtAccountResponse])
 def list_debts(
+    include_inactive: bool = Query(default=True),
     is_active: bool | None = Query(default=None),
     category: DebtCategory | None = Query(default=None),
     current_user: User = Depends(get_current_user),
@@ -79,6 +80,8 @@ def list_debts(
     stmt = select(DebtAccount).where(DebtAccount.user_id == current_user.id)
     if is_active is not None:
         stmt = stmt.where(DebtAccount.is_active == is_active)
+    elif not include_inactive:
+        stmt = stmt.where(DebtAccount.is_active.is_(True))
     if category is not None:
         stmt = stmt.where(DebtAccount.category == category.value)
     stmt = stmt.order_by(DebtAccount.id.asc())
@@ -127,6 +130,7 @@ def get_debt(
     return DebtAccountResponse.model_validate(debt)
 
 
+@router.patch("/api/debts/{debt_id}", response_model=DebtAccountResponse)
 @router.put("/api/debts/{debt_id}", response_model=DebtAccountResponse)
 def update_debt(
     debt_id: int,
@@ -253,6 +257,7 @@ def get_payment(
     return DebtPaymentResponse.model_validate(payment)
 
 
+@router.patch("/api/payments/{payment_id}", response_model=DebtPaymentResponse)
 @router.put("/api/payments/{payment_id}", response_model=DebtPaymentResponse)
 def edit_payment(
     payment_id: int,

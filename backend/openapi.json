@@ -277,6 +277,16 @@
         "operationId": "list_debts_api_debts_get",
         "parameters": [
           {
+            "name": "include_inactive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Inactive"
+            }
+          },
+          {
             "name": "is_active",
             "in": "query",
             "required": false,
@@ -426,6 +436,57 @@
         "summary": "Update Debt",
         "description": "Update a debt account owned by the authenticated user.",
         "operationId": "update_debt_api_debts__debt_id__put",
+        "parameters": [
+          {
+            "name": "debt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Debt Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DebtAccountUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DebtAccountResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "debts"
+        ],
+        "summary": "Update Debt",
+        "description": "Update a debt account owned by the authenticated user.",
+        "operationId": "update_debt_api_debts__debt_id__patch",
         "parameters": [
           {
             "name": "debt_id",
@@ -757,6 +818,57 @@
           }
         }
       },
+      "patch": {
+        "tags": [
+          "debts"
+        ],
+        "summary": "Edit Payment",
+        "description": "Atomically update a debt payment and recalculate the parent debt account balance & is_active.",
+        "operationId": "edit_payment_api_payments__payment_id__patch",
+        "parameters": [
+          {
+            "name": "payment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Payment Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DebtPaymentUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DebtPaymentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "debts"
@@ -986,6 +1098,57 @@
           }
         }
       },
+      "patch": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "Update Asset",
+        "description": "Update an asset account owned by the authenticated user.",
+        "operationId": "update_asset_api_assets__asset_id__patch",
+        "parameters": [
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Asset Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetAccountUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetAccountResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "tags": [
           "assets"
@@ -1130,7 +1293,7 @@
               "type": "integer",
               "maximum": 500,
               "minimum": 1,
-              "default": 100,
+              "default": 50,
               "title": "Limit"
             }
           },
@@ -1223,6 +1386,16 @@
         "description": "List scheduled cashflows owned by the authenticated user.",
         "operationId": "list_scheduled_cashflows_api_cashflows_get",
         "parameters": [
+          {
+            "name": "include_inactive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Inactive"
+            }
+          },
           {
             "name": "is_active",
             "in": "query",
@@ -1389,6 +1562,57 @@
         "summary": "Update Scheduled Cashflow",
         "description": "Update a scheduled cashflow owned by the authenticated user.",
         "operationId": "update_scheduled_cashflow_api_cashflows__cashflow_id__put",
+        "parameters": [
+          {
+            "name": "cashflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cashflow Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduledCashflowUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledCashflowResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "cashflows"
+        ],
+        "summary": "Update Scheduled Cashflow",
+        "description": "Update a scheduled cashflow owned by the authenticated user.",
+        "operationId": "update_scheduled_cashflow_api_cashflows__cashflow_id__patch",
         "parameters": [
           {
             "name": "cashflow_id",
@@ -1701,8 +1925,30 @@
           "analytics"
         ],
         "summary": "Get Dashboard Summary",
-        "description": "Return Net Worth ((Checking + Savings) + Investments - Total Debt) and dashboard KPIs.",
+        "description": "Return Net Worth ((Checking + Savings) + Investments - Total Debt), 14-day obligations, and KPIs.",
         "operationId": "get_dashboard_summary_api_analytics_dashboard_summary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardSummaryResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/analytics/dashboard": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Get Dashboard Summary",
+        "description": "Return Net Worth ((Checking + Savings) + Investments - Total Debt), 14-day obligations, and KPIs.",
+        "operationId": "get_dashboard_summary_api_analytics_dashboard_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2319,6 +2565,11 @@
           "upcoming_cashflows_count": {
             "type": "integer",
             "title": "Upcoming Cashflows Count"
+          },
+          "upcoming_14d_obligations_amount": {
+            "type": "number",
+            "title": "Upcoming 14D Obligations Amount",
+            "default": 0.0
           },
           "estimated_debt_free_date": {
             "anyOf": [
