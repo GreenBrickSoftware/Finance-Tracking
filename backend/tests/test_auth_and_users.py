@@ -102,7 +102,40 @@ def test_auth_config_and_registration_gate(
         },
     )
     assert register_resp.status_code == 403
+    assert "set-cookie" not in {k.lower() for k in register_resp.headers}
     assert db_session.scalar(select(func.count(User.id))) == 0
+
+    # Existing users can still log in while ALLOW_REGISTRATION=false
+    app.dependency_overrides[get_settings] = lambda: test_settings
+    created = client.post(
+        "/api/auth/register",
+        json={
+            "username": "existing_user",
+            "email": "existing@example.com",
+            "password": "StrongPassword123!",
+        },
+    )
+    assert created.status_code == 201
+    client.post("/api/auth/logout")
+
+    app.dependency_overrides[get_settings] = lambda: disabled_settings
+    blocked_second = client.post(
+        "/api/auth/register",
+        json={
+            "username": "second_blocked",
+            "email": "second_blocked@example.com",
+            "password": "StrongPassword123!",
+        },
+    )
+    assert blocked_second.status_code == 403
+    assert db_session.scalar(select(func.count(User.id))) == 1
+
+    existing_login = client.post(
+        "/api/auth/login",
+        json={"username": "existing_user", "password": "StrongPassword123!"},
+    )
+    assert existing_login.status_code == 200
+    assert existing_login.json()["username"] == "existing_user"
 
 
 def test_register_login_me_logout_and_proxy_cookie_flags(
@@ -352,3 +385,73 @@ def test_export_isolation_and_cascading_account_deletion(
     assert db_session.scalar(select(func.count(AssetAccount.id)).where(AssetAccount.user_id == user_b_id)) == 1
     assert db_session.scalar(select(func.count(ScheduledCashflow.id)).where(ScheduledCashflow.user_id == user_b_id)) == 1
     assert db_session.scalar(select(func.count(CashflowLedger.id)).where(CashflowLedger.user_id == user_b_id)) == 1
+
+
+def test_proxy_secure_cookie_flag_across_session_lifecycle(
+    client: TestClient,
+    test_settings: Settings,
+) -> None:
+    # Registration with X-Forwarded-Proto: https sets Secure, HttpOnly, SameSite=lax
+    reg = client.post(
+        "/api/auth/register",
+        headers={"X-Forwarded-Proto": "https"},
+        json={
+            "username": "proxy_cookie_user",
+            "email": "proxy_cookie@example.com",
+            "password": "InitialPassword123!",
+        },
+    )
+    assert reg.status_code == 201
+    reg_cookie_raw = reg.headers.get("set-cookie", "")
+    reg_cookie = reg_cookie_raw.lower()
+    assert f"{test_settings.COOKIE_NAME}=" in reg_cookie
+    assert "httponly" in reg_cookie
+    assert "samesite=lax" in reg_cookie
+    assert "; secure" in reg_cookie
+
+    # Standards-compliant HTTP client refuses to send a Secure cookie over plain http://
+    assert client.get("/api/auth/me").status_code == 401
+
+    # Extract session token as a TLS-terminating proxy forwards it to the origin
+    token = reg.cookies.get(test_settings.COOKIE_NAME)
+    assert token is not None
+
+    # Password rotation behind HTTPS proxy preserves Secure flag on rotated cookie
+    pwd = client.put(
+        "/api/users/password",
+        headers={
+            "X-Forwarded-Proto": "https",
+            "Cookie": f"{test_settings.COOKIE_NAME}={token}",
+        },
+        json={
+            "current_password": "InitialPassword123!",
+            "new_password": "RotatedPassword456!",
+        },
+    )
+    assert pwd.status_code == 200
+    pwd_cookie = pwd.headers.get("set-cookie", "").lower()
+    assert "httponly" in pwd_cookie
+    assert "; secure" in pwd_cookie
+
+    # Logout behind HTTPS proxy clears cookie with Secure flag
+    logout = client.post(
+        "/api/auth/logout",
+        headers={"X-Forwarded-Proto": "https"},
+    )
+    assert logout.status_code == 200
+    logout_cookie = logout.headers.get("set-cookie", "").lower()
+    assert "; secure" in logout_cookie
+
+    # Explicit X-Forwarded-Proto: http overrides CF-Visitor https -> NOT Secure
+    http_login = client.post(
+        "/api/auth/login",
+        headers={
+            "X-Forwarded-Proto": "http",
+            "CF-Visitor": '{"scheme":"https"}',
+        },
+        json={"username": "proxy_cookie_user", "password": "RotatedPassword456!"},
+    )
+    assert http_login.status_code == 200
+    http_cookie = http_login.headers.get("set-cookie", "").lower()
+    assert "httponly" in http_cookie
+    assert "; secure" not in http_cookie

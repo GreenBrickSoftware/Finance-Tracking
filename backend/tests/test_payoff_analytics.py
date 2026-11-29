@@ -259,3 +259,151 @@ def test_payoff_engine_negative_amortization_terminates_cleanly() -> None:
     assert result.debt_free_date is None
     assert result.months_to_debt_free == 24
     assert result.timeline[-1].total_balance > Decimal("10000.00")
+
+
+def test_payoff_exact_decimal_interest_accuracy_and_tiebreakers(client: TestClient) -> None:
+    _register(client, "exact_sim", "exact_sim@example.com")
+
+    # Hand-verified 2-debt scenario:
+    # Debt A: $1000 @ 24% APR (2%/mo), min $100
+    # Debt B: $500 @ 12% APR (1%/mo), min $100
+    # Inactive Debt C: $9000 @ 29.99% APR (must be completely excluded!)
+    debt_a = client.post(
+        "/api/debts",
+        json={
+            "name": "High APR Card",
+            "category": "credit_card",
+            "balance": 1000.00,
+            "apr": 24.0,
+            "min_payment": 100.00,
+            "due_day": 10,
+        },
+    ).json()
+    debt_b = client.post(
+        "/api/debts",
+        json={
+            "name": "Small Low APR Loan",
+            "category": "personal_loan",
+            "balance": 500.00,
+            "apr": 12.0,
+            "min_payment": 100.00,
+            "due_day": 20,
+        },
+    ).json()
+    client.post(
+        "/api/debts",
+        json={
+            "name": "Closed High APR",
+            "category": "credit_card",
+            "balance": 9000.00,
+            "apr": 29.99,
+            "min_payment": 200.00,
+            "due_day": 5,
+            "is_active": False,
+        },
+    )
+
+    resp = client.post(
+        "/api/analytics/payoff-simulation",
+        json={"extra_monthly_payment": 300.00, "start_date": "2026-12-01"},
+    )
+    assert resp.status_code == 200
+    sim = resp.json()
+
+    # Exact hand-calculated totals:
+    # Avalanche: M1 int=25.00, M2 int=16.45, M3 int=7.74 (A paid off), M4 int=0.49 (B paid off) -> 49.68
+    assert sim["avalanche"]["months_to_debt_free"] == 4
+    assert sim["avalanche"]["total_interest"] == 49.68
+    assert sim["avalanche"]["total_paid"] == 1549.68
+    assert sim["avalanche"]["accounts"][0]["debt_account_id"] == debt_a["id"]
+    assert sim["avalanche"]["accounts"][0]["months_to_payoff"] == 3
+    assert sim["avalanche"]["accounts"][1]["debt_account_id"] == debt_b["id"]
+    assert sim["avalanche"]["accounts"][1]["months_to_payoff"] == 4
+
+    # Snowball: M1 int=25.00, M2 int=19.45 (B paid off), M3 int=10.89, M4 int=1.11 (A paid off) -> 56.45
+    assert sim["snowball"]["months_to_debt_free"] == 4
+    assert sim["snowball"]["total_interest"] == 56.45
+    assert sim["snowball"]["total_paid"] == 1556.45
+    assert sim["snowball"]["accounts"][0]["debt_account_id"] == debt_b["id"]
+    assert sim["snowball"]["accounts"][0]["months_to_payoff"] == 2
+    assert sim["snowball"]["accounts"][1]["debt_account_id"] == debt_a["id"]
+    assert sim["snowball"]["accounts"][1]["months_to_payoff"] == 4
+
+    # Exact Avalanche vs. Snowball interest savings: 56.45 - 49.68 = 6.77
+    assert sim["interest_saved_by_avalanche"] == 6.77
+    assert sim["minimums_only"]["total_interest"] > sim["snowball"]["total_interest"]
+    assert sim["minimums_only"]["months_to_debt_free"] > 4
+
+    # Even with $0 extra payment, freed minimum rollover saves interest & months vs minimums-only
+    zero_extra = client.post(
+        "/api/analytics/payoff-simulation",
+        json={"extra_monthly_payment": 0.0, "start_date": "2026-12-01"},
+    ).json()
+    assert zero_extra["avalanche"]["total_interest"] < zero_extra["minimums_only"]["total_interest"]
+    assert zero_extra["snowball"]["total_interest"] < zero_extra["minimums_only"]["total_interest"]
+    assert zero_extra["avalanche"]["months_to_debt_free"] < zero_extra["minimums_only"]["months_to_debt_free"]
+
+    # Negative extra/lump-sum rejected with 422
+    assert (
+        client.post(
+            "/api/analytics/payoff-simulation",
+            json={"extra_monthly_payment": -50.0},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/analytics/payoff-simulation",
+            json={"lump_sum_payment": -100.0},
+        ).status_code
+        == 422
+    )
+
+    # Partial lump sum targets highest APR in Avalanche vs lowest balance in Snowball
+    partial_lump = client.post(
+        "/api/analytics/payoff-simulation",
+        json={"lump_sum_payment": 500.00, "extra_monthly_payment": 0.0, "start_date": "2026-12-01"},
+    ).json()
+    assert partial_lump["snowball"]["accounts"][0]["debt_account_id"] == debt_b["id"]
+    assert partial_lump["snowball"]["accounts"][0]["months_to_payoff"] == 0
+    assert partial_lump["avalanche"]["total_interest"] < partial_lump["snowball"]["total_interest"]
+
+
+def test_analytics_endpoints_tenant_isolation(client: TestClient) -> None:
+    _register(client, "analytics_alice", "analytics_alice@example.com")
+    client.post(
+        "/api/debts",
+        json={
+            "name": "Alice Visa",
+            "category": "credit_card",
+            "balance": 3000.00,
+            "apr": 22.0,
+            "min_payment": 90.00,
+            "due_day": 15,
+            "credit_limit": 6000.00,
+        },
+    )
+    client.post(
+        "/api/assets",
+        json={"name": "Alice Bank", "account_type": "checking", "balance": 5000.00},
+    )
+
+    client.post("/api/auth/logout")
+    _register(client, "analytics_bob", "analytics_bob@example.com")
+
+    bob_summary = client.get("/api/analytics/debt-summary").json()
+    assert bob_summary["total_debt"] == 0.0
+    assert bob_summary["active_debt_count"] == 0
+
+    bob_sim = client.post("/api/analytics/payoff-simulation", json={"extra_monthly_payment": 100.0}).json()
+    assert bob_sim["avalanche"]["total_paid"] == 0.0
+    assert bob_sim["avalanche"]["accounts"] == []
+
+    bob_dash = client.get("/api/analytics/dashboard").json()
+    assert bob_dash["total_debt"] == 0.0
+    assert bob_dash["total_assets"] == 0.0
+    assert bob_dash["net_worth"] == 0.0
+
+    bob_fc = client.get("/api/analytics/cashflow-forecast?days=30&start_date=2026-12-01").json()
+    assert bob_fc["starting_liquid_balance"] == 0.0
+    assert all(p["delta"] == 0.0 for p in bob_fc["points"])
