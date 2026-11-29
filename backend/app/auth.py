@@ -1,5 +1,6 @@
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
+import json
 import time
 
 from argon2 import PasswordHasher
@@ -63,13 +64,46 @@ def decode_access_token(token: str, settings: Settings) -> int | None:
     return int(sub)
 
 
+def get_client_ip(request: Request) -> str:
+    """Resolve the originating client IP behind Cloudflare or standard reverse proxies."""
+    cf_connecting_ip = request.headers.get("cf-connecting-ip")
+    if cf_connecting_ip:
+        ip = cf_connecting_ip.strip()
+        if ip:
+            return ip
+
+    forwarded_for = request.headers.get("x-forwarded-for")
+    if forwarded_for:
+        first_ip = forwarded_for.split(",")[0].strip()
+        if first_ip:
+            return first_ip
+
+    return request.client.host if request.client else "unknown"
+
+
 def is_secure_request(request: Request) -> bool:
-    """Determine if the incoming request arrived over HTTPS, including reverse proxies."""
+    """Determine if the incoming request arrived over HTTPS, including reverse proxies and Cloudflare."""
     forwarded_proto = request.headers.get("x-forwarded-proto")
     if forwarded_proto:
         first_proto = forwarded_proto.split(",")[0].strip().lower()
         if first_proto == "https":
             return True
+        if first_proto == "http":
+            return False
+
+    cf_visitor = request.headers.get("cf-visitor")
+    if cf_visitor:
+        try:
+            visitor_data = json.loads(cf_visitor)
+            if isinstance(visitor_data, dict):
+                scheme = str(visitor_data.get("scheme", "")).strip().lower()
+                if scheme == "https":
+                    return True
+                if scheme == "http":
+                    return False
+        except (ValueError, TypeError):
+            pass
+
     return request.url.scheme.lower() == "https"
 
 
@@ -113,12 +147,7 @@ class LoginRateLimiter:
         self._failures: dict[str, deque[float]] = defaultdict(deque)
 
     def _client_key(self, request: Request) -> str:
-        forwarded_for = request.headers.get("x-forwarded-for")
-        if forwarded_for:
-            first_ip = forwarded_for.split(",")[0].strip()
-            if first_ip:
-                return first_ip
-        return request.client.host if request.client else "unknown"
+        return get_client_ip(request)
 
     def _prune(self, bucket: deque[float], window_seconds: int, now: float) -> None:
         cutoff = now - window_seconds
