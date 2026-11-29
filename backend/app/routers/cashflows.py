@@ -12,7 +12,6 @@ from app.models import (
     DebtAccount,
     ScheduledCashflow,
     User,
-    utcnow,
 )
 from app.schemas.cashflow import (
     AssetAccountResponse,
@@ -20,15 +19,24 @@ from app.schemas.cashflow import (
     CashflowExecuteResponse,
     CashflowLedgerCreate,
     CashflowLedgerResponse,
+    CashflowLedgerReverseRequest,
+    CashflowLedgerReverseResponse,
+    CashflowLedgerUpdate,
     ScheduledCashflowCreate,
     ScheduledCashflowResponse,
     ScheduledCashflowUpdate,
     validate_cashflow_targets,
 )
-from app.schemas.common import CashflowFrequency, CashflowType, MessageResponse, quantize_money
+from app.schemas.common import CashflowFrequency, CashflowType, MessageResponse
 from app.schemas.debt import DebtAccountResponse, DebtPaymentResponse
-from app.services.debt_service import apply_debt_payment, to_money
+from app.services.debt_service import to_money
 from app.services.forecast_engine import advance_scheduled_cashflow_in_place
+from app.services.ledger_service import (
+    apply_ledger_effect,
+    build_compensating_reversal_entry,
+    rollback_ledger_effect,
+    update_ledger_entry_atomically,
+)
 
 router = APIRouter(prefix="/api/cashflows", tags=["cashflows"])
 
@@ -40,6 +48,14 @@ _NON_NULLABLE_CASHFLOW_FIELDS = {
     "frequency",
     "next_date",
     "is_active",
+}
+
+_NON_NULLABLE_LEDGER_FIELDS = {
+    "asset_account_id",
+    "title",
+    "flow_type",
+    "amount",
+    "posted_date",
 }
 
 
@@ -86,6 +102,21 @@ def _get_owned_cashflow_or_404(db: Session, cashflow_id: int, user_id: int) -> S
             detail="Scheduled cashflow not found",
         )
     return cashflow
+
+
+def _get_owned_ledger_or_404(db: Session, ledger_id: int, user_id: int) -> CashflowLedger:
+    entry = db.scalar(
+        select(CashflowLedger).where(
+            CashflowLedger.id == ledger_id,
+            CashflowLedger.user_id == user_id,
+        )
+    )
+    if entry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ledger entry not found",
+        )
+    return entry
 
 
 # ---------------------------------------------------------------------------
@@ -146,43 +177,33 @@ def create_manual_ledger_entry(
         _get_owned_cashflow_or_404(db, payload.scheduled_id, current_user.id)
 
     amt = to_money(payload.amount)
-    current_bal = to_money(asset.balance)
-    if payload.flow_type == CashflowType.deposit:
-        asset.balance = quantize_money(current_bal + amt)
-    else:
-        asset.balance = quantize_money(current_bal - amt)
-    asset.updated_at = utcnow()
-
-    entry = CashflowLedger(
-        user_id=current_user.id,
-        asset_account_id=asset.id,
-        to_asset_account_id=dest_asset.id if dest_asset is not None else None,
-        linked_debt_id=linked_debt.id if linked_debt is not None else None,
-        scheduled_id=payload.scheduled_id,
-        title=payload.title,
-        flow_type=payload.flow_type.value,
-        amount=amt,
-        posted_date=payload.posted_date,
-    )
     try:
-        db.add(asset)
-        if dest_asset is not None and payload.flow_type == CashflowType.transfer:
-            dest_bal = to_money(dest_asset.balance)
-            dest_asset.balance = quantize_money(dest_bal + amt)
-            dest_asset.updated_at = utcnow()
-            db.add(dest_asset)
-        if linked_debt is not None and payload.flow_type in (
-            CashflowType.debit,
-            CashflowType.transfer,
-        ):
-            apply_debt_payment(
-                db,
-                linked_debt,
-                user_id=current_user.id,
-                amount=amt,
-                payment_date=payload.posted_date,
-                note=f"Posted from ledger: {payload.title}",
-            )
+        debt_payment = apply_ledger_effect(
+            db,
+            user_id=current_user.id,
+            flow_type=payload.flow_type.value,
+            amount=amt,
+            posted_date=payload.posted_date,
+            title=payload.title,
+            source_asset=asset,
+            dest_asset=dest_asset,
+            linked_debt=linked_debt,
+            note_prefix="Posted from ledger",
+        )
+        entry = CashflowLedger(
+            user_id=current_user.id,
+            asset_account_id=asset.id,
+            to_asset_account_id=dest_asset.id if dest_asset is not None else None,
+            linked_debt_id=linked_debt.id if linked_debt is not None else None,
+            linked_payment_id=debt_payment.id if debt_payment is not None else None,
+            scheduled_id=payload.scheduled_id,
+            title=payload.title,
+            flow_type=payload.flow_type.value,
+            amount=amt,
+            posted_date=payload.posted_date,
+            is_reversed=False,
+            reversed_entry_id=None,
+        )
         db.add(entry)
         db.commit()
         db.refresh(entry)
@@ -190,6 +211,205 @@ def create_manual_ledger_entry(
         db.rollback()
         raise
     return CashflowLedgerResponse.model_validate(entry)
+
+
+@router.patch("/ledger/{ledger_id}", response_model=CashflowLedgerResponse)
+def update_ledger_entry(
+    ledger_id: int,
+    payload: CashflowLedgerUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CashflowLedgerResponse:
+    """Atomically edit a recorded ledger entry and reconcile affected asset and debt balances."""
+    entry = _get_owned_ledger_or_404(db, ledger_id, current_user.id)
+    if entry.is_reversed:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot edit a ledger entry that has already been reversed",
+        )
+    if entry.reversed_entry_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot edit a compensating reversal ledger entry",
+        )
+
+    updates = payload.model_dump(exclude_unset=True)
+    for field in _NON_NULLABLE_LEDGER_FIELDS:
+        if field in updates and updates[field] is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Field '{field}' cannot be null",
+            )
+
+    effective_flow_type = updates.get("flow_type", entry.flow_type)
+    effective_flow_type_str = (
+        effective_flow_type.value
+        if isinstance(effective_flow_type, CashflowType)
+        else str(effective_flow_type)
+    )
+    effective_asset_id = updates.get("asset_account_id", entry.asset_account_id)
+    effective_title = updates.get("title", entry.title)
+    effective_amount = (
+        to_money(updates["amount"]) if "amount" in updates else to_money(entry.amount)
+    )
+    effective_posted_date = updates.get("posted_date", entry.posted_date)
+
+    effective_to_asset_id = entry.to_asset_account_id
+    effective_linked_debt_id = entry.linked_debt_id
+
+    if "to_asset_account_id" in updates:
+        effective_to_asset_id = updates["to_asset_account_id"]
+        if (
+            effective_to_asset_id is not None
+            and "linked_debt_id" not in updates
+            and effective_flow_type_str == CashflowType.transfer.value
+        ):
+            effective_linked_debt_id = None
+    elif effective_flow_type_str != CashflowType.transfer.value:
+        effective_to_asset_id = None
+
+    if "linked_debt_id" in updates:
+        effective_linked_debt_id = updates["linked_debt_id"]
+        if (
+            effective_linked_debt_id is not None
+            and "to_asset_account_id" not in updates
+            and effective_flow_type_str == CashflowType.transfer.value
+        ):
+            effective_to_asset_id = None
+
+    try:
+        validate_cashflow_targets(
+            effective_flow_type_str,
+            effective_asset_id,
+            effective_to_asset_id,
+            effective_linked_debt_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+    new_source_asset = _get_owned_asset_or_404(db, effective_asset_id, current_user.id)
+    new_dest_asset = (
+        _get_owned_asset_or_404(db, effective_to_asset_id, current_user.id)
+        if effective_to_asset_id is not None
+        else None
+    )
+    new_linked_debt = (
+        _get_owned_debt_or_404(db, effective_linked_debt_id, current_user.id)
+        if effective_linked_debt_id is not None
+        else None
+    )
+
+    try:
+        update_ledger_entry_atomically(
+            db,
+            entry,
+            user_id=current_user.id,
+            new_source_asset=new_source_asset,
+            new_dest_asset=new_dest_asset,
+            new_linked_debt=new_linked_debt,
+            new_flow_type=effective_flow_type_str,
+            new_title=effective_title,
+            new_amount=effective_amount,
+            new_posted_date=effective_posted_date,
+        )
+        db.commit()
+        db.refresh(entry)
+    except Exception:
+        db.rollback()
+        raise
+    return CashflowLedgerResponse.model_validate(entry)
+
+
+@router.post("/ledger/{ledger_id}/reverse", response_model=CashflowLedgerReverseResponse)
+def reverse_ledger_entry(
+    ledger_id: int,
+    payload: CashflowLedgerReverseRequest | None = Body(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CashflowLedgerReverseResponse:
+    """Atomically reverse a recorded ledger entry, restoring balances and inserting a reversal row."""
+    entry = _get_owned_ledger_or_404(db, ledger_id, current_user.id)
+    if entry.is_reversed:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ledger entry has already been reversed",
+        )
+    if entry.reversed_entry_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot reverse a compensating reversal ledger entry",
+        )
+
+    rev_date = (
+        payload.posted_date
+        if payload is not None and payload.posted_date is not None
+        else date.today()
+    )
+
+    try:
+        src_asset, dest_asset, affected_debt = rollback_ledger_effect(
+            db, entry, current_user.id
+        )
+        if src_asset is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Asset account not found",
+            )
+        entry.is_reversed = True
+        db.add(entry)
+
+        reversal_entry = build_compensating_reversal_entry(
+            entry,
+            user_id=current_user.id,
+            posted_date=rev_date,
+        )
+        db.add(reversal_entry)
+        db.commit()
+
+        db.refresh(entry)
+        db.refresh(reversal_entry)
+        db.refresh(src_asset)
+        if dest_asset is not None:
+            db.refresh(dest_asset)
+        if affected_debt is not None:
+            db.refresh(affected_debt)
+    except Exception:
+        db.rollback()
+        raise
+
+    return CashflowLedgerReverseResponse(
+        original_entry=CashflowLedgerResponse.model_validate(entry),
+        reversal_entry=CashflowLedgerResponse.model_validate(reversal_entry),
+        asset_account=AssetAccountResponse.model_validate(src_asset),
+        destination_asset_account=(
+            AssetAccountResponse.model_validate(dest_asset) if dest_asset else None
+        ),
+        debt_account=(
+            DebtAccountResponse.model_validate(affected_debt) if affected_debt else None
+        ),
+    )
+
+
+@router.delete("/ledger/{ledger_id}", response_model=MessageResponse)
+def delete_ledger_entry(
+    ledger_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    """Atomically roll back a ledger entry's balance/debt effects (unless already reversed) and delete it."""
+    entry = _get_owned_ledger_or_404(db, ledger_id, current_user.id)
+    try:
+        if not entry.is_reversed and entry.reversed_entry_id is None:
+            rollback_ledger_effect(db, entry, current_user.id)
+        db.delete(entry)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return MessageResponse(detail="Ledger entry deleted")
 
 
 # ---------------------------------------------------------------------------
@@ -392,91 +612,103 @@ def execute_scheduled_cashflow(
             detail="Cannot execute an inactive scheduled cashflow",
         )
 
-    asset = _get_owned_asset_or_404(db, cashflow.asset_account_id, current_user.id)
-    dest_asset: AssetAccount | None = None
-    linked_debt: DebtAccount | None = None
+    overrides = payload.model_dump(exclude_unset=True) if payload is not None else {}
 
-    if cashflow.flow_type == CashflowType.transfer.value:
-        if cashflow.to_asset_account_id is None and cashflow.linked_debt_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot execute transfer without a valid destination account or linked debt",
-            )
-        if cashflow.to_asset_account_id is not None:
-            if cashflow.to_asset_account_id == cashflow.asset_account_id:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Transfer destination account must differ from source account",
-                )
-            dest_asset = _get_owned_asset_or_404(
-                db, cashflow.to_asset_account_id, current_user.id
-            )
-        if cashflow.linked_debt_id is not None:
-            linked_debt = _get_owned_debt_or_404(db, cashflow.linked_debt_id, current_user.id)
-    elif (
-        cashflow.linked_debt_id is not None
-        and cashflow.flow_type == CashflowType.debit.value
-    ):
-        linked_debt = db.scalar(
-            select(DebtAccount).where(
-                DebtAccount.id == cashflow.linked_debt_id,
-                DebtAccount.user_id == current_user.id,
-            )
-        )
-
-    posted_date = payload.posted_date if payload and payload.posted_date else date.today()
+    posted_date = (
+        overrides["posted_date"]
+        if overrides.get("posted_date") is not None
+        else date.today()
+    )
     effective_amount = (
-        to_money(payload.amount)
-        if payload and payload.amount is not None
+        to_money(overrides["amount"])
+        if overrides.get("amount") is not None
         else to_money(cashflow.amount)
     )
+    effective_title = (
+        overrides["title"]
+        if overrides.get("title") is not None
+        else cashflow.title
+    )
+    effective_asset_id = (
+        overrides["asset_account_id"]
+        if overrides.get("asset_account_id") is not None
+        else cashflow.asset_account_id
+    )
+
+    effective_to_asset_id = cashflow.to_asset_account_id
+    effective_linked_debt_id = cashflow.linked_debt_id
+
+    if "to_asset_account_id" in overrides:
+        effective_to_asset_id = overrides["to_asset_account_id"]
+        if (
+            effective_to_asset_id is not None
+            and "linked_debt_id" not in overrides
+            and cashflow.flow_type == CashflowType.transfer.value
+        ):
+            effective_linked_debt_id = None
+
+    if "linked_debt_id" in overrides:
+        effective_linked_debt_id = overrides["linked_debt_id"]
+        if (
+            effective_linked_debt_id is not None
+            and "to_asset_account_id" not in overrides
+            and cashflow.flow_type == CashflowType.transfer.value
+        ):
+            effective_to_asset_id = None
 
     try:
-        current_balance = to_money(asset.balance)
-        if cashflow.flow_type == CashflowType.deposit.value:
-            asset.balance = quantize_money(current_balance + effective_amount)
-        else:
-            asset.balance = quantize_money(current_balance - effective_amount)
-        asset.updated_at = utcnow()
-        db.add(asset)
+        validate_cashflow_targets(
+            cashflow.flow_type,
+            effective_asset_id,
+            effective_to_asset_id,
+            effective_linked_debt_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
 
-        if dest_asset is not None:
-            dest_balance = to_money(dest_asset.balance)
-            dest_asset.balance = quantize_money(dest_balance + effective_amount)
-            dest_asset.updated_at = utcnow()
-            db.add(dest_asset)
+    asset = _get_owned_asset_or_404(db, effective_asset_id, current_user.id)
+    dest_asset: AssetAccount | None = (
+        _get_owned_asset_or_404(db, effective_to_asset_id, current_user.id)
+        if effective_to_asset_id is not None
+        else None
+    )
+    linked_debt: DebtAccount | None = None
+    if effective_linked_debt_id is not None:
+        if cashflow.flow_type in (CashflowType.transfer.value, CashflowType.debit.value):
+            linked_debt = _get_owned_debt_or_404(db, effective_linked_debt_id, current_user.id)
+
+    try:
+        debt_payment = apply_ledger_effect(
+            db,
+            user_id=current_user.id,
+            flow_type=cashflow.flow_type,
+            amount=effective_amount,
+            posted_date=posted_date,
+            title=effective_title,
+            source_asset=asset,
+            dest_asset=dest_asset,
+            linked_debt=linked_debt,
+            note_prefix="Posted from scheduled cashflow",
+        )
 
         ledger_entry = CashflowLedger(
             user_id=current_user.id,
             asset_account_id=asset.id,
             to_asset_account_id=dest_asset.id if dest_asset is not None else None,
             linked_debt_id=linked_debt.id if linked_debt is not None else None,
+            linked_payment_id=debt_payment.id if debt_payment is not None else None,
             scheduled_id=cashflow.id,
-            title=cashflow.title,
+            title=effective_title,
             flow_type=cashflow.flow_type,
             amount=effective_amount,
             posted_date=posted_date,
+            is_reversed=False,
+            reversed_entry_id=None,
         )
         db.add(ledger_entry)
-
-        debt_payment = None
-        if linked_debt is not None and cashflow.flow_type in (
-            CashflowType.debit.value,
-            CashflowType.transfer.value,
-        ):
-            note_prefix = (
-                f"Transfer from {asset.name}"
-                if cashflow.flow_type == CashflowType.transfer.value
-                else "Posted from scheduled cashflow"
-            )
-            debt_payment = apply_debt_payment(
-                db,
-                linked_debt,
-                user_id=current_user.id,
-                amount=effective_amount,
-                payment_date=posted_date,
-                note=f"{note_prefix}: {cashflow.title}",
-            )
 
         advance_scheduled_cashflow_in_place(cashflow)
         db.add(cashflow)

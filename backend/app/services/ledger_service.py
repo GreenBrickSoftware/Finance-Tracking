@@ -1,0 +1,313 @@
+from datetime import date
+from decimal import Decimal
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import AssetAccount, CashflowLedger, DebtAccount, DebtPayment, utcnow
+from app.schemas.common import CashflowType, quantize_money
+from app.services.debt_service import (
+    apply_debt_payment,
+    delete_debt_payment,
+    to_money,
+    update_debt_payment,
+)
+
+
+def _format_debt_payment_note(
+    flow_type: str,
+    source_asset_name: str,
+    title: str,
+    note_prefix: str | None = None,
+) -> str:
+    if flow_type == CashflowType.transfer.value:
+        prefix = f"Transfer from {source_asset_name}"
+    else:
+        prefix = note_prefix or "Posted from ledger"
+    return f"{prefix}: {title}"
+
+
+def find_linked_debt_payment(
+    db: Session,
+    entry: CashflowLedger,
+    user_id: int,
+) -> tuple[DebtPayment | None, DebtAccount | None]:
+    """Locate the DebtPayment and DebtAccount tied to a ledger entry, if still present."""
+    if entry.linked_payment_id is not None:
+        payment = db.scalar(
+            select(DebtPayment).where(
+                DebtPayment.id == entry.linked_payment_id,
+                DebtPayment.user_id == user_id,
+            )
+        )
+        if payment is not None:
+            debt = db.scalar(
+                select(DebtAccount).where(
+                    DebtAccount.id == payment.debt_account_id,
+                    DebtAccount.user_id == user_id,
+                )
+            )
+            return payment, debt
+        return None, None
+
+    # Fallback for legacy ledger entries created before linked_payment_id existed.
+    if entry.linked_debt_id is not None and entry.flow_type in (
+        CashflowType.debit.value,
+        CashflowType.transfer.value,
+    ):
+        debt = db.scalar(
+            select(DebtAccount).where(
+                DebtAccount.id == entry.linked_debt_id,
+                DebtAccount.user_id == user_id,
+            )
+        )
+        if debt is None:
+            return None, None
+        payment = db.scalar(
+            select(DebtPayment)
+            .where(
+                DebtPayment.user_id == user_id,
+                DebtPayment.debt_account_id == debt.id,
+                DebtPayment.amount == to_money(entry.amount),
+                DebtPayment.payment_date == entry.posted_date,
+            )
+            .order_by(DebtPayment.id.desc())
+        )
+        if payment is not None:
+            return payment, debt
+    return None, None
+
+
+def apply_ledger_effect(
+    db: Session,
+    *,
+    user_id: int,
+    flow_type: str,
+    amount: Decimal,
+    posted_date: date,
+    title: str,
+    source_asset: AssetAccount,
+    dest_asset: AssetAccount | None = None,
+    linked_debt: DebtAccount | None = None,
+    note_prefix: str | None = None,
+) -> DebtPayment | None:
+    """Stage balance updates (and optional DebtPayment) for a ledger entry on the active session."""
+    amt = to_money(amount)
+    src_balance = to_money(source_asset.balance)
+    if flow_type == CashflowType.deposit.value:
+        source_asset.balance = quantize_money(src_balance + amt)
+    else:
+        source_asset.balance = quantize_money(src_balance - amt)
+    source_asset.updated_at = utcnow()
+    db.add(source_asset)
+
+    if dest_asset is not None and flow_type == CashflowType.transfer.value:
+        dest_balance = to_money(dest_asset.balance)
+        dest_asset.balance = quantize_money(dest_balance + amt)
+        dest_asset.updated_at = utcnow()
+        db.add(dest_asset)
+
+    debt_payment: DebtPayment | None = None
+    if linked_debt is not None and flow_type in (
+        CashflowType.debit.value,
+        CashflowType.transfer.value,
+    ):
+        debt_payment = apply_debt_payment(
+            db,
+            linked_debt,
+            user_id=user_id,
+            amount=amt,
+            payment_date=posted_date,
+            note=_format_debt_payment_note(flow_type, source_asset.name, title, note_prefix),
+        )
+        db.flush()
+
+    return debt_payment
+
+
+def rollback_ledger_effect(
+    db: Session,
+    entry: CashflowLedger,
+    user_id: int,
+    *,
+    rollback_debt_payment: bool = True,
+) -> tuple[AssetAccount | None, AssetAccount | None, DebtAccount | None]:
+    """Atomically reverse the balance and debt-payment effects of a non-reversed ledger entry."""
+    amt = to_money(entry.amount)
+
+    src_asset = db.scalar(
+        select(AssetAccount).where(
+            AssetAccount.id == entry.asset_account_id,
+            AssetAccount.user_id == user_id,
+        )
+    )
+    if src_asset is not None:
+        src_balance = to_money(src_asset.balance)
+        if entry.flow_type == CashflowType.deposit.value:
+            src_asset.balance = quantize_money(src_balance - amt)
+        else:
+            src_asset.balance = quantize_money(src_balance + amt)
+        src_asset.updated_at = utcnow()
+        db.add(src_asset)
+
+    dest_asset: AssetAccount | None = None
+    if (
+        entry.flow_type == CashflowType.transfer.value
+        and entry.to_asset_account_id is not None
+    ):
+        dest_asset = db.scalar(
+            select(AssetAccount).where(
+                AssetAccount.id == entry.to_asset_account_id,
+                AssetAccount.user_id == user_id,
+            )
+        )
+        if dest_asset is not None:
+            dest_balance = to_money(dest_asset.balance)
+            dest_asset.balance = quantize_money(dest_balance - amt)
+            dest_asset.updated_at = utcnow()
+            db.add(dest_asset)
+
+    affected_debt: DebtAccount | None = None
+    if rollback_debt_payment and entry.flow_type in (
+        CashflowType.debit.value,
+        CashflowType.transfer.value,
+    ):
+        payment, debt = find_linked_debt_payment(db, entry, user_id)
+        if payment is not None and debt is not None:
+            delete_debt_payment(db, debt, payment)
+            entry.linked_payment_id = None
+            affected_debt = debt
+
+    return src_asset, dest_asset, affected_debt
+
+
+def update_ledger_entry_atomically(
+    db: Session,
+    entry: CashflowLedger,
+    *,
+    user_id: int,
+    new_source_asset: AssetAccount,
+    new_dest_asset: AssetAccount | None,
+    new_linked_debt: DebtAccount | None,
+    new_flow_type: str,
+    new_title: str,
+    new_amount: Decimal,
+    new_posted_date: date,
+) -> None:
+    """Atomically roll back old ledger effects, update entry fields, and apply new effects."""
+    amt = to_money(new_amount)
+    existing_payment, existing_debt = find_linked_debt_payment(db, entry, user_id)
+    reuse_existing_payment = (
+        existing_payment is not None
+        and existing_debt is not None
+        and new_linked_debt is not None
+        and existing_debt.id == new_linked_debt.id
+        and new_flow_type in (CashflowType.debit.value, CashflowType.transfer.value)
+    )
+
+    # 1. Roll back old asset balances (and old debt payment unless updating it in place).
+    rollback_ledger_effect(
+        db,
+        entry,
+        user_id,
+        rollback_debt_payment=not reuse_existing_payment,
+    )
+
+    # 2. Update entry fields.
+    entry.asset_account_id = new_source_asset.id
+    entry.to_asset_account_id = new_dest_asset.id if new_dest_asset is not None else None
+    entry.linked_debt_id = new_linked_debt.id if new_linked_debt is not None else None
+    entry.flow_type = new_flow_type
+    entry.title = new_title
+    entry.amount = amt
+    entry.posted_date = new_posted_date
+
+    # 3. Apply new asset balances (and debt payment update or creation).
+    if reuse_existing_payment and existing_payment is not None and existing_debt is not None:
+        apply_ledger_effect(
+            db,
+            user_id=user_id,
+            flow_type=new_flow_type,
+            amount=amt,
+            posted_date=new_posted_date,
+            title=new_title,
+            source_asset=new_source_asset,
+            dest_asset=new_dest_asset,
+            linked_debt=None,
+        )
+        update_debt_payment(
+            db,
+            existing_debt,
+            existing_payment,
+            new_amount=amt,
+            new_payment_date=new_posted_date,
+            update_note=True,
+            new_note=_format_debt_payment_note(
+                new_flow_type, new_source_asset.name, new_title
+            ),
+        )
+        entry.linked_payment_id = existing_payment.id
+    else:
+        new_payment = apply_ledger_effect(
+            db,
+            user_id=user_id,
+            flow_type=new_flow_type,
+            amount=amt,
+            posted_date=new_posted_date,
+            title=new_title,
+            source_asset=new_source_asset,
+            dest_asset=new_dest_asset,
+            linked_debt=new_linked_debt,
+        )
+        entry.linked_payment_id = new_payment.id if new_payment is not None else None
+
+    db.add(entry)
+
+
+def build_compensating_reversal_entry(
+    entry: CashflowLedger,
+    *,
+    user_id: int,
+    posted_date: date,
+) -> CashflowLedger:
+    """Create the compensating CashflowLedger record that offsets `entry`."""
+    reversal_title = f"Reversal: {entry.title}"[:150]
+    amt = to_money(entry.amount)
+
+    if entry.flow_type == CashflowType.deposit.value:
+        rev_flow_type = CashflowType.debit.value
+        rev_asset_id = entry.asset_account_id
+        rev_to_asset_id = None
+        rev_linked_debt_id = None
+    elif entry.flow_type == CashflowType.debit.value:
+        rev_flow_type = CashflowType.deposit.value
+        rev_asset_id = entry.asset_account_id
+        rev_to_asset_id = None
+        rev_linked_debt_id = entry.linked_debt_id
+    else:
+        # Transfer
+        if entry.to_asset_account_id is not None:
+            rev_flow_type = CashflowType.transfer.value
+            rev_asset_id = entry.to_asset_account_id
+            rev_to_asset_id = entry.asset_account_id
+            rev_linked_debt_id = None
+        else:
+            rev_flow_type = CashflowType.deposit.value
+            rev_asset_id = entry.asset_account_id
+            rev_to_asset_id = None
+            rev_linked_debt_id = entry.linked_debt_id
+
+    return CashflowLedger(
+        user_id=user_id,
+        asset_account_id=rev_asset_id,
+        to_asset_account_id=rev_to_asset_id,
+        linked_debt_id=rev_linked_debt_id,
+        linked_payment_id=None,
+        scheduled_id=None,
+        title=reversal_title,
+        flow_type=rev_flow_type,
+        amount=amt,
+        posted_date=posted_date,
+        is_reversed=False,
+        reversed_entry_id=entry.id,
+    )

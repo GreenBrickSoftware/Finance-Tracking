@@ -111,7 +111,7 @@ export function BankingPage() {
     try {
       const [assetList, debtList, cashflowList, ledgerList] = await Promise.all([
         api.listAssets(),
-        api.listDebts(false),
+        api.listDebts(true),
         api.listCashflows(includeInactiveCashflows),
         api.listCashflowLedger({
           asset_account_id: ledgerAccountFilter ?? undefined,

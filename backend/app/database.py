@@ -84,6 +84,9 @@ def _table_needs_migration(
             "'transfer'" not in create_sql
             or "to_asset_account_id" not in existing_columns
             or "linked_debt_id" not in existing_columns
+            or "linked_payment_id" not in existing_columns
+            or "is_reversed" not in existing_columns
+            or "reversed_entry_id" not in existing_columns
         )
     return False
 

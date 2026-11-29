@@ -12,6 +12,10 @@ import { ApiError, api } from "../api/client";
 import { CashflowChart } from "../components/CashflowChart";
 import type { NavSection } from "../components/Layout";
 import { LogPaymentModal } from "../components/LogPaymentModal";
+import {
+  PostTransactionModal,
+  type PostTransactionCandidate,
+} from "../components/PostTransactionModal";
 import { UpcomingObligations } from "../components/UpcomingObligations";
 import type {
   AssetAccountResponse,
@@ -19,6 +23,7 @@ import type {
   DashboardSummaryResponse,
   DebtAccountResponse,
   ScheduledCashflowResponse,
+  UpcomingObligationItem,
 } from "../types/api";
 import {
   buildUpcomingObligations,
@@ -45,7 +50,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
   const [forecastLoading, setForecastLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [executingId, setExecutingId] = useState<string | null>(null);
+  const [postModalCashflow, setPostModalCashflow] = useState<PostTransactionCandidate | null>(null);
   const [paymentModalDebt, setPaymentModalDebt] = useState<DebtAccountResponse | null>(null);
 
   const loadCoreData = useCallback(async () => {
@@ -138,22 +143,30 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
     await Promise.all([loadCoreData(), loadForecast(days, selectedAccountId)]);
   }
 
-  async function handlePostCashflow(cashflowId: number, itemId: string) {
-    setExecutingId(itemId);
+  function handleOpenPostCashflowModal(item: UpcomingObligationItem) {
+    if (item.scheduled_cashflow_id == null) return;
     setErrorMsg(null);
     setStatusMsg(null);
-    try {
-      const result = await api.executeCashflow(cashflowId);
-      const ledgerEntry = result.ledger_entry;
-      setStatusMsg(
-        `Posted "${ledgerEntry.title}" (${formatCurrency(ledgerEntry.amount)}) to your ledger.`
-      );
-      await Promise.all([loadCoreData(), loadForecast(days, selectedAccountId)]);
-    } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to execute scheduled cashflow.");
-    } finally {
-      setExecutingId(null);
+    const matched = cashflows.find((cf) => cf.id === item.scheduled_cashflow_id);
+    if (matched) {
+      setPostModalCashflow(matched);
+      return;
     }
+    const fallbackAssetId = item.asset_account_id ?? assets[0]?.id;
+    if (fallbackAssetId == null) {
+      setErrorMsg("Unable to locate source account for this scheduled cashflow.");
+      return;
+    }
+    setPostModalCashflow({
+      id: item.scheduled_cashflow_id,
+      title: item.title,
+      flow_type: item.flow_type,
+      amount: item.amount,
+      next_date: item.due_date,
+      asset_account_id: fallbackAssetId,
+      to_asset_account_id: item.to_asset_account_id ?? null,
+      linked_debt_id: item.linked_debt_id ?? null,
+    });
   }
 
   return (
@@ -343,22 +356,41 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
           items={upcomingItems}
           assetsById={assetsById}
           debtsById={debtsById}
-          executingId={executingId}
-          onPostCashflow={handlePostCashflow}
+          onPostCashflow={handleOpenPostCashflowModal}
           onLogDebtPayment={(debt) => setPaymentModalDebt(debt)}
         />
       </div>
+
+      {postModalCashflow && (
+        <PostTransactionModal
+          cashflow={postModalCashflow}
+          assets={assets}
+          debts={debts}
+          onClose={() => setPostModalCashflow(null)}
+          onSuccess={(result) => {
+            const entry = result.ledger_entry;
+            setPostModalCashflow(null);
+            const prefix =
+              entry.flow_type === "transfer" ? "⇄ " : entry.flow_type === "deposit" ? "+" : "-";
+            setStatusMsg(
+              `Posted "${entry.title}" (${prefix}${formatCurrency(entry.amount)}) to your ledger.`
+            );
+            void Promise.all([loadCoreData(), loadForecast(days, selectedAccountId)]);
+          }}
+        />
+      )}
 
       {paymentModalDebt && (
         <LogPaymentModal
           debt={paymentModalDebt}
           onClose={() => setPaymentModalDebt(null)}
           onSuccess={(payment) => {
+            const debtName = paymentModalDebt.name;
             setPaymentModalDebt(null);
             setStatusMsg(
-              `Logged ${formatCurrency(payment.amount)} payment for ${paymentModalDebt.name}.`
+              `Logged ${formatCurrency(payment.amount)} payment for ${debtName}.`
             );
-            void handleRefreshAll();
+            void Promise.all([loadCoreData(), loadForecast(days, selectedAccountId)]);
           }}
         />
       )}

@@ -11,10 +11,13 @@ import {
   Play,
   Plus,
   Power,
+  RotateCcw,
   Trash2,
   X,
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
+import { EditLedgerEntryModal } from "./EditLedgerEntryModal";
+import { PostTransactionModal } from "./PostTransactionModal";
 import type {
   AssetAccountResponse,
   CashflowFrequency,
@@ -92,9 +95,8 @@ export function CashflowScheduler({
   const [subTab, setSubTab] = useState<SchedulerTab>("schedules");
   const [flowFilter, setFlowFilter] = useState<"all" | CashflowType>("all");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [executingId, setExecutingId] = useState<number | null>(null);
 
-  // Create / Edit modal state
+  // Create / Edit schedule modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState<ModalMode>("deposit_expense");
   const [editing, setEditing] = useState<ScheduledCashflowResponse | null>(null);
@@ -112,9 +114,16 @@ export function CashflowScheduler({
     is_active: true,
   });
 
-  // Execute Now custom date modal
-  const [executeTarget, setExecuteTarget] = useState<ScheduledCashflowResponse | null>(null);
-  const [executeDate, setExecuteDate] = useState<string>(toIsoDate());
+  // Confirm-before-post modal state
+  const [postTarget, setPostTarget] = useState<ScheduledCashflowResponse | null>(null);
+
+  // Ledger History edit / reverse / delete modal state
+  const [editingLedgerEntry, setEditingLedgerEntry] = useState<CashflowLedgerResponse | null>(null);
+  const [reverseTarget, setReverseTarget] = useState<CashflowLedgerResponse | null>(null);
+  const [reverseDate, setReverseDate] = useState<string>(toIsoDate());
+  const [reversing, setReversing] = useState(false);
+  const [deleteLedgerTarget, setDeleteLedgerTarget] = useState<CashflowLedgerResponse | null>(null);
+  const [deletingLedger, setDeletingLedger] = useState(false);
 
   const assetsById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const debtsById = useMemo(() => new Map(debts.map((d) => [d.id, d])), [debts]);
@@ -294,25 +303,41 @@ export function CashflowScheduler({
     }
   }
 
-  async function handleExecute(cf: ScheduledCashflowResponse, postedDate?: string) {
-    setExecutingId(cf.id);
+  async function handleConfirmReverse() {
+    if (!reverseTarget) return;
+    setReversing(true);
     setErrorMsg(null);
     try {
-      const result = await api.executeCashflow(
-        cf.id,
-        postedDate ? { posted_date: postedDate } : undefined
-      );
-      const entry = result.ledger_entry;
-      setExecuteTarget(null);
-      const prefix =
-        entry.flow_type === "transfer" ? "⇄ " : entry.flow_type === "deposit" ? "+" : "-";
+      const result = await api.reverseLedgerEntry(reverseTarget.id, {
+        posted_date: reverseDate,
+      });
+      const title = result.original_entry.title;
+      setReverseTarget(null);
+      await onChanged(`Reversed "${title}" and restored affected balances.`);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to reverse ledger transaction.");
+    } finally {
+      setReversing(false);
+    }
+  }
+
+  async function handleConfirmDeleteLedger() {
+    if (!deleteLedgerTarget) return;
+    setDeletingLedger(true);
+    setErrorMsg(null);
+    try {
+      const target = deleteLedgerTarget;
+      await api.deleteLedgerEntry(target.id);
+      setDeleteLedgerTarget(null);
       await onChanged(
-        `Posted "${entry.title}" (${prefix}${formatCurrency(entry.amount)}) to ledger.`
+        target.is_reversed || target.reversed_entry_id != null
+          ? `Deleted ledger entry "${target.title}".`
+          : `Deleted "${target.title}" and rolled back affected balances.`
       );
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to post cashflow.");
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete ledger transaction.");
     } finally {
-      setExecutingId(null);
+      setDeletingLedger(false);
     }
   }
 
@@ -506,7 +531,6 @@ export function CashflowScheduler({
                 const daysDiff = daysUntilDate(cf.next_date);
                 const isDeposit = cf.flow_type === "deposit";
                 const isTransfer = cf.flow_type === "transfer";
-                const isBusy = executingId === cf.id;
 
                 return (
                   <div
@@ -623,15 +647,15 @@ export function CashflowScheduler({
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
-                          disabled={isBusy || !cf.is_active}
+                          disabled={!cf.is_active}
                           onClick={() => {
-                            setExecuteTarget(cf);
-                            setExecuteDate(toIsoDate());
+                            setErrorMsg(null);
+                            setPostTarget(cf);
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-45 dark:text-emerald-300"
                         >
                           <Play className="h-3 w-3" />
-                          {isBusy ? "Posting..." : "Post Now"}
+                          Post Now
                         </button>
 
                         <button
@@ -675,7 +699,8 @@ export function CashflowScheduler({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Immutable record of executed transfers, deposits, and expenses
+              Recorded transfers, deposits, and expenses — edit, reverse, or delete to reconcile
+              balances
             </p>
             <select
               aria-label="Filter ledger by account"
@@ -713,7 +738,8 @@ export function CashflowScheduler({
                     <th className="pb-2.5 pr-4">Title</th>
                     <th className="pb-2.5 pr-4">Account / Flow</th>
                     <th className="pb-2.5 pr-4">Type</th>
-                    <th className="pb-2.5 text-right">Amount</th>
+                    <th className="pb-2.5 pr-4 text-right">Amount</th>
+                    <th className="pb-2.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -729,6 +755,8 @@ export function CashflowScheduler({
                         : undefined;
                     const isDeposit = entry.flow_type === "deposit";
                     const isTransfer = entry.flow_type === "transfer";
+                    const isReversalEntry = entry.reversed_entry_id != null;
+                    const isEditOrReverseDisabled = entry.is_reversed || isReversalEntry;
                     const srcLabel = account ? account.name : `Account #${entry.asset_account_id}`;
                     const dstLabel = toAccount
                       ? toAccount.name
@@ -741,12 +769,26 @@ export function CashflowScheduler({
                             : null;
 
                     return (
-                      <tr key={entry.id}>
+                      <tr key={entry.id} className={entry.is_reversed ? "opacity-65" : ""}>
                         <td className="py-3 pr-4 whitespace-nowrap text-xs text-slate-600 dark:text-slate-300">
                           {formatDate(entry.posted_date)}
                         </td>
                         <td className="py-3 pr-4 font-medium text-slate-900 dark:text-white">
-                          {entry.title}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={entry.is_reversed ? "line-through" : ""}>
+                              {entry.title}
+                            </span>
+                            {entry.is_reversed && (
+                              <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                                Reversed
+                              </span>
+                            )}
+                            {isReversalEntry && (
+                              <span className="rounded-md bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                Reversal
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 pr-4 text-xs text-slate-600 dark:text-slate-300">
                           {dstLabel ? (
@@ -773,16 +815,76 @@ export function CashflowScheduler({
                           </span>
                         </td>
                         <td
-                          className={`py-3 text-right font-semibold tabular-nums ${
-                            isTransfer
-                              ? "text-sky-600 dark:text-sky-400"
-                              : isDeposit
-                                ? "text-emerald-600 dark:text-emerald-400"
-                                : "text-slate-900 dark:text-white"
+                          className={`py-3 pr-4 text-right font-semibold tabular-nums whitespace-nowrap ${
+                            entry.is_reversed
+                              ? "text-slate-400 line-through dark:text-slate-500"
+                              : isTransfer
+                                ? "text-sky-600 dark:text-sky-400"
+                                : isDeposit
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-slate-900 dark:text-white"
                           }`}
                         >
                           {isTransfer ? "⇄ " : isDeposit ? "+" : "-"}
                           {formatCurrency(entry.amount)}
+                        </td>
+                        <td className="py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isEditOrReverseDisabled}
+                              onClick={() => {
+                                setErrorMsg(null);
+                                setEditingLedgerEntry(entry);
+                              }}
+                              aria-label={`Edit ${entry.title}`}
+                              title={
+                                entry.is_reversed
+                                  ? "Cannot edit a reversed entry"
+                                  : isReversalEntry
+                                    ? "Cannot edit a reversal entry"
+                                    : "Edit transaction"
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                            >
+                              <Edit3 className="h-3 w-3" />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isEditOrReverseDisabled}
+                              onClick={() => {
+                                setErrorMsg(null);
+                                setReverseTarget(entry);
+                                setReverseDate(toIsoDate());
+                              }}
+                              aria-label={`Reverse ${entry.title}`}
+                              title={
+                                entry.is_reversed
+                                  ? "Already reversed"
+                                  : isReversalEntry
+                                    ? "Cannot reverse a reversal entry"
+                                    : "Reverse transaction"
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-700 transition hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-40 dark:text-amber-300"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              Reverse
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setErrorMsg(null);
+                                setDeleteLedgerTarget(entry);
+                              }}
+                              aria-label={`Delete ${entry.title}`}
+                              title="Delete transaction"
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-xs font-medium text-rose-600 transition hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              Delete
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1086,27 +1188,149 @@ export function CashflowScheduler({
         </div>
       )}
 
-      {/* Post / Execute Now Confirmation Modal */}
-      {executeTarget && (
+      {/* Confirm-Before-Post Modal */}
+      {postTarget && (
+        <PostTransactionModal
+          cashflow={postTarget}
+          assets={assets}
+          debts={debts}
+          onClose={() => setPostTarget(null)}
+          onSuccess={(result) => {
+            const entry = result.ledger_entry;
+            setPostTarget(null);
+            const prefix =
+              entry.flow_type === "transfer" ? "⇄ " : entry.flow_type === "deposit" ? "+" : "-";
+            void onChanged(
+              `Posted "${entry.title}" (${prefix}${formatCurrency(entry.amount)}) to ledger.`
+            );
+          }}
+        />
+      )}
+
+      {/* Edit Recorded Ledger Transaction Modal */}
+      {editingLedgerEntry && (
+        <EditLedgerEntryModal
+          entry={editingLedgerEntry}
+          assets={assets}
+          debts={debts}
+          onClose={() => setEditingLedgerEntry(null)}
+          onSuccess={(updated) => {
+            setEditingLedgerEntry(null);
+            void onChanged(
+              `Updated ledger entry "${updated.title}" (${formatCurrency(updated.amount)}) and reconciled balances.`
+            );
+          }}
+        />
+      )}
+
+      {/* Reverse Ledger Transaction Confirmation Modal */}
+      {reverseTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="execute-cashflow-title"
+          aria-labelledby="reverse-ledger-title"
         >
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
             <div className="mb-4 flex items-center justify-between">
-              <h3
-                id="execute-cashflow-title"
-                className="text-lg font-semibold text-slate-900 dark:text-white"
-              >
-                {executeTarget.flow_type === "transfer"
-                  ? "Post Transfer to Ledger"
-                  : "Post Cashflow to Ledger"}
-              </h3>
+              <div className="flex items-center gap-2">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                  <RotateCcw className="h-4 w-4" />
+                </div>
+                <h3
+                  id="reverse-ledger-title"
+                  className="text-lg font-semibold text-slate-900 dark:text-white"
+                >
+                  Reverse Transaction
+                </h3>
+              </div>
               <button
                 type="button"
-                onClick={() => setExecuteTarget(null)}
+                onClick={() => setReverseTarget(null)}
+                aria-label="Close modal"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm dark:border-slate-800 dark:bg-slate-950/60">
+              <p className="font-semibold text-slate-900 dark:text-white">{reverseTarget.title}</p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {CASHFLOW_TYPE_LABELS[reverseTarget.flow_type]} •{" "}
+                {formatCurrency(reverseTarget.amount)} • Posted{" "}
+                {formatDate(reverseTarget.posted_date)}
+              </p>
+            </div>
+
+            <p className="mb-4 text-xs text-slate-600 dark:text-slate-300">
+              Reversing this entry marks it as <strong>Reversed</strong>, inserts a compensating
+              reversal entry in the ledger, and atomically restores affected account and debt
+              balances.
+            </p>
+
+            <div className="mb-5">
+              <label
+                htmlFor="reverse-posted-date"
+                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+              >
+                Reversal Date
+              </label>
+              <input
+                id="reverse-posted-date"
+                type="date"
+                value={reverseDate}
+                onChange={(e) => setReverseDate(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReverseTarget(null)}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={reversing}
+                onClick={() => void handleConfirmReverse()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-500 disabled:opacity-60 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {reversing ? "Reversing..." : "Confirm Reversal"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Ledger Transaction Confirmation Modal */}
+      {deleteLedgerTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-ledger-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-rose-500/15 text-rose-600 dark:text-rose-400">
+                  <Trash2 className="h-4 w-4" />
+                </div>
+                <h3
+                  id="delete-ledger-title"
+                  className="text-lg font-semibold text-slate-900 dark:text-white"
+                >
+                  Delete Ledger Transaction
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteLedgerTarget(null)}
                 aria-label="Close modal"
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
@@ -1116,69 +1340,37 @@ export function CashflowScheduler({
 
             <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm dark:border-slate-800 dark:bg-slate-950/60">
               <p className="font-semibold text-slate-900 dark:text-white">
-                {executeTarget.title}
+                {deleteLedgerTarget.title}
               </p>
-              {executeTarget.flow_type === "transfer" ? (
-                <div className="mt-1.5 space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                  <p className="font-semibold text-sky-600 dark:text-sky-400">
-                    Transfer ⇄ {formatCurrency(executeTarget.amount)}
-                  </p>
-                  <p className="inline-flex items-center gap-1.5">
-                    <span>
-                      {assetsById.get(executeTarget.asset_account_id)?.name ?? "Source Account"}
-                    </span>
-                    <ArrowRight className="h-3 w-3 shrink-0" />
-                    <span>
-                      {executeTarget.to_asset_account_id != null
-                        ? (assetsById.get(executeTarget.to_asset_account_id)?.name ??
-                          "Destination Account")
-                        : executeTarget.linked_debt_id != null
-                          ? (debtsById.get(executeTarget.linked_debt_id)?.name ?? "Linked Debt")
-                          : "Destination"}
-                    </span>
-                  </p>
-                </div>
-              ) : (
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  {executeTarget.flow_type === "deposit" ? "Deposit +" : "Expense −"}
-                  {formatCurrency(executeTarget.amount)} •{" "}
-                  {assetsById.get(executeTarget.asset_account_id)?.name ?? "Asset Account"}
-                </p>
-              )}
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {CASHFLOW_TYPE_LABELS[deleteLedgerTarget.flow_type]} •{" "}
+                {formatCurrency(deleteLedgerTarget.amount)} • Posted{" "}
+                {formatDate(deleteLedgerTarget.posted_date)}
+              </p>
             </div>
 
-            <div className="mb-5">
-              <label
-                htmlFor="execute-posted-date"
-                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
-              >
-                Posted Date
-              </label>
-              <input
-                id="execute-posted-date"
-                type="date"
-                value={executeDate}
-                onChange={(e) => setExecuteDate(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-              />
-            </div>
+            <p className="mb-5 text-xs text-slate-600 dark:text-slate-300">
+              {deleteLedgerTarget.is_reversed || deleteLedgerTarget.reversed_entry_id != null
+                ? "This entry's balance impact was already reversed. Deleting it removes the ledger record without altering current balances."
+                : "Deleting this entry permanently removes it from the ledger and atomically rolls back its effect on account and linked debt balances."}
+            </p>
 
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setExecuteTarget(null)}
+                onClick={() => setDeleteLedgerTarget(null)}
                 className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                disabled={executingId === executeTarget.id}
-                onClick={() => void handleExecute(executeTarget, executeDate)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                disabled={deletingLedger}
+                onClick={() => void handleConfirmDeleteLedger()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-500 disabled:opacity-60"
               >
-                <Play className="h-3.5 w-3.5" />
-                {executingId === executeTarget.id ? "Posting..." : "Post & Update Balances"}
+                <Trash2 className="h-3.5 w-3.5" />
+                {deletingLedger ? "Deleting..." : "Delete Entry"}
               </button>
             </div>
           </div>

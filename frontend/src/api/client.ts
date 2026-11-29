@@ -7,6 +7,9 @@ import type {
   CashflowExecuteResponse,
   CashflowForecastResponse,
   CashflowLedgerResponse,
+  CashflowLedgerReverseRequest,
+  CashflowLedgerReverseResponse,
+  CashflowLedgerUpdate,
   CashflowType,
   DashboardSummaryResponse,
   DebtAccountCreate,
@@ -269,6 +272,20 @@ export const api = {
         limit: params?.limit ?? 50,
       })}`
     ),
+  updateLedgerEntry: (ledgerId: number, payload: CashflowLedgerUpdate) =>
+    requestJson<CashflowLedgerResponse>(`/api/cashflows/ledger/${ledgerId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  reverseLedgerEntry: (ledgerId: number, payload?: CashflowLedgerReverseRequest) =>
+    requestJson<CashflowLedgerReverseResponse>(`/api/cashflows/ledger/${ledgerId}/reverse`, {
+      method: "POST",
+      body: payload ? JSON.stringify(payload) : JSON.stringify({}),
+    }),
+  deleteLedgerEntry: (ledgerId: number) =>
+    requestJson<MessageResponse>(`/api/cashflows/ledger/${ledgerId}`, {
+      method: "DELETE",
+    }),
 
   // Analytics, Dashboard & Cashflow Forecast
   getDebtSummary: () => requestJson<DebtSummaryResponse>("/api/analytics/debt-summary"),
