@@ -3,14 +3,22 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+import json
+from typing import Any, Literal
 
-from app.models import DebtAccount
+from app.models import DebtAccount, DebtPayment, PayoffPlan
 from app.schemas.analytics import (
     DebtSummaryResponse,
+    GoalDateSolution,
     PayoffAccountSummary,
     PayoffComparisonResponse,
+    PayoffOrderStep,
+    PayoffPlanComparisonResponse,
+    PayoffPlanResponse,
+    PayoffPlanSchedulePoint,
     PayoffSchedulePoint,
     PayoffSimulationResponse,
+    PlanActualMonthPoint,
 )
 from app.schemas.common import PayoffStrategy, quantize_apr, quantize_money
 
@@ -18,6 +26,7 @@ ZERO = Decimal("0.00")
 ZERO_APR = Decimal("0.000")
 HUNDRED = Decimal("100")
 TWELVE = Decimal("12")
+ON_TRACK_TOLERANCE = Decimal("1.00")
 DEFAULT_MAX_MONTHS = 600  # 50-year ceiling prevents infinite loops on negative amortization
 
 
@@ -28,6 +37,45 @@ def add_months(base_date: date, months: int) -> date:
     month = (total_months % 12) + 1
     day = min(base_date.day, calendar.monthrange(year, month)[1])
     return date(year, month, day)
+
+
+def _format_ym(value: date) -> str:
+    return f"{value.year:04d}-{value.month:02d}"
+
+
+def _parse_ym(ym: str) -> tuple[int, int]:
+    year_str, month_str = ym.split("-")
+    return int(year_str), int(month_str)
+
+
+def _iter_months(start_ym: str, end_ym: str) -> list[str]:
+    """Return inclusive list of YYYY-MM strings from start_ym through end_ym."""
+    sy, sm = _parse_ym(start_ym)
+    ey, em = _parse_ym(end_ym)
+    if (sy, sm) > (ey, em):
+        return [start_ym]
+    months: list[str] = []
+    y, m = sy, sm
+    while (y, m) <= (ey, em):
+        months.append(f"{y:04d}-{m:02d}")
+        m += 1
+        if m > 12:
+            m = 1
+            y += 1
+    return months
+
+
+def compute_target_months(start_date: date, goal_date: date) -> int:
+    """Return the largest whole number of billing months m >= 0 such that add_months(start_date, m) <= goal_date."""
+    if goal_date <= start_date:
+        return 0
+    months = (goal_date.year - start_date.year) * 12 + (goal_date.month - start_date.month)
+    months = max(months, 0)
+    while months > 0 and add_months(start_date, months) > goal_date:
+        months -= 1
+    while add_months(start_date, months + 1) <= goal_date:
+        months += 1
+    return months
 
 
 def _to_money(value: Decimal | int | float | str) -> Decimal:
@@ -92,6 +140,7 @@ def compute_debt_summary(debts: Sequence[DebtAccount]) -> DebtSummaryResponse:
 class _SimDebt:
     id: int
     name: str
+    initial_balance: Decimal
     balance: Decimal
     apr: Decimal
     min_payment: Decimal
@@ -106,6 +155,14 @@ def _priority_key(debt: _SimDebt, strategy: PayoffStrategy) -> tuple[Decimal, De
     if strategy == PayoffStrategy.snowball:
         return (debt.balance, -debt.apr, debt.id)
     return (Decimal(debt.id), debt.balance, debt.id)
+
+
+def _initial_priority_key(debt: _SimDebt, strategy: PayoffStrategy) -> tuple[Decimal, Decimal, int]:
+    if strategy == PayoffStrategy.avalanche:
+        return (-debt.apr, debt.initial_balance, debt.id)
+    if strategy == PayoffStrategy.snowball:
+        return (debt.initial_balance, -debt.apr, debt.id)
+    return (Decimal(debt.id), debt.initial_balance, debt.id)
 
 
 def simulate_payoff(
@@ -126,6 +183,7 @@ def simulate_payoff(
         _SimDebt(
             id=d.id,
             name=d.name,
+            initial_balance=_to_money(d.balance),
             balance=_to_money(d.balance),
             apr=_to_apr(d.apr),
             min_payment=_to_money(d.min_payment),
@@ -145,6 +203,7 @@ def simulate_payoff(
             months_saved_vs_minimums=0,
             capped_at_max_months=False,
             accounts=[],
+            payoff_order=[],
             timeline=[],
         )
 
@@ -330,6 +389,55 @@ def simulate_payoff(
         )
     ]
 
+    # Step-by-step ordered payoff plan in strategy priority order (1, 2, 3...)
+    if strategy == PayoffStrategy.minimums_only:
+        priority_sorted = sorted(
+            sim_debts,
+            key=lambda d: (
+                d.payoff_month if d.payoff_month is not None else max_months + 1,
+                d.id,
+            ),
+        )
+    else:
+        priority_sorted = sorted(sim_debts, key=lambda d: _initial_priority_key(d, strategy))
+
+    payoff_order: list[PayoffOrderStep] = []
+    cumulative_prior_minimums = ZERO
+    prev_payoff_month = 1
+
+    for idx, d in enumerate(priority_sorted, start=1):
+        target_month = d.payoff_month if d.payoff_month is not None else months_elapsed
+        target_date = add_months(sim_start, d.payoff_month) if d.payoff_month is not None else None
+
+        if strategy == PayoffStrategy.minimums_only:
+            rollover = ZERO
+            focus_start = 1
+            focused_payment = d.min_payment
+        else:
+            rollover = cumulative_prior_minimums
+            focus_start = 1 if idx == 1 else max(1, prev_payoff_month)
+            focused_payment = quantize_money(d.min_payment + extra + cumulative_prior_minimums)
+            cumulative_prior_minimums = quantize_money(cumulative_prior_minimums + d.min_payment)
+            prev_payoff_month = target_month
+
+        payoff_order.append(
+            PayoffOrderStep(
+                priority=idx,
+                debt_account_id=d.id,
+                name=d.name,
+                initial_balance=d.initial_balance,
+                apr=d.apr,
+                min_payment=d.min_payment,
+                target_payoff_month=target_month,
+                target_payoff_date=target_date,
+                total_interest=d.total_interest,
+                total_paid=d.total_paid,
+                focus_start_month=focus_start,
+                rollover_amount=rollover,
+                focused_monthly_payment=focused_payment,
+            )
+        )
+
     return PayoffSimulationResponse(
         strategy=strategy,
         debt_free_date=debt_free_date,
@@ -340,20 +448,208 @@ def simulate_payoff(
         months_saved_vs_minimums=0,
         capped_at_max_months=capped,
         accounts=account_summaries,
+        payoff_order=payoff_order,
         timeline=timeline,
     )
+
+
+def solve_goal_date_payoff(
+    debts: Sequence[DebtAccount],
+    *,
+    strategy: PayoffStrategy,
+    goal_date: date,
+    lump_sum_payment: Decimal = ZERO,
+    start_date: date | None = None,
+    max_months: int = DEFAULT_MAX_MONTHS,
+) -> tuple[GoalDateSolution, PayoffSimulationResponse]:
+    """Solve for the minimum extra monthly payment (to $0.01) needed to be debt-free by goal_date."""
+    if strategy not in (PayoffStrategy.avalanche, PayoffStrategy.snowball):
+        raise ValueError("Goal-date solver requires strategy to be 'avalanche' or 'snowball'.")
+
+    sim_start = start_date or date.today()
+    if goal_date <= sim_start:
+        raise ValueError("goal_date must be in the future (after start_date).")
+
+    plan_strategy: Literal["avalanche", "snowball"] = (
+        "avalanche" if strategy == PayoffStrategy.avalanche else "snowball"
+    )
+    active_payable = [d for d in debts if d.is_active and _to_money(d.balance) > ZERO]
+    total_minimums = quantize_money(sum((_to_money(d.min_payment) for d in active_payable), ZERO))
+    target_months = compute_target_months(sim_start, goal_date)
+
+    if not active_payable:
+        empty_sim = simulate_payoff(
+            debts,
+            strategy=strategy,
+            extra_monthly_payment=ZERO,
+            lump_sum_payment=lump_sum_payment,
+            start_date=sim_start,
+            max_months=max_months,
+        )
+        return (
+            GoalDateSolution(
+                strategy=plan_strategy,
+                goal_date=goal_date,
+                target_months=target_months,
+                is_feasible=True,
+                already_achievable_with_minimums=True,
+                total_monthly_minimums=ZERO,
+                required_extra_monthly_payment=ZERO,
+                required_monthly_payment=ZERO,
+                projected_debt_free_date=None,
+                projected_months_to_debt_free=0,
+                message="No active debt balance remaining.",
+            ),
+            empty_sim,
+        )
+
+    # First check if $0 extra (minimums + rollover + optional lump sum) already achieves goal_date.
+    effective_cap = min(max(target_months, 1), max_months)
+    baseline_sim = simulate_payoff(
+        active_payable,
+        strategy=strategy,
+        extra_monthly_payment=ZERO,
+        lump_sum_payment=lump_sum_payment,
+        start_date=sim_start,
+        max_months=effective_cap,
+    )
+
+    # Lump sum alone cleared everything immediately at month 0.
+    if not baseline_sim.capped_at_max_months and baseline_sim.months_to_debt_free == 0:
+        return (
+            GoalDateSolution(
+                strategy=plan_strategy,
+                goal_date=goal_date,
+                target_months=target_months,
+                is_feasible=True,
+                already_achievable_with_minimums=True,
+                total_monthly_minimums=total_minimums,
+                required_extra_monthly_payment=ZERO,
+                required_monthly_payment=ZERO,
+                projected_debt_free_date=baseline_sim.debt_free_date,
+                projected_months_to_debt_free=0,
+                message="Lump sum payment clears all active debt immediately.",
+            ),
+            baseline_sim,
+        )
+
+    if target_months < 1:
+        raise ValueError(
+            "Goal date is too soon to allow at least one monthly payment cycle before payoff."
+        )
+
+    if not baseline_sim.capped_at_max_months and baseline_sim.months_to_debt_free <= target_months:
+        return (
+            GoalDateSolution(
+                strategy=plan_strategy,
+                goal_date=goal_date,
+                target_months=target_months,
+                is_feasible=True,
+                already_achievable_with_minimums=True,
+                total_monthly_minimums=total_minimums,
+                required_extra_monthly_payment=ZERO,
+                required_monthly_payment=total_minimums,
+                projected_debt_free_date=baseline_sim.debt_free_date,
+                projected_months_to_debt_free=baseline_sim.months_to_debt_free,
+                message="Already achievable with current minimum payments and rollover.",
+            ),
+            baseline_sim,
+        )
+
+    # Binary search in integer cents for the smallest extra payment that achieves payoff within effective_cap months.
+    initial_upper_dollars = sum(
+        (
+            _to_money(d.balance)
+            + quantize_money(_to_money(d.balance) * ((_to_apr(d.apr) / HUNDRED) / TWELVE))
+            + Decimal("1.00")
+            for d in active_payable
+        ),
+        ZERO,
+    )
+    hi_cents = max(int((initial_upper_dollars * HUNDRED).to_integral_value()), 100)
+
+    def _is_paid_in_time(extra_cents: int) -> bool:
+        extra = quantize_money(Decimal(extra_cents) / HUNDRED)
+        sim = simulate_payoff(
+            active_payable,
+            strategy=strategy,
+            extra_monthly_payment=extra,
+            lump_sum_payment=lump_sum_payment,
+            start_date=sim_start,
+            max_months=effective_cap,
+        )
+        return (not sim.capped_at_max_months) and sim.months_to_debt_free <= effective_cap
+
+    # Ensure upper bound is guaranteed feasible.
+    expansions = 0
+    while not _is_paid_in_time(hi_cents) and expansions < 40:
+        hi_cents *= 2
+        expansions += 1
+
+    if not _is_paid_in_time(hi_cents):
+        raise ValueError("Unable to find a feasible monthly payment for the requested goal date.")
+
+    lo_cents = 1
+    while lo_cents < hi_cents:
+        mid_cents = (lo_cents + hi_cents) // 2
+        if _is_paid_in_time(mid_cents):
+            hi_cents = mid_cents
+        else:
+            lo_cents = mid_cents + 1
+
+    required_extra = quantize_money(Decimal(lo_cents) / HUNDRED)
+    required_monthly = quantize_money(total_minimums + required_extra)
+
+    solved_sim = simulate_payoff(
+        active_payable,
+        strategy=strategy,
+        extra_monthly_payment=required_extra,
+        lump_sum_payment=lump_sum_payment,
+        start_date=sim_start,
+        max_months=max_months,
+    )
+
+    solution = GoalDateSolution(
+        strategy=plan_strategy,
+        goal_date=goal_date,
+        target_months=target_months,
+        is_feasible=True,
+        already_achievable_with_minimums=False,
+        total_monthly_minimums=total_minimums,
+        required_extra_monthly_payment=required_extra,
+        required_monthly_payment=required_monthly,
+        projected_debt_free_date=solved_sim.debt_free_date,
+        projected_months_to_debt_free=solved_sim.months_to_debt_free,
+        message=None,
+    )
+    return solution, solved_sim
 
 
 def compare_payoff_strategies(
     debts: Sequence[DebtAccount],
     *,
+    strategy: PayoffStrategy = PayoffStrategy.avalanche,
     extra_monthly_payment: Decimal = ZERO,
     lump_sum_payment: Decimal = ZERO,
     start_date: date | None = None,
+    goal_date: date | None = None,
     max_months: int = DEFAULT_MAX_MONTHS,
 ) -> PayoffComparisonResponse:
     """Compare Minimums-Only vs. Debt Avalanche vs. Debt Snowball side-by-side."""
     sim_start = start_date or date.today()
+    goal_solution: GoalDateSolution | None = None
+    effective_extra = extra_monthly_payment
+
+    if goal_date is not None:
+        goal_solution, _ = solve_goal_date_payoff(
+            debts,
+            strategy=strategy,
+            goal_date=goal_date,
+            lump_sum_payment=lump_sum_payment,
+            start_date=sim_start,
+            max_months=max_months,
+        )
+        effective_extra = goal_solution.required_extra_monthly_payment
 
     minimums_only = simulate_payoff(
         debts,
@@ -366,7 +662,7 @@ def compare_payoff_strategies(
     avalanche = simulate_payoff(
         debts,
         strategy=PayoffStrategy.avalanche,
-        extra_monthly_payment=extra_monthly_payment,
+        extra_monthly_payment=effective_extra,
         lump_sum_payment=lump_sum_payment,
         start_date=sim_start,
         max_months=max_months,
@@ -374,7 +670,7 @@ def compare_payoff_strategies(
     snowball = simulate_payoff(
         debts,
         strategy=PayoffStrategy.snowball,
-        extra_monthly_payment=extra_monthly_payment,
+        extra_monthly_payment=effective_extra,
         lump_sum_payment=lump_sum_payment,
         start_date=sim_start,
         max_months=max_months,
@@ -413,4 +709,273 @@ def compare_payoff_strategies(
         interest_saved_snowball_vs_minimums=interest_saved_snowball_vs_minimums,
         months_saved_avalanche_vs_minimums=months_saved_avalanche_vs_minimums,
         months_saved_snowball_vs_minimums=months_saved_snowball_vs_minimums,
+        goal_solution=goal_solution,
+    )
+
+
+def build_plan_monthly_schedule(
+    sim: PayoffSimulationResponse,
+) -> list[PayoffPlanSchedulePoint]:
+    """Convert a PayoffSimulationResponse timeline into month-keyed planned schedule points."""
+    schedule: list[PayoffPlanSchedulePoint] = []
+    prev_cumulative_paid = ZERO
+
+    for idx, pt in enumerate(sim.timeline):
+        cumulative_paid = quantize_money(pt.total_interest_paid + pt.total_principal_paid)
+        monthly_paid = (
+            cumulative_paid if idx == 0 else quantize_money(cumulative_paid - prev_cumulative_paid)
+        )
+        prev_cumulative_paid = cumulative_paid
+        schedule.append(
+            PayoffPlanSchedulePoint(
+                month=_format_ym(pt.month_date),
+                month_index=pt.month_index,
+                month_date=pt.month_date,
+                planned_monthly_payment=monthly_paid,
+                planned_cumulative_paid=cumulative_paid,
+                planned_remaining_balance=pt.total_balance,
+                planned_cumulative_interest=pt.total_interest_paid,
+                planned_cumulative_principal=pt.total_principal_paid,
+            )
+        )
+    return schedule
+
+
+def serialize_plan_snapshot(
+    sim: PayoffSimulationResponse,
+    monthly_schedule: list[PayoffPlanSchedulePoint],
+) -> str:
+    """Serialize a payoff simulation snapshot into exact Decimal-safe JSON."""
+    payload: dict[str, Any] = {
+        "projected_debt_free_date": sim.debt_free_date.isoformat() if sim.debt_free_date else None,
+        "projected_months_to_debt_free": sim.months_to_debt_free,
+        "projected_total_interest": f"{sim.total_interest:.2f}",
+        "projected_total_paid": f"{sim.total_paid:.2f}",
+        "payoff_order": [
+            {
+                "priority": step.priority,
+                "debt_account_id": step.debt_account_id,
+                "name": step.name,
+                "initial_balance": f"{step.initial_balance:.2f}",
+                "apr": f"{step.apr:.3f}",
+                "min_payment": f"{step.min_payment:.2f}",
+                "target_payoff_month": step.target_payoff_month,
+                "target_payoff_date": (
+                    step.target_payoff_date.isoformat() if step.target_payoff_date else None
+                ),
+                "total_interest": f"{step.total_interest:.2f}",
+                "total_paid": f"{step.total_paid:.2f}",
+                "focus_start_month": step.focus_start_month,
+                "rollover_amount": f"{step.rollover_amount:.2f}",
+                "focused_monthly_payment": f"{step.focused_monthly_payment:.2f}",
+            }
+            for step in sim.payoff_order
+        ],
+        "monthly_schedule": [
+            {
+                "month": pt.month,
+                "month_index": pt.month_index,
+                "month_date": pt.month_date.isoformat(),
+                "planned_monthly_payment": f"{pt.planned_monthly_payment:.2f}",
+                "planned_cumulative_paid": f"{pt.planned_cumulative_paid:.2f}",
+                "planned_remaining_balance": f"{pt.planned_remaining_balance:.2f}",
+                "planned_cumulative_interest": f"{pt.planned_cumulative_interest:.2f}",
+                "planned_cumulative_principal": f"{pt.planned_cumulative_principal:.2f}",
+            }
+            for pt in monthly_schedule
+        ],
+    }
+    return json.dumps(payload)
+
+
+def parse_plan_snapshot(snapshot_json: str) -> dict[str, Any]:
+    """Parse stored plan_snapshot_json into typed Python/Pydantic objects."""
+    raw = json.loads(snapshot_json)
+    payoff_order = [PayoffOrderStep.model_validate(item) for item in raw.get("payoff_order", [])]
+    monthly_schedule = [
+        PayoffPlanSchedulePoint.model_validate(item) for item in raw.get("monthly_schedule", [])
+    ]
+    raw_df_date = raw.get("projected_debt_free_date")
+    projected_debt_free_date = date.fromisoformat(raw_df_date) if raw_df_date else None
+    return {
+        "projected_debt_free_date": projected_debt_free_date,
+        "projected_months_to_debt_free": int(raw.get("projected_months_to_debt_free", 0)),
+        "projected_total_interest": _to_money(raw.get("projected_total_interest", "0.00")),
+        "projected_total_paid": _to_money(raw.get("projected_total_paid", "0.00")),
+        "payoff_order": payoff_order,
+        "monthly_schedule": monthly_schedule,
+    }
+
+
+def plan_model_to_response(plan: PayoffPlan) -> PayoffPlanResponse:
+    """Convert a persisted PayoffPlan ORM row into a PayoffPlanResponse."""
+    snapshot = parse_plan_snapshot(plan.plan_snapshot_json)
+    strategy_val: Literal["avalanche", "snowball"] = (
+        "snowball" if plan.strategy == "snowball" else "avalanche"
+    )
+    return PayoffPlanResponse(
+        id=plan.id,
+        user_id=plan.user_id,
+        strategy=strategy_val,
+        goal_date=plan.goal_date,
+        extra_monthly_payment=_to_money(plan.extra_monthly_payment),
+        target_monthly_payment=_to_money(plan.target_monthly_payment),
+        baseline_total_debt=_to_money(plan.baseline_total_debt),
+        plan_start_date=plan.plan_start_date,
+        projected_debt_free_date=snapshot["projected_debt_free_date"],
+        projected_months_to_debt_free=snapshot["projected_months_to_debt_free"],
+        projected_total_interest=snapshot["projected_total_interest"],
+        projected_total_paid=snapshot["projected_total_paid"],
+        payoff_order=snapshot["payoff_order"],
+        monthly_schedule=snapshot["monthly_schedule"],
+        created_at=plan.created_at,
+        updated_at=plan.updated_at,
+    )
+
+
+def compute_plan_vs_actual(
+    plan: PayoffPlan,
+    debts: Sequence[DebtAccount],
+    payments: Sequence[DebtPayment],
+    *,
+    as_of_date: date | None = None,
+) -> PayoffPlanComparisonResponse:
+    """Compare a persisted payoff plan against historical debt_payments and live debt balances."""
+    effective_as_of = as_of_date or date.today()
+    snapshot = parse_plan_snapshot(plan.plan_snapshot_json)
+    monthly_schedule: list[PayoffPlanSchedulePoint] = snapshot["monthly_schedule"]
+    projected_total_paid: Decimal = snapshot["projected_total_paid"]
+
+    plan_start_ym = _format_ym(plan.plan_start_date)
+    current_ym = _format_ym(effective_as_of)
+
+    eligible_payments = [p for p in payments if p.payment_date <= effective_as_of]
+
+    # Monthly actual totals across all historical payments (for chart visibility & backward balance reconstruction)
+    monthly_actual_all: dict[str, Decimal] = {}
+    # Monthly actual totals within the active plan window (for apples-to-apples plan progress KPIs)
+    monthly_actual_plan: dict[str, Decimal] = {}
+    for payment in eligible_payments:
+        ym = _format_ym(payment.payment_date)
+        amt = _to_money(payment.amount)
+        monthly_actual_all[ym] = quantize_money(monthly_actual_all.get(ym, ZERO) + amt)
+        if payment.payment_date >= plan.plan_start_date:
+            monthly_actual_plan[ym] = quantize_money(monthly_actual_plan.get(ym, ZERO) + amt)
+
+    if eligible_payments:
+        earliest_payment_ym = min(_format_ym(p.payment_date) for p in eligible_payments)
+        first_ym = min(plan_start_ym, earliest_payment_ym)
+    else:
+        first_ym = plan_start_ym
+
+    end_ym = max(plan_start_ym, current_ym)
+    months = _iter_months(first_ym, end_ym)
+
+    # Index planned monthly schedule by YYYY-MM (later month_index wins if duplicate month ever occurs).
+    planned_by_ym: dict[str, PayoffPlanSchedulePoint] = {}
+    for pt in monthly_schedule:
+        planned_by_ym[pt.month] = pt
+
+    last_planned_ym = monthly_schedule[-1].month if monthly_schedule else plan_start_ym
+
+    actual_remaining_balance = quantize_money(
+        sum((_to_money(d.balance) for d in debts if d.is_active), ZERO)
+    )
+
+    # Reconstruct historical end-of-month actual debt balances backwards from today's actual balance.
+    actual_balance_by_ym: dict[str, Decimal] = {}
+    running_balance = actual_remaining_balance
+    actual_balance_by_ym[months[-1]] = running_balance
+    for idx in range(len(months) - 2, -1, -1):
+        next_ym = months[idx + 1]
+        running_balance = quantize_money(running_balance + monthly_actual_all.get(next_ym, ZERO))
+        actual_balance_by_ym[months[idx]] = running_balance
+
+    series: list[PlanActualMonthPoint] = []
+    running_actual_cumulative = ZERO
+    last_planned_balance: Decimal | None = None
+    last_planned_cumulative: Decimal | None = None
+
+    for ym in months:
+        actual_monthly = monthly_actual_all.get(ym, ZERO)
+        if ym >= plan_start_ym:
+            running_actual_cumulative = quantize_money(
+                running_actual_cumulative + monthly_actual_plan.get(ym, ZERO)
+            )
+            if ym in planned_by_ym:
+                pt = planned_by_ym[ym]
+                p_bal: Decimal | None = pt.planned_remaining_balance
+                p_cum: Decimal | None = pt.planned_cumulative_paid
+                p_mo: Decimal | None = pt.planned_monthly_payment
+            elif ym > last_planned_ym:
+                p_bal = ZERO
+                p_cum = projected_total_paid
+                p_mo = ZERO
+            else:
+                p_bal = last_planned_balance if last_planned_balance is not None else _to_money(plan.baseline_total_debt)
+                p_cum = last_planned_cumulative if last_planned_cumulative is not None else ZERO
+                p_mo = ZERO
+            last_planned_balance = p_bal
+            last_planned_cumulative = p_cum
+        else:
+            p_bal = None
+            p_cum = None
+            p_mo = None
+
+        series.append(
+            PlanActualMonthPoint(
+                month=ym,
+                planned_balance=p_bal,
+                actual_balance=actual_balance_by_ym[ym],
+                planned_cumulative_paid=p_cum,
+                actual_cumulative_paid=running_actual_cumulative,
+                actual_monthly_paid=actual_monthly,
+                planned_monthly_payment=p_mo,
+            )
+        )
+
+    latest = series[-1]
+    planned_paid_to_date = latest.planned_cumulative_paid if latest.planned_cumulative_paid is not None else ZERO
+    actual_paid_to_date = latest.actual_cumulative_paid
+    payment_variance = quantize_money(actual_paid_to_date - planned_paid_to_date)
+
+    planned_remaining_balance = (
+        latest.planned_balance
+        if latest.planned_balance is not None
+        else _to_money(plan.baseline_total_debt)
+    )
+    balance_variance = quantize_money(planned_remaining_balance - actual_remaining_balance)
+
+    baseline_total = _to_money(plan.baseline_total_debt)
+    if actual_remaining_balance == ZERO and baseline_total > ZERO:
+        plan_status: Literal["ahead", "on_track", "behind"] = (
+            "ahead" if planned_remaining_balance > ZERO else "on_track"
+        )
+    elif payment_variance > ON_TRACK_TOLERANCE:
+        plan_status = "ahead"
+    elif payment_variance < -ON_TRACK_TOLERANCE:
+        plan_status = "behind"
+    else:
+        plan_status = "on_track"
+
+    strategy_val: Literal["avalanche", "snowball"] = (
+        "snowball" if plan.strategy == "snowball" else "avalanche"
+    )
+
+    return PayoffPlanComparisonResponse(
+        plan_id=plan.id,
+        strategy=strategy_val,
+        plan_start_date=plan.plan_start_date,
+        goal_date=plan.goal_date,
+        as_of_date=effective_as_of,
+        target_monthly_payment=_to_money(plan.target_monthly_payment),
+        baseline_total_debt=baseline_total,
+        planned_paid_to_date=planned_paid_to_date,
+        actual_paid_to_date=actual_paid_to_date,
+        payment_variance=payment_variance,
+        planned_remaining_balance=planned_remaining_balance,
+        actual_remaining_balance=actual_remaining_balance,
+        balance_variance=balance_variance,
+        status=plan_status,
+        series=series,
     )

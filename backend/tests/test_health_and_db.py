@@ -76,6 +76,19 @@ EXPECTED_TABLES = {
         "amount",
         "posted_date",
     },
+    "payoff_plans": {
+        "id",
+        "user_id",
+        "strategy",
+        "goal_date",
+        "extra_monthly_payment",
+        "target_monthly_payment",
+        "baseline_total_debt",
+        "plan_start_date",
+        "plan_snapshot_json",
+        "created_at",
+        "updated_at",
+    },
 }
 
 
@@ -263,6 +276,11 @@ def test_openapi_file_matches_live_schema(client: TestClient) -> None:
         "PayoffSimulationRequest",
         "PayoffSimulationResponse",
         "PayoffComparisonResponse",
+        "PayoffOrderStep",
+        "GoalDateSolution",
+        "PayoffPlanUpsertRequest",
+        "PayoffPlanResponse",
+        "PayoffPlanComparisonResponse",
         "CashflowForecastResponse",
         "DashboardSummaryResponse",
     }

@@ -1787,7 +1787,7 @@
           "analytics"
         ],
         "summary": "Run Payoff Simulation",
-        "description": "Compare Minimums-Only vs. Debt Avalanche vs. Debt Snowball payoff schedules.",
+        "description": "Compare Minimums-Only vs. Debt Avalanche vs. Debt Snowball payoff schedules (with optional Goal-Date solver).",
         "operationId": "run_payoff_simulation_api_analytics_payoff_simulation_post",
         "requestBody": {
           "content": {
@@ -1805,6 +1805,147 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PayoffComparisonResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/analytics/payoff-plan": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Get Active Payoff Plan",
+        "description": "Fetch the authenticated user's currently saved active payoff plan (or null if none saved).",
+        "operationId": "get_active_payoff_plan_api_analytics_payoff_plan_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PayoffPlanResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Active Payoff Plan Api Analytics Payoff Plan Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Upsert Active Payoff Plan",
+        "description": "Create or replace the authenticated user's persistent active payoff plan.",
+        "operationId": "upsert_active_payoff_plan_api_analytics_payoff_plan_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayoffPlanUpsertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayoffPlanResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Delete Active Payoff Plan",
+        "description": "Clear the authenticated user's active payoff plan.",
+        "operationId": "delete_active_payoff_plan_api_analytics_payoff_plan_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/analytics/payoff-plan/comparison": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Get Payoff Plan Comparison",
+        "description": "Compare the saved payoff plan against historical debt_payments and live debt balances.",
+        "operationId": "get_payoff_plan_comparison_api_analytics_payoff_plan_comparison_get",
+        "parameters": [
+          {
+            "name": "as_of_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayoffPlanComparisonResponse"
                 }
               }
             }
@@ -3092,6 +3233,87 @@
         ],
         "title": "DebtSummaryResponse"
       },
+      "GoalDateSolution": {
+        "properties": {
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "avalanche",
+              "snowball"
+            ],
+            "title": "Strategy"
+          },
+          "goal_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Goal Date"
+          },
+          "target_months": {
+            "type": "integer",
+            "title": "Target Months"
+          },
+          "is_feasible": {
+            "type": "boolean",
+            "title": "Is Feasible"
+          },
+          "already_achievable_with_minimums": {
+            "type": "boolean",
+            "title": "Already Achievable With Minimums",
+            "default": false
+          },
+          "total_monthly_minimums": {
+            "type": "number",
+            "title": "Total Monthly Minimums"
+          },
+          "required_extra_monthly_payment": {
+            "type": "number",
+            "title": "Required Extra Monthly Payment"
+          },
+          "required_monthly_payment": {
+            "type": "number",
+            "title": "Required Monthly Payment"
+          },
+          "projected_debt_free_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projected Debt Free Date"
+          },
+          "projected_months_to_debt_free": {
+            "type": "integer",
+            "title": "Projected Months To Debt Free",
+            "default": 0
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "strategy",
+          "goal_date",
+          "target_months",
+          "is_feasible",
+          "total_monthly_minimums",
+          "required_extra_monthly_payment",
+          "required_monthly_payment"
+        ],
+        "title": "GoalDateSolution"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -3231,6 +3453,16 @@
           "months_saved_snowball_vs_minimums": {
             "type": "integer",
             "title": "Months Saved Snowball Vs Minimums"
+          },
+          "goal_solution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GoalDateSolution"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -3246,6 +3478,419 @@
           "months_saved_snowball_vs_minimums"
         ],
         "title": "PayoffComparisonResponse"
+      },
+      "PayoffOrderStep": {
+        "properties": {
+          "priority": {
+            "type": "integer",
+            "title": "Priority"
+          },
+          "debt_account_id": {
+            "type": "integer",
+            "title": "Debt Account Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "initial_balance": {
+            "type": "number",
+            "title": "Initial Balance"
+          },
+          "apr": {
+            "type": "number",
+            "title": "Apr"
+          },
+          "min_payment": {
+            "type": "number",
+            "title": "Min Payment"
+          },
+          "target_payoff_month": {
+            "type": "integer",
+            "title": "Target Payoff Month"
+          },
+          "target_payoff_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Payoff Date"
+          },
+          "total_interest": {
+            "type": "number",
+            "title": "Total Interest"
+          },
+          "total_paid": {
+            "type": "number",
+            "title": "Total Paid"
+          },
+          "focus_start_month": {
+            "type": "integer",
+            "title": "Focus Start Month",
+            "default": 1
+          },
+          "rollover_amount": {
+            "type": "number",
+            "title": "Rollover Amount",
+            "default": 0.0
+          },
+          "focused_monthly_payment": {
+            "type": "number",
+            "title": "Focused Monthly Payment",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "priority",
+          "debt_account_id",
+          "name",
+          "initial_balance",
+          "apr",
+          "min_payment",
+          "target_payoff_month",
+          "total_interest",
+          "total_paid"
+        ],
+        "title": "PayoffOrderStep"
+      },
+      "PayoffPlanComparisonResponse": {
+        "properties": {
+          "plan_id": {
+            "type": "integer",
+            "title": "Plan Id"
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "avalanche",
+              "snowball"
+            ],
+            "title": "Strategy"
+          },
+          "plan_start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Plan Start Date"
+          },
+          "goal_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal Date"
+          },
+          "as_of_date": {
+            "type": "string",
+            "format": "date",
+            "title": "As Of Date"
+          },
+          "target_monthly_payment": {
+            "type": "number",
+            "title": "Target Monthly Payment"
+          },
+          "baseline_total_debt": {
+            "type": "number",
+            "title": "Baseline Total Debt"
+          },
+          "planned_paid_to_date": {
+            "type": "number",
+            "title": "Planned Paid To Date"
+          },
+          "actual_paid_to_date": {
+            "type": "number",
+            "title": "Actual Paid To Date"
+          },
+          "payment_variance": {
+            "type": "number",
+            "title": "Payment Variance"
+          },
+          "planned_remaining_balance": {
+            "type": "number",
+            "title": "Planned Remaining Balance"
+          },
+          "actual_remaining_balance": {
+            "type": "number",
+            "title": "Actual Remaining Balance"
+          },
+          "balance_variance": {
+            "type": "number",
+            "title": "Balance Variance"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ahead",
+              "on_track",
+              "behind"
+            ],
+            "title": "Status"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/PlanActualMonthPoint"
+            },
+            "type": "array",
+            "title": "Series"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan_id",
+          "strategy",
+          "plan_start_date",
+          "as_of_date",
+          "target_monthly_payment",
+          "baseline_total_debt",
+          "planned_paid_to_date",
+          "actual_paid_to_date",
+          "payment_variance",
+          "planned_remaining_balance",
+          "actual_remaining_balance",
+          "balance_variance",
+          "status",
+          "series"
+        ],
+        "title": "PayoffPlanComparisonResponse"
+      },
+      "PayoffPlanResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "integer",
+            "title": "User Id"
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "avalanche",
+              "snowball"
+            ],
+            "title": "Strategy"
+          },
+          "goal_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal Date"
+          },
+          "extra_monthly_payment": {
+            "type": "number",
+            "title": "Extra Monthly Payment"
+          },
+          "target_monthly_payment": {
+            "type": "number",
+            "title": "Target Monthly Payment"
+          },
+          "baseline_total_debt": {
+            "type": "number",
+            "title": "Baseline Total Debt"
+          },
+          "plan_start_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Plan Start Date"
+          },
+          "projected_debt_free_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projected Debt Free Date"
+          },
+          "projected_months_to_debt_free": {
+            "type": "integer",
+            "title": "Projected Months To Debt Free"
+          },
+          "projected_total_interest": {
+            "type": "number",
+            "title": "Projected Total Interest"
+          },
+          "projected_total_paid": {
+            "type": "number",
+            "title": "Projected Total Paid"
+          },
+          "payoff_order": {
+            "items": {
+              "$ref": "#/components/schemas/PayoffOrderStep"
+            },
+            "type": "array",
+            "title": "Payoff Order"
+          },
+          "monthly_schedule": {
+            "items": {
+              "$ref": "#/components/schemas/PayoffPlanSchedulePoint"
+            },
+            "type": "array",
+            "title": "Monthly Schedule"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "strategy",
+          "extra_monthly_payment",
+          "target_monthly_payment",
+          "baseline_total_debt",
+          "plan_start_date",
+          "projected_months_to_debt_free",
+          "projected_total_interest",
+          "projected_total_paid",
+          "payoff_order",
+          "monthly_schedule",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "PayoffPlanResponse"
+      },
+      "PayoffPlanSchedulePoint": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "month_index": {
+            "type": "integer",
+            "title": "Month Index"
+          },
+          "month_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Month Date"
+          },
+          "planned_monthly_payment": {
+            "type": "number",
+            "title": "Planned Monthly Payment"
+          },
+          "planned_cumulative_paid": {
+            "type": "number",
+            "title": "Planned Cumulative Paid"
+          },
+          "planned_remaining_balance": {
+            "type": "number",
+            "title": "Planned Remaining Balance"
+          },
+          "planned_cumulative_interest": {
+            "type": "number",
+            "title": "Planned Cumulative Interest"
+          },
+          "planned_cumulative_principal": {
+            "type": "number",
+            "title": "Planned Cumulative Principal"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "month_index",
+          "month_date",
+          "planned_monthly_payment",
+          "planned_cumulative_paid",
+          "planned_remaining_balance",
+          "planned_cumulative_interest",
+          "planned_cumulative_principal"
+        ],
+        "title": "PayoffPlanSchedulePoint"
+      },
+      "PayoffPlanUpsertRequest": {
+        "properties": {
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "avalanche",
+              "snowball"
+            ],
+            "title": "Strategy",
+            "default": "avalanche"
+          },
+          "goal_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal Date"
+          },
+          "extra_monthly_payment": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Extra Monthly Payment",
+            "default": "0.00"
+          },
+          "lump_sum_payment": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Lump Sum Payment",
+            "default": "0.00"
+          },
+          "plan_start_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Start Date"
+          }
+        },
+        "type": "object",
+        "title": "PayoffPlanUpsertRequest"
       },
       "PayoffSchedulePoint": {
         "properties": {
@@ -3332,6 +3977,18 @@
               }
             ],
             "title": "Start Date"
+          },
+          "goal_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal Date"
           }
         },
         "type": "object",
@@ -3388,6 +4045,13 @@
             "type": "array",
             "title": "Accounts"
           },
+          "payoff_order": {
+            "items": {
+              "$ref": "#/components/schemas/PayoffOrderStep"
+            },
+            "type": "array",
+            "title": "Payoff Order"
+          },
           "timeline": {
             "items": {
               "$ref": "#/components/schemas/PayoffSchedulePoint"
@@ -3415,6 +4079,67 @@
           "snowball"
         ],
         "title": "PayoffStrategy"
+      },
+      "PlanActualMonthPoint": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "planned_balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Balance"
+          },
+          "actual_balance": {
+            "type": "number",
+            "title": "Actual Balance"
+          },
+          "planned_cumulative_paid": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Cumulative Paid"
+          },
+          "actual_cumulative_paid": {
+            "type": "number",
+            "title": "Actual Cumulative Paid"
+          },
+          "actual_monthly_paid": {
+            "type": "number",
+            "title": "Actual Monthly Paid"
+          },
+          "planned_monthly_payment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Monthly Payment"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "actual_balance",
+          "actual_cumulative_paid",
+          "actual_monthly_paid"
+        ],
+        "title": "PlanActualMonthPoint"
       },
       "ScheduledCashflowCreate": {
         "properties": {
