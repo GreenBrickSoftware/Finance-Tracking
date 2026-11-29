@@ -1,0 +1,319 @@
+// Canonical TypeScript API contracts locked against backend/openapi.json.
+
+export type DebtCategory =
+  | "credit_card"
+  | "personal_loan"
+  | "auto_loan"
+  | "student_loan"
+  | "line_of_credit";
+
+export type AssetAccountType = "checking" | "savings" | "investment";
+
+export type AssetSubtype = "401k" | "ira" | "roth_ira" | "brokerage";
+
+export type CashflowType = "deposit" | "debit";
+
+export type CashflowFrequency =
+  | "one_time"
+  | "weekly"
+  | "bi_weekly"
+  | "semi_monthly"
+  | "monthly"
+  | "quarterly"
+  | "annually";
+
+export type PayoffStrategy = "avalanche" | "snowball";
+
+// System
+export interface HealthResponse {
+  status: "ok";
+  db: "connected";
+}
+
+export interface MessageResponse {
+  detail: string;
+}
+
+// Auth & User (Milestone 1)
+export interface AuthConfigResponse {
+  allow_registration: boolean;
+}
+
+export interface UserRegisterRequest {
+  username: string;
+  email: string;
+  password: string;
+}
+
+export interface UserLoginRequest {
+  username: string;
+  password: string;
+}
+
+export interface UserResponse {
+  id: number;
+  username: string;
+  email: string;
+  created_at: string;
+}
+
+export interface PasswordChangeRequest {
+  current_password: string;
+  new_password: string;
+}
+
+// Debts & Payments (Milestone 2 & 3 contract)
+export interface DebtAccountCreate {
+  name: string;
+  category: DebtCategory;
+  balance: number;
+  apr: number;
+  min_payment: number;
+  due_day: number;
+  credit_limit?: number | null;
+  is_active?: boolean;
+}
+
+export interface DebtAccountUpdate {
+  name?: string | null;
+  category?: DebtCategory | null;
+  balance?: number | null;
+  apr?: number | null;
+  min_payment?: number | null;
+  due_day?: number | null;
+  credit_limit?: number | null;
+  is_active?: boolean | null;
+}
+
+export interface DebtAccountResponse {
+  id: number;
+  user_id: number;
+  name: string;
+  category: DebtCategory;
+  balance: number;
+  apr: number;
+  min_payment: number;
+  due_day: number;
+  credit_limit: number | null;
+  is_active: boolean;
+  updated_at: string;
+}
+
+export interface DebtPaymentCreate {
+  amount: number;
+  payment_date: string;
+  note?: string | null;
+}
+
+export interface DebtPaymentUpdate {
+  amount?: number | null;
+  payment_date?: string | null;
+  note?: string | null;
+}
+
+export interface DebtPaymentResponse {
+  id: number;
+  debt_account_id: number;
+  user_id: number;
+  amount: number;
+  payment_date: string;
+  note: string | null;
+  created_at: string;
+}
+
+// Asset Accounts (Milestone 2 & 3 contract)
+export interface AssetAccountCreate {
+  name: string;
+  account_type: AssetAccountType;
+  subtype?: AssetSubtype | null;
+  balance?: number;
+}
+
+export interface AssetAccountUpdate {
+  name?: string | null;
+  account_type?: AssetAccountType | null;
+  subtype?: AssetSubtype | null;
+  balance?: number | null;
+}
+
+export interface AssetAccountResponse {
+  id: number;
+  user_id: number;
+  name: string;
+  account_type: AssetAccountType;
+  subtype: AssetSubtype | null;
+  balance: number;
+  updated_at: string;
+}
+
+// Scheduled Cashflows & Ledger (Milestone 2 & 3 contract)
+export interface ScheduledCashflowCreate {
+  asset_account_id: number;
+  linked_debt_id?: number | null;
+  title: string;
+  flow_type: CashflowType;
+  amount: number;
+  frequency: CashflowFrequency;
+  next_date: string;
+  end_date?: string | null;
+  is_active?: boolean;
+}
+
+export interface ScheduledCashflowUpdate {
+  asset_account_id?: number | null;
+  linked_debt_id?: number | null;
+  title?: string | null;
+  flow_type?: CashflowType | null;
+  amount?: number | null;
+  frequency?: CashflowFrequency | null;
+  next_date?: string | null;
+  end_date?: string | null;
+  is_active?: boolean | null;
+}
+
+export interface ScheduledCashflowResponse {
+  id: number;
+  user_id: number;
+  asset_account_id: number;
+  linked_debt_id: number | null;
+  title: string;
+  flow_type: CashflowType;
+  amount: number;
+  frequency: CashflowFrequency;
+  next_date: string;
+  end_date: string | null;
+  is_active: boolean;
+}
+
+export interface CashflowExecuteRequest {
+  posted_date?: string | null;
+}
+
+export interface CashflowLedgerCreate {
+  asset_account_id: number;
+  scheduled_id?: number | null;
+  title: string;
+  flow_type: CashflowType;
+  amount: number;
+  posted_date: string;
+}
+
+export interface CashflowLedgerResponse {
+  id: number;
+  user_id: number;
+  asset_account_id: number;
+  scheduled_id: number | null;
+  title: string;
+  flow_type: CashflowType;
+  amount: number;
+  posted_date: string;
+}
+
+export interface UserDataExport {
+  exported_at: string;
+  user: UserResponse;
+  debt_accounts: DebtAccountResponse[];
+  debt_payments: DebtPaymentResponse[];
+  asset_accounts: AssetAccountResponse[];
+  scheduled_cashflows: ScheduledCashflowResponse[];
+  cashflow_ledger: CashflowLedgerResponse[];
+}
+
+// Analytics & Payoff Simulation (Milestone 2 & 3 contract)
+export interface PayoffSimulationRequest {
+  strategy?: PayoffStrategy;
+  extra_monthly_payment?: number;
+  lump_sum_payment?: number;
+  start_date?: string | null;
+}
+
+export interface PayoffAccountSummary {
+  debt_account_id: number;
+  name: string;
+  payoff_date: string;
+  months_to_payoff: number;
+  total_interest: number;
+  total_paid: number;
+}
+
+export interface PayoffSchedulePoint {
+  month_index: number;
+  month_date: string;
+  total_balance: number;
+  total_interest_paid: number;
+  total_principal_paid: number;
+  balances_by_debt: Record<string, number>;
+}
+
+export interface PayoffSimulationResponse {
+  strategy: PayoffStrategy;
+  debt_free_date: string | null;
+  months_to_debt_free: number;
+  total_interest: number;
+  total_paid: number;
+  accounts: PayoffAccountSummary[];
+  timeline: PayoffSchedulePoint[];
+}
+
+export interface PayoffComparisonResponse {
+  avalanche: PayoffSimulationResponse;
+  snowball: PayoffSimulationResponse;
+  minimums?: PayoffSimulationResponse | null;
+  interest_saved_by_avalanche: number;
+  months_saved_by_avalanche: number;
+}
+
+export interface DebtSummaryResponse {
+  total_debt: number;
+  total_min_monthly_payment: number;
+  weighted_avg_apr: number;
+  active_debt_count: number;
+  total_credit_limit?: number | null;
+  credit_utilization_pct?: number | null;
+}
+
+export interface UpcomingObligationItem {
+  id: string;
+  source: "scheduled_cashflow" | "debt_due_date";
+  title: string;
+  due_date: string;
+  amount: number;
+  flow_type: CashflowType;
+  scheduled_cashflow_id?: number | null;
+  asset_account_id?: number | null;
+  debt_account_id?: number | null;
+  linked_debt_id?: number | null;
+}
+
+export interface CashflowProjectionPoint {
+  projection_date: string;
+  asset_account_id: number;
+  projected_balance: number;
+  delta: number;
+  events: string[];
+  is_negative: boolean;
+}
+
+export interface CashflowForecastResponse {
+  start_date: string;
+  end_date: string;
+  has_negative_balance_warning: boolean;
+  lowest_balance: number;
+  lowest_balance_date: string | null;
+  points: CashflowProjectionPoint[];
+}
+
+export interface DashboardSummaryResponse {
+  total_debt: number;
+  total_assets: number;
+  net_worth: number;
+  liquid_cash?: number;
+  investments?: number;
+  total_min_monthly_debt_payment: number;
+  weighted_avg_apr: number;
+  active_debt_count: number;
+  asset_account_count: number;
+  upcoming_cashflows_count: number;
+  estimated_debt_free_date: string | null;
+  upcoming_obligations?: UpcomingObligationItem[];
+}

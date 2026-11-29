@@ -1,0 +1,305 @@
+from fastapi.testclient import TestClient
+
+
+def _register_and_login(client: TestClient, username: str, email: str) -> None:
+    resp = client.post(
+        "/api/auth/register",
+        json={"username": username, "email": email, "password": "StrongPassword123!"},
+    )
+    assert resp.status_code == 201
+
+
+def test_debts_require_authentication(client: TestClient) -> None:
+    assert client.get("/api/debts").status_code == 401
+    assert client.post("/api/debts", json={}).status_code == 401
+    assert client.get("/api/payments").status_code == 401
+
+
+def test_debt_crud_all_categories_and_validation_refusals(client: TestClient) -> None:
+    _register_and_login(client, "debt_owner", "debt_owner@example.com")
+
+    categories = [
+        ("credit_card", 5000.0),
+        ("personal_loan", None),
+        ("auto_loan", None),
+        ("student_loan", None),
+        ("line_of_credit", 10000.0),
+    ]
+    created_ids: list[int] = []
+    for idx, (cat, limit_val) in enumerate(categories, start=1):
+        resp = client.post(
+            "/api/debts",
+            json={
+                "name": f"  Account {idx}  ",
+                "category": cat,
+                "balance": 1000.55,
+                "apr": 19.995,
+                "min_payment": 45.25,
+                "due_day": idx * 5,
+                "credit_limit": limit_val,
+            },
+        )
+        assert resp.status_code == 201
+        data = resp.json()
+        assert data["name"] == f"Account {idx}"
+        assert data["category"] == cat
+        assert data["balance"] == 1000.55
+        assert data["apr"] == 19.995
+        assert data["credit_limit"] == limit_val
+        assert data["is_active"] is True
+        created_ids.append(data["id"])
+
+    # List all and filter by category
+    all_debts = client.get("/api/debts").json()
+    assert len(all_debts) == 5
+
+    cc_only = client.get("/api/debts?category=credit_card").json()
+    assert len(cc_only) == 1
+    assert cc_only[0]["category"] == "credit_card"
+
+    # Refusal tests with zero side effects
+    bad_payloads = [
+        {"name": "   ", "category": "credit_card", "balance": 100, "apr": 10, "min_payment": 10, "due_day": 1},
+        {"name": "Bad Cat", "category": "mortgage", "balance": 100, "apr": 10, "min_payment": 10, "due_day": 1},
+        {"name": "Neg Bal", "category": "credit_card", "balance": -1, "apr": 10, "min_payment": 10, "due_day": 1},
+        {"name": "Bad Due 0", "category": "credit_card", "balance": 100, "apr": 10, "min_payment": 10, "due_day": 0},
+        {"name": "Bad Due 32", "category": "credit_card", "balance": 100, "apr": 10, "min_payment": 10, "due_day": 32},
+    ]
+    for bad in bad_payloads:
+        assert client.post("/api/debts", json=bad).status_code == 422
+    assert len(client.get("/api/debts").json()) == 5
+
+    # Update debt via PATCH (primary) & explicitly clear nullable credit_limit
+    first_id = created_ids[0]
+    assert client.patch(f"/api/debts/{first_id}", json={"balance": None}).status_code == 422
+    assert client.get(f"/api/debts/{first_id}").json()["balance"] == 1000.55
+
+    upd = client.patch(
+        f"/api/debts/{first_id}",
+        json={"name": "Updated Card", "balance": 1234.56, "credit_limit": None, "is_active": False},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["name"] == "Updated Card"
+    assert upd.json()["balance"] == 1234.56
+    assert upd.json()["credit_limit"] is None
+    assert upd.json()["is_active"] is False
+
+    # Verify include_inactive query parameter
+    assert len(client.get("/api/debts?include_inactive=true").json()) == 5
+    assert len(client.get("/api/debts?include_inactive=false").json()) == 4
+
+    # Also verify PUT still works cleanly
+    put_upd = client.put(f"/api/debts/{first_id}", json={"is_active": True})
+    assert put_upd.status_code == 200
+    assert put_upd.json()["is_active"] is True
+
+    # Delete debt
+    del_resp = client.delete(f"/api/debts/{first_id}")
+    assert del_resp.status_code == 200
+    assert client.get(f"/api/debts/{first_id}").status_code == 404
+    assert len(client.get("/api/debts").json()) == 4
+
+
+def test_atomic_payment_logging_edit_delete_flooring_and_deactivation(client: TestClient) -> None:
+    _register_and_login(client, "payer", "payer@example.com")
+
+    debt = client.post(
+        "/api/debts",
+        json={
+            "name": "Chase Sapphire",
+            "category": "credit_card",
+            "balance": 1000.00,
+            "apr": 22.99,
+            "min_payment": 35.00,
+            "due_day": 15,
+            "credit_limit": 5000.00,
+        },
+    ).json()
+    debt_id = debt["id"]
+
+    # Reject zero/negative payment with zero balance change
+    assert (
+        client.post(
+            f"/api/debts/{debt_id}/payments",
+            json={"amount": 0, "payment_date": "2026-11-01"},
+        ).status_code
+        == 422
+    )
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 1000.00
+
+    # Partial payment: exact Decimal arithmetic (1000.00 - 333.33 = 666.67)
+    p1 = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={"amount": 333.33, "payment_date": "2026-11-01", "note": "First payment"},
+    )
+    assert p1.status_code == 201
+    p1_id = p1.json()["id"]
+    debt_after_p1 = client.get(f"/api/debts/{debt_id}").json()
+    assert debt_after_p1["balance"] == 666.67
+    assert debt_after_p1["is_active"] is True
+
+    # Edit payment upward via PATCH (primary): 333.33 -> 400.00 (delta +66.67 -> balance 600.00)
+    p1_edit = client.patch(
+        f"/api/payments/{p1_id}",
+        json={"amount": 400.00, "note": "Adjusted payment"},
+    )
+    assert p1_edit.status_code == 200
+    assert p1_edit.json()["amount"] == 400.00
+    assert p1_edit.json()["note"] == "Adjusted payment"
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 600.00
+
+    # Reject null amount on payment PUT with zero side effects
+    assert client.put(f"/api/payments/{p1_id}", json={"amount": None}).status_code == 422
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 600.00
+
+    # Overpayment floors balance at 0.00 and auto-deactivates debt
+    p2 = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={"amount": 750.00, "payment_date": "2026-11-15", "note": "Payoff"},
+    )
+    assert p2.status_code == 201
+    p2_id = p2.json()["id"]
+    debt_after_payoff = client.get(f"/api/debts/{debt_id}").json()
+    assert debt_after_payoff["balance"] == 0.00
+    assert debt_after_payoff["is_active"] is False
+
+    # Edit p2 downward: 750.00 -> 500.00 (delta -250.00 -> balance restored to 250.00, reactivated!)
+    p2_edit = client.put(f"/api/payments/{p2_id}", json={"amount": 500.00, "note": None})
+    assert p2_edit.status_code == 200
+    assert p2_edit.json()["note"] is None
+    debt_reactivated = client.get(f"/api/debts/{debt_id}").json()
+    assert debt_reactivated["balance"] == 250.00
+    assert debt_reactivated["is_active"] is True
+
+    # Pay off exact remaining 250.00 -> balance 0.00, is_active=False
+    p3 = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={"amount": 250.00, "payment_date": "2026-11-20"},
+    )
+    assert p3.status_code == 201
+    p3_id = p3.json()["id"]
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 0.00
+    assert client.get(f"/api/debts/{debt_id}").json()["is_active"] is False
+
+    # Delete p3 -> atomically restores 250.00 and reactivates is_active=True
+    del_p3 = client.delete(f"/api/payments/{p3_id}")
+    assert del_p3.status_code == 200
+    debt_after_del = client.get(f"/api/debts/{debt_id}").json()
+    assert debt_after_del["balance"] == 250.00
+    assert debt_after_del["is_active"] is True
+
+    # List payments for debt shows remaining 2 payments
+    payments = client.get(f"/api/debts/{debt_id}/payments").json()
+    assert len(payments) == 2
+    assert len(client.get("/api/payments").json()) == 2
+
+
+def test_debts_and_payments_tenant_isolation(client: TestClient) -> None:
+    _register_and_login(client, "alice_debt", "alice_debt@example.com")
+    alice_debt = client.post(
+        "/api/debts",
+        json={
+            "name": "Alice Card",
+            "category": "credit_card",
+            "balance": 800.00,
+            "apr": 18.5,
+            "min_payment": 30.00,
+            "due_day": 10,
+        },
+    ).json()
+    alice_payment = client.post(
+        f"/api/debts/{alice_debt['id']}/payments",
+        json={"amount": 100.00, "payment_date": "2026-11-10"},
+    ).json()
+
+    client.post("/api/auth/logout")
+    _register_and_login(client, "bob_debt", "bob_debt@example.com")
+
+    assert client.get("/api/debts").json() == []
+    assert client.get("/api/payments").json() == []
+    assert client.get(f"/api/debts/{alice_debt['id']}").status_code == 404
+    assert client.patch(f"/api/debts/{alice_debt['id']}", json={"name": "Hacked Patch"}).status_code == 404
+    assert client.put(f"/api/debts/{alice_debt['id']}", json={"name": "Hacked"}).status_code == 404
+    assert client.delete(f"/api/debts/{alice_debt['id']}").status_code == 404
+    assert client.get(f"/api/debts/{alice_debt['id']}/payments").status_code == 404
+    assert (
+        client.post(
+            f"/api/debts/{alice_debt['id']}/payments",
+            json={"amount": 50.0, "payment_date": "2026-11-12"},
+        ).status_code
+        == 404
+    )
+    assert client.get(f"/api/payments/{alice_payment['id']}").status_code == 404
+    assert client.patch(f"/api/payments/{alice_payment['id']}", json={"amount": 10.0}).status_code == 404
+    assert client.put(f"/api/payments/{alice_payment['id']}", json={"amount": 10.0}).status_code == 404
+    assert client.delete(f"/api/payments/{alice_payment['id']}").status_code == 404
+
+    # Verify Alice's records are completely untouched
+    client.post("/api/auth/logout")
+    client.post(
+        "/api/auth/login",
+        json={"username": "alice_debt", "password": "StrongPassword123!"},
+    )
+    alice_check = client.get(f"/api/debts/{alice_debt['id']}").json()
+    assert alice_check["name"] == "Alice Card"
+    assert alice_check["balance"] == 700.00
+    assert len(client.get(f"/api/debts/{alice_debt['id']}/payments").json()) == 1
+
+
+def test_payment_edit_upward_flooring_note_only_edit_and_debt_delete_cascade(
+    client: TestClient,
+) -> None:
+    _register_and_login(client, "edge_payer", "edge_payer@example.com")
+
+    debt = client.post(
+        "/api/debts",
+        json={
+            "name": "Penny Loan",
+            "category": "personal_loan",
+            "balance": 100.00,
+            "apr": 9.5,
+            "min_payment": 25.00,
+            "due_day": 12,
+        },
+    ).json()
+    debt_id = debt["id"]
+
+    # Log $0.01 payment -> exact penny balance 99.99
+    p1 = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={"amount": 0.01, "payment_date": "2026-11-01", "note": "Penny test"},
+    ).json()
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 99.99
+
+    # Edit note & payment_date only (no amount) -> balance stays 99.99
+    meta_edit = client.patch(
+        f"/api/payments/{p1['id']}",
+        json={"payment_date": "2026-11-02", "note": "Updated note"},
+    )
+    assert meta_edit.status_code == 200
+    assert meta_edit.json()["payment_date"] == "2026-11-02"
+    assert meta_edit.json()["note"] == "Updated note"
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 99.99
+
+    # Log a second partial payment ($40.00 -> balance 59.99), then delete it -> restores 99.99
+    p2 = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={"amount": 40.00, "payment_date": "2026-11-05"},
+    ).json()
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 59.99
+    assert client.delete(f"/api/payments/{p2['id']}").status_code == 200
+    restored = client.get(f"/api/debts/{debt_id}").json()
+    assert restored["balance"] == 99.99
+    assert restored["is_active"] is True
+
+    # Edit p1 upward past remaining balance (0.01 -> 200.00) -> floors at 0.00 and auto-deactivates
+    up_edit = client.patch(f"/api/payments/{p1['id']}", json={"amount": 200.00})
+    assert up_edit.status_code == 200
+    floored = client.get(f"/api/debts/{debt_id}").json()
+    assert floored["balance"] == 0.00
+    assert floored["is_active"] is False
+
+    # Deleting the debt cascades and removes its payment history
+    assert client.delete(f"/api/debts/{debt_id}").status_code == 200
+    assert client.get("/api/payments").json() == []
+    assert client.get(f"/api/payments/{p1['id']}").status_code == 404

@@ -1,0 +1,278 @@
+import type {
+  AssetAccountCreate,
+  AssetAccountResponse,
+  AssetAccountUpdate,
+  AuthConfigResponse,
+  CashflowExecuteRequest,
+  CashflowForecastResponse,
+  CashflowLedgerResponse,
+  DashboardSummaryResponse,
+  DebtAccountCreate,
+  DebtAccountResponse,
+  DebtAccountUpdate,
+  DebtPaymentCreate,
+  DebtPaymentResponse,
+  DebtPaymentUpdate,
+  DebtSummaryResponse,
+  HealthResponse,
+  MessageResponse,
+  PasswordChangeRequest,
+  PayoffComparisonResponse,
+  PayoffSimulationRequest,
+  ScheduledCashflowCreate,
+  ScheduledCashflowResponse,
+  ScheduledCashflowUpdate,
+  UserLoginRequest,
+  UserRegisterRequest,
+  UserResponse,
+} from "../types/api";
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+interface FastApiValidationItem {
+  loc?: Array<string | number>;
+  msg?: string;
+}
+
+function extractErrorMessage(body: unknown, fallback: string): string {
+  if (!body || typeof body !== "object") {
+    return fallback;
+  }
+  const detail = (body as { detail?: unknown }).detail;
+  if (typeof detail === "string" && detail.trim()) {
+    return detail;
+  }
+  if (Array.isArray(detail) && detail.length > 0) {
+    const messages = (detail as FastApiValidationItem[])
+      .map((item) => {
+        const field =
+          Array.isArray(item.loc) && item.loc.length > 0
+            ? String(item.loc[item.loc.length - 1])
+            : "";
+        if (field && item.msg) return `${field}: ${item.msg}`;
+        return item.msg ?? "";
+      })
+      .filter(Boolean);
+    if (messages.length > 0) {
+      return messages.join("; ");
+    }
+  }
+  return fallback;
+}
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: HeadersInit = {
+    ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}),
+    ...(init?.headers ?? {}),
+  };
+
+  const response = await fetch(path, {
+    ...init,
+    credentials: "include",
+    headers,
+  });
+
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try {
+      const body = (await response.json()) as unknown;
+      message = extractErrorMessage(body, message);
+    } catch {
+      // Ignore JSON parse error for non-JSON error responses.
+    }
+    throw new ApiError(response.status, message);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  const text = await response.text();
+  if (!text) {
+    return undefined as T;
+  }
+  return JSON.parse(text) as T;
+}
+
+function buildQuery(params: Record<string, string | number | boolean | null | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== "") {
+      search.set(key, String(value));
+    }
+  }
+  const qs = search.toString();
+  return qs ? `?${qs}` : "";
+}
+
+export const api = {
+  // System & Auth
+  getHealth: () => requestJson<HealthResponse>("/health"),
+  getAuthConfig: () => requestJson<AuthConfigResponse>("/api/auth/config"),
+  register: (payload: UserRegisterRequest) =>
+    requestJson<UserResponse>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  login: (payload: UserLoginRequest) =>
+    requestJson<UserResponse>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  logout: () =>
+    requestJson<MessageResponse>("/api/auth/logout", {
+      method: "POST",
+    }),
+  getMe: () => requestJson<UserResponse>("/api/auth/me"),
+
+  // User Settings & Data Export
+  updatePassword: (payload: PasswordChangeRequest) =>
+    requestJson<MessageResponse>("/api/users/password", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteAccount: () =>
+    requestJson<MessageResponse>("/api/users/me", {
+      method: "DELETE",
+    }),
+  getExportUrl: (format: "json" | "csv") => `/api/users/export?format=${format}`,
+  downloadExport: async (format: "json" | "csv"): Promise<void> => {
+    const response = await fetch(`/api/users/export?format=${format}`, {
+      method: "GET",
+      credentials: "include",
+    });
+    if (!response.ok) {
+      let message = `Export failed (${response.status})`;
+      try {
+        const body = (await response.json()) as unknown;
+        message = extractErrorMessage(body, message);
+      } catch {
+        // Ignore parse failure
+      }
+      throw new ApiError(response.status, message);
+    }
+    const blob = await response.blob();
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    const timestamp = new Date().toISOString().slice(0, 10);
+    link.download = `debt-cashflow-export-${timestamp}.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(url);
+  },
+
+  // Debts & Payments
+  listDebts: (includeInactive = false) =>
+    requestJson<DebtAccountResponse[]>(
+      `/api/debts${buildQuery({ include_inactive: includeInactive })}`
+    ),
+  createDebt: (payload: DebtAccountCreate) =>
+    requestJson<DebtAccountResponse>("/api/debts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getDebt: (debtId: number) => requestJson<DebtAccountResponse>(`/api/debts/${debtId}`),
+  updateDebt: (debtId: number, payload: DebtAccountUpdate) =>
+    requestJson<DebtAccountResponse>(`/api/debts/${debtId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteDebt: (debtId: number) =>
+    requestJson<MessageResponse | void>(`/api/debts/${debtId}`, {
+      method: "DELETE",
+    }),
+  listDebtPayments: (debtId: number) =>
+    requestJson<DebtPaymentResponse[]>(`/api/debts/${debtId}/payments`),
+  createDebtPayment: (debtId: number, payload: DebtPaymentCreate) =>
+    requestJson<DebtPaymentResponse>(`/api/debts/${debtId}/payments`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updatePayment: (paymentId: number, payload: DebtPaymentUpdate) =>
+    requestJson<DebtPaymentResponse>(`/api/payments/${paymentId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deletePayment: (paymentId: number) =>
+    requestJson<MessageResponse | void>(`/api/payments/${paymentId}`, {
+      method: "DELETE",
+    }),
+
+  // Asset Accounts (Checking, Savings, Investments)
+  listAssets: () => requestJson<AssetAccountResponse[]>("/api/assets"),
+  createAsset: (payload: AssetAccountCreate) =>
+    requestJson<AssetAccountResponse>("/api/assets", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getAsset: (assetId: number) => requestJson<AssetAccountResponse>(`/api/assets/${assetId}`),
+  updateAsset: (assetId: number, payload: AssetAccountUpdate) =>
+    requestJson<AssetAccountResponse>(`/api/assets/${assetId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteAsset: (assetId: number) =>
+    requestJson<MessageResponse | void>(`/api/assets/${assetId}`, {
+      method: "DELETE",
+    }),
+
+  // Scheduled Cashflows & Ledger
+  listCashflows: (includeInactive = false) =>
+    requestJson<ScheduledCashflowResponse[]>(
+      `/api/cashflows${buildQuery({ include_inactive: includeInactive })}`
+    ),
+  createCashflow: (payload: ScheduledCashflowCreate) =>
+    requestJson<ScheduledCashflowResponse>("/api/cashflows", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getCashflow: (cashflowId: number) =>
+    requestJson<ScheduledCashflowResponse>(`/api/cashflows/${cashflowId}`),
+  updateCashflow: (cashflowId: number, payload: ScheduledCashflowUpdate) =>
+    requestJson<ScheduledCashflowResponse>(`/api/cashflows/${cashflowId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteCashflow: (cashflowId: number) =>
+    requestJson<MessageResponse | void>(`/api/cashflows/${cashflowId}`, {
+      method: "DELETE",
+    }),
+  executeCashflow: (cashflowId: number, payload?: CashflowExecuteRequest) =>
+    requestJson<CashflowLedgerResponse>(`/api/cashflows/${cashflowId}/execute`, {
+      method: "POST",
+      body: payload ? JSON.stringify(payload) : JSON.stringify({}),
+    }),
+  listCashflowLedger: (params?: { asset_account_id?: number; limit?: number }) =>
+    requestJson<CashflowLedgerResponse[]>(
+      `/api/cashflows/ledger${buildQuery({
+        asset_account_id: params?.asset_account_id,
+        limit: params?.limit ?? 50,
+      })}`
+    ),
+
+  // Analytics, Dashboard & Cashflow Forecast
+  getDebtSummary: () => requestJson<DebtSummaryResponse>("/api/analytics/debt-summary"),
+  simulatePayoff: (payload: PayoffSimulationRequest) =>
+    requestJson<PayoffComparisonResponse>("/api/analytics/payoff-simulation", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getDashboard: () => requestJson<DashboardSummaryResponse>("/api/analytics/dashboard"),
+  getCashflowForecast: (days: 30 | 60 | 90 = 90, assetAccountId?: number | null) =>
+    requestJson<CashflowForecastResponse>(
+      `/api/analytics/cashflow-forecast${buildQuery({
+        days,
+        asset_account_id: assetAccountId ?? undefined,
+      })}`
+    ),
+};
