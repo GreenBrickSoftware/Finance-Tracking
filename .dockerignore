@@ -1,0 +1,40 @@
+# Git & docs
+.git/
+.gitignore
+docs/
+MASTER_PROJECT_SPECS.md
+AGENTS.md
+
+# Local environment & SQLite data
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Python caches & tests
+**/__pycache__/
+**/*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+backend/tests/
+backend/static/
+
+# Node / Vite local build outputs
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+**/*.tsbuildinfo
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

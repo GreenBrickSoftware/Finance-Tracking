@@ -25,6 +25,7 @@ data/
 node_modules/
 frontend/dist/
 frontend/.vite/
+backend/static/
 *.tsbuildinfo
 
 # OS / Editor

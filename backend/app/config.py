@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     ALLOW_REGISTRATION: bool = True
     FORWARDED_ALLOW_IPS: str = "*"
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    STATIC_DIR: str | None = None
 
     LOGIN_RATE_LIMIT_ATTEMPTS: int = 10
     LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 60

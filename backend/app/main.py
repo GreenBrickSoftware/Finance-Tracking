@@ -1,10 +1,12 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
+from fastapi.responses import FileResponse
 from pydantic.json_schema import models_json_schema
 from sqlalchemy.orm import Session
 
@@ -18,6 +20,23 @@ from app.routers.debts import router as debts_router
 from app.routers.users import router as users_router
 from app.schemas import CANONICAL_OPENAPI_SCHEMAS, HealthResponse
 
+RESERVED_BACKEND_PREFIXES = frozenset({"api", "health", "openapi.json", "docs", "redoc"})
+
+
+def _resolve_static_dir(explicit_dir: Path | str | None, configured_dir: str | None) -> Path:
+    if explicit_dir is not None:
+        return Path(explicit_dir)
+    if configured_dir:
+        return Path(configured_dir)
+    return Path(__file__).resolve().parent.parent / "static"
+
+
+def _is_reserved_backend_path(normalized_path: str) -> bool:
+    if not normalized_path:
+        return False
+    first_segment = normalized_path.split("/", 1)[0].lower()
+    return first_segment in RESERVED_BACKEND_PREFIXES
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -26,8 +45,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-def create_app() -> FastAPI:
+def create_app(static_dir: Path | str | None = None) -> FastAPI:
     app_settings = get_settings()
+    resolved_static_dir = _resolve_static_dir(static_dir, app_settings.STATIC_DIR)
 
     application = FastAPI(
         title=app_settings.APP_NAME,
@@ -47,6 +67,15 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @application.middleware("http")
+    async def add_security_headers(request: Request, call_next: Any) -> Response:
+        """Attach baseline security headers without introducing HTTPS redirect loops."""
+        response: Response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        return response
 
     application.include_router(auth_router)
     application.include_router(users_router)
@@ -72,6 +101,50 @@ def create_app() -> FastAPI:
                 detail="Database unavailable",
             )
         return HealthResponse(status="ok", db="connected")
+
+    @application.api_route(
+        "/{full_path:path}",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+    )
+    def serve_spa(full_path: str) -> FileResponse:
+        """Serve compiled frontend static assets with SPA fallback to index.html."""
+        normalized = full_path.lstrip("/")
+        if "\x00" in normalized or _is_reserved_backend_path(normalized):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Not Found",
+            )
+
+        static_root = resolved_static_dir.resolve()
+        index_file = static_root / "index.html"
+        if not static_root.is_dir() or not index_file.is_file():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Frontend assets not found",
+            )
+
+        if normalized:
+            candidate = (static_root / normalized).resolve()
+            if not candidate.is_relative_to(static_root):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Not Found",
+                )
+            if candidate.is_file():
+                headers = (
+                    {"Cache-Control": "public, max-age=31536000, immutable"}
+                    if normalized.startswith("assets/")
+                    else {}
+                )
+                return FileResponse(candidate, headers=headers)
+            if normalized == "assets" or normalized.startswith("assets/"):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Asset not found",
+                )
+
+        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
 
     def custom_openapi() -> dict[str, Any]:
         if application.openapi_schema is not None:
