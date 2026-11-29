@@ -1,0 +1,1007 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  Calculator,
+  Calendar,
+  Check,
+  CreditCard,
+  DollarSign,
+  Edit3,
+  History,
+  Plus,
+  Power,
+  Trash2,
+  X,
+} from "lucide-react";
+import { ApiError, api } from "../api/client";
+import { LogPaymentModal } from "../components/LogPaymentModal";
+import { PayoffSimulator } from "../components/PayoffSimulator";
+import type {
+  DebtAccountCreate,
+  DebtAccountResponse,
+  DebtCategory,
+  DebtPaymentResponse,
+  DebtSummaryResponse,
+} from "../types/api";
+import {
+  DEBT_CATEGORIES,
+  DEBT_CATEGORY_LABELS,
+  formatCurrency,
+  formatDate,
+  formatPercent,
+  ordinalDay,
+} from "../utils/format";
+
+type DebtsTab = "accounts" | "simulator";
+
+interface DebtFormState {
+  name: string;
+  category: DebtCategory;
+  balance: string;
+  apr: string;
+  min_payment: string;
+  due_day: string;
+  credit_limit: string;
+  is_active: boolean;
+}
+
+const EMPTY_DEBT_FORM: DebtFormState = {
+  name: "",
+  category: "credit_card",
+  balance: "",
+  apr: "",
+  min_payment: "",
+  due_day: "15",
+  credit_limit: "",
+  is_active: true,
+};
+
+export function DebtsPage() {
+  const [tab, setTab] = useState<DebtsTab>("accounts");
+  const [debts, setDebts] = useState<DebtAccountResponse[]>([]);
+  const [summary, setSummary] = useState<DebtSummaryResponse | null>(null);
+  const [includeInactive, setIncludeInactive] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<DebtCategory | "all">("all");
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  // Debt Add/Edit modal state
+  const [debtModalOpen, setDebtModalOpen] = useState(false);
+  const [editingDebt, setEditingDebt] = useState<DebtAccountResponse | null>(null);
+  const [debtForm, setDebtForm] = useState<DebtFormState>(EMPTY_DEBT_FORM);
+  const [savingDebt, setSavingDebt] = useState(false);
+
+  // Log Payment modal state
+  const [logPaymentDebt, setLogPaymentDebt] = useState<DebtAccountResponse | null>(null);
+
+  // Payment History modal state
+  const [historyDebt, setHistoryDebt] = useState<DebtAccountResponse | null>(null);
+  const [payments, setPayments] = useState<DebtPaymentResponse[]>([]);
+  const [loadingPayments, setLoadingPayments] = useState(false);
+  const [editingPaymentId, setEditingPaymentId] = useState<number | null>(null);
+  const [editPayAmount, setEditPayAmount] = useState("");
+  const [editPayDate, setEditPayDate] = useState("");
+  const [editPayNote, setEditPayNote] = useState("");
+  const [savingPaymentId, setSavingPaymentId] = useState<number | null>(null);
+
+  const loadDebts = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const [list, sum] = await Promise.all([
+        api.listDebts(includeInactive),
+        api.getDebtSummary().catch(() => null),
+      ]);
+      setDebts(list);
+      setSummary(sum);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to load debt accounts.");
+    } finally {
+      setLoading(false);
+    }
+  }, [includeInactive]);
+
+  useEffect(() => {
+    void loadDebts();
+  }, [loadDebts]);
+
+  const activeDebts = useMemo(() => debts.filter((d) => d.is_active), [debts]);
+
+  const filteredDebts = useMemo(() => {
+    if (categoryFilter === "all") return debts;
+    return debts.filter((d) => d.category === categoryFilter);
+  }, [debts, categoryFilter]);
+
+  const computedStats = useMemo(() => {
+    const totalBalance = activeDebts.reduce((s, d) => s + d.balance, 0);
+    const totalMinPayment = activeDebts.reduce((s, d) => s + d.min_payment, 0);
+    const weightedApr =
+      totalBalance > 0
+        ? activeDebts.reduce((s, d) => s + d.balance * d.apr, 0) / totalBalance
+        : 0;
+    const creditAccounts = activeDebts.filter(
+      (d) => d.credit_limit != null && d.credit_limit > 0
+    );
+    const totalCreditLimit = creditAccounts.reduce((s, d) => s + (d.credit_limit ?? 0), 0);
+    const totalCreditUsed = creditAccounts.reduce((s, d) => s + d.balance, 0);
+    const utilization = totalCreditLimit > 0 ? (totalCreditUsed / totalCreditLimit) * 100 : null;
+
+    return {
+      totalBalance: summary?.total_debt ?? totalBalance,
+      totalMinPayment: summary?.total_min_monthly_payment ?? totalMinPayment,
+      weightedApr: summary?.weighted_avg_apr ?? weightedApr,
+      activeCount: summary?.active_debt_count ?? activeDebts.length,
+      utilization: summary?.credit_utilization_pct ?? utilization,
+    };
+  }, [activeDebts, summary]);
+
+  function openCreateModal() {
+    setEditingDebt(null);
+    setDebtForm(EMPTY_DEBT_FORM);
+    setDebtModalOpen(true);
+  }
+
+  function openEditModal(debt: DebtAccountResponse) {
+    setEditingDebt(debt);
+    setDebtForm({
+      name: debt.name,
+      category: debt.category,
+      balance: debt.balance.toFixed(2),
+      apr: String(debt.apr),
+      min_payment: debt.min_payment.toFixed(2),
+      due_day: String(debt.due_day),
+      credit_limit: debt.credit_limit != null ? debt.credit_limit.toFixed(2) : "",
+      is_active: debt.is_active,
+    });
+    setDebtModalOpen(true);
+  }
+
+  async function handleSaveDebt(event: FormEvent) {
+    event.preventDefault();
+    setSavingDebt(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+
+    const balance = Number.parseFloat(debtForm.balance);
+    const apr = Number.parseFloat(debtForm.apr);
+    const minPayment = Number.parseFloat(debtForm.min_payment);
+    const dueDay = Number.parseInt(debtForm.due_day, 10);
+    const creditLimit = debtForm.credit_limit.trim()
+      ? Number.parseFloat(debtForm.credit_limit)
+      : null;
+
+    if (
+      !Number.isFinite(balance) ||
+      balance < 0 ||
+      !Number.isFinite(apr) ||
+      apr < 0 ||
+      !Number.isFinite(minPayment) ||
+      minPayment < 0 ||
+      !Number.isInteger(dueDay) ||
+      dueDay < 1 ||
+      dueDay > 31
+    ) {
+      setErrorMsg("Please enter valid non-negative numbers and a due day between 1 and 31.");
+      setSavingDebt(false);
+      return;
+    }
+
+    const payload: DebtAccountCreate = {
+      name: debtForm.name.trim(),
+      category: debtForm.category,
+      balance: Number(balance.toFixed(2)),
+      apr: Number(apr.toFixed(3)),
+      min_payment: Number(minPayment.toFixed(2)),
+      due_day: dueDay,
+      credit_limit:
+        creditLimit != null && Number.isFinite(creditLimit)
+          ? Number(creditLimit.toFixed(2))
+          : null,
+      is_active: debtForm.is_active,
+    };
+
+    try {
+      if (editingDebt) {
+        await api.updateDebt(editingDebt.id, payload);
+        setStatusMsg(`Updated "${payload.name}".`);
+      } else {
+        await api.createDebt(payload);
+        setStatusMsg(`Added "${payload.name}".`);
+      }
+      setDebtModalOpen(false);
+      await loadDebts();
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to save debt account.");
+    } finally {
+      setSavingDebt(false);
+    }
+  }
+
+  async function handleToggleActive(debt: DebtAccountResponse) {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await api.updateDebt(debt.id, { is_active: !debt.is_active });
+      setStatusMsg(
+        debt.is_active ? `Deactivated "${debt.name}".` : `Reactivated "${debt.name}".`
+      );
+      await loadDebts();
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to update account status.");
+    }
+  }
+
+  async function handleDeleteDebt(debt: DebtAccountResponse) {
+    if (
+      !window.confirm(
+        `Permanently delete "${debt.name}" and its payment history? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await api.deleteDebt(debt.id);
+      setStatusMsg(`Deleted "${debt.name}".`);
+      await loadDebts();
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete debt account.");
+    }
+  }
+
+  async function openHistoryModal(debt: DebtAccountResponse) {
+    setHistoryDebt(debt);
+    setEditingPaymentId(null);
+    setLoadingPayments(true);
+    try {
+      const list = await api.listDebtPayments(debt.id);
+      setPayments(list);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to load payment history.");
+      setPayments([]);
+    } finally {
+      setLoadingPayments(false);
+    }
+  }
+
+  function startEditPayment(payment: DebtPaymentResponse) {
+    setEditingPaymentId(payment.id);
+    setEditPayAmount(payment.amount.toFixed(2));
+    setEditPayDate(payment.payment_date.slice(0, 10));
+    setEditPayNote(payment.note ?? "");
+  }
+
+  async function handleSavePaymentEdit(paymentId: number) {
+    const parsedAmount = Number.parseFloat(editPayAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setErrorMsg("Payment amount must be greater than $0.00.");
+      return;
+    }
+    setSavingPaymentId(paymentId);
+    setErrorMsg(null);
+    try {
+      await api.updatePayment(paymentId, {
+        amount: Number(parsedAmount.toFixed(2)),
+        payment_date: editPayDate,
+        note: editPayNote.trim() ? editPayNote.trim() : null,
+      });
+      setEditingPaymentId(null);
+      if (historyDebt) {
+        const [updatedPayments] = await Promise.all([
+          api.listDebtPayments(historyDebt.id),
+          loadDebts(),
+        ]);
+        setPayments(updatedPayments);
+      }
+      setStatusMsg("Payment updated and balance reconciled.");
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to update payment.");
+    } finally {
+      setSavingPaymentId(null);
+    }
+  }
+
+  async function handleDeletePayment(paymentId: number) {
+    if (!window.confirm("Delete this payment record and reverse its effect on the balance?")) {
+      return;
+    }
+    setSavingPaymentId(paymentId);
+    setErrorMsg(null);
+    try {
+      await api.deletePayment(paymentId);
+      if (historyDebt) {
+        const [updatedPayments] = await Promise.all([
+          api.listDebtPayments(historyDebt.id),
+          loadDebts(),
+        ]);
+        setPayments(updatedPayments);
+      }
+      setStatusMsg("Payment deleted and balance adjusted.");
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete payment.");
+    } finally {
+      setSavingPaymentId(null);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header & View Switcher */}
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            Debts &amp; Payoff Simulator
+          </h1>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Track balances, APRs, credit utilization, payment history, and Snowball vs. Avalanche
+            forecasts.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="tablist"
+            className="inline-flex rounded-xl bg-slate-200/80 p-1 dark:bg-slate-900"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "accounts"}
+              onClick={() => setTab("accounts")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${
+                tab === "accounts"
+                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+              }`}
+            >
+              <CreditCard className="h-4 w-4" />
+              Accounts
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "simulator"}
+              onClick={() => setTab("simulator")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${
+                tab === "simulator"
+                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+              }`}
+            >
+              <Calculator className="h-4 w-4" />
+              Payoff Simulator
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+          >
+            <Plus className="h-4 w-4" />
+            Add Debt
+          </button>
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+          {errorMsg}
+        </div>
+      )}
+      {statusMsg && (
+        <div className="rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200">
+          {statusMsg}
+        </div>
+      )}
+
+      {/* Summary Strip */}
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Total Active Debt
+          </p>
+          <p className="mt-1.5 text-xl font-bold text-rose-600 tabular-nums dark:text-rose-400">
+            {formatCurrency(computedStats.totalBalance)}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            {computedStats.activeCount} active account{computedStats.activeCount === 1 ? "" : "s"}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Weighted Avg APR
+          </p>
+          <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums dark:text-white">
+            {formatPercent(computedStats.weightedApr, 2)}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            Balance-weighted interest rate
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Minimum Monthly
+          </p>
+          <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums dark:text-white">
+            {formatCurrency(computedStats.totalMinPayment)}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            Combined required minimums
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Credit Utilization
+          </p>
+          <p className="mt-1.5 text-xl font-bold text-slate-900 tabular-nums dark:text-white">
+            {computedStats.utilization != null ? formatPercent(computedStats.utilization, 1) : "N/A"}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            Across revolving credit limits
+          </p>
+        </div>
+      </section>
+
+      {tab === "simulator" ? (
+        <PayoffSimulator activeDebts={activeDebts} />
+      ) : (
+        <div className="space-y-4">
+          {/* Category Filters & Inactive Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCategoryFilter("all")}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                  categoryFilter === "all"
+                    ? "bg-slate-900 text-white dark:bg-white dark:text-slate-950"
+                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                All ({debts.length})
+              </button>
+              {DEBT_CATEGORIES.map((cat) => {
+                const count = debts.filter((d) => d.category === cat).length;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategoryFilter(cat)}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      categoryFilter === cat
+                        ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
+                        : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                    }`}
+                  >
+                    {DEBT_CATEGORY_LABELS[cat]} ({count})
+                  </button>
+                );
+              })}
+            </div>
+
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={includeInactive}
+                onChange={(e) => setIncludeInactive(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 accent-emerald-600 dark:border-slate-700"
+              />
+              Show deactivated accounts
+            </label>
+          </div>
+
+          {loading ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+              Loading debt accounts...
+            </div>
+          ) : filteredDebts.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center dark:border-slate-700 dark:bg-slate-900">
+              <CreditCard className="mx-auto h-10 w-10 text-slate-400" />
+              <p className="mt-3 text-base font-semibold text-slate-900 dark:text-white">
+                No debt accounts found
+              </p>
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                Add a credit card, loan, or line of credit to begin tracking payments and payoff
+                projections.
+              </p>
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950"
+              >
+                <Plus className="h-4 w-4" />
+                Add First Debt
+              </button>
+            </div>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {filteredDebts.map((debt) => {
+                const hasLimit = debt.credit_limit != null && debt.credit_limit > 0;
+                const utilPct = hasLimit ? (debt.balance / debt.credit_limit!) * 100 : null;
+                const utilColor =
+                  utilPct == null
+                    ? ""
+                    : utilPct >= 70
+                      ? "bg-rose-500"
+                      : utilPct >= 30
+                        ? "bg-amber-500"
+                        : "bg-emerald-500";
+
+                return (
+                  <article
+                    key={debt.id}
+                    className={`flex flex-col justify-between rounded-2xl border bg-white p-5 shadow-sm transition dark:bg-slate-900 ${
+                      debt.is_active
+                        ? "border-slate-200 dark:border-slate-800"
+                        : "border-slate-200/70 opacity-70 dark:border-slate-800/70"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                              {DEBT_CATEGORY_LABELS[debt.category]}
+                            </span>
+                            {!debt.is_active && (
+                              <span className="rounded-md bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                                Inactive
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="mt-1.5 truncate text-base font-semibold text-slate-900 dark:text-white">
+                            {debt.name}
+                          </h3>
+                        </div>
+
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                          <Calendar className="h-3 w-3" />
+                          Due {ordinalDay(debt.due_day)}
+                        </span>
+                      </div>
+
+                      <div className="mt-4 flex items-baseline justify-between gap-2">
+                        <p className="text-2xl font-bold tracking-tight text-slate-900 tabular-nums dark:text-white">
+                          {formatCurrency(debt.balance)}
+                        </p>
+                        <span className="rounded-lg bg-rose-500/10 px-2 py-0.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                          {formatPercent(debt.apr, 2)} APR
+                        </span>
+                      </div>
+
+                      <div className="mt-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                        <span>Min Payment</span>
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          {formatCurrency(debt.min_payment)} / mo
+                        </span>
+                      </div>
+
+                      {hasLimit && utilPct !== null && (
+                        <div className="mt-3">
+                          <div className="mb-1 flex items-center justify-between text-xs">
+                            <span className="text-slate-500 dark:text-slate-400">
+                              Utilization ({formatCurrency(debt.credit_limit!)} limit)
+                            </span>
+                            <span className="font-semibold text-slate-700 dark:text-slate-200">
+                              {formatPercent(utilPct, 1)}
+                            </span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                            <div
+                              className={`h-full rounded-full transition-all ${utilColor}`}
+                              style={{ width: `${Math.min(100, Math.max(0, utilPct))}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+                      <button
+                        type="button"
+                        disabled={!debt.is_active || debt.balance <= 0}
+                        onClick={() => setLogPaymentDebt(debt)}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                      >
+                        <DollarSign className="h-3.5 w-3.5" />
+                        Log Payment
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void openHistoryModal(debt)}
+                        title="Payment history"
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                      >
+                        <History className="h-3.5 w-3.5" />
+                        History
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(debt)}
+                        aria-label={`Edit ${debt.name}`}
+                        title="Edit debt"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleActive(debt)}
+                        aria-label={debt.is_active ? `Deactivate ${debt.name}` : `Reactivate ${debt.name}`}
+                        title={debt.is_active ? "Deactivate" : "Reactivate"}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                      >
+                        <Power className="h-3.5 w-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteDebt(debt)}
+                        aria-label={`Delete ${debt.name}`}
+                        title="Delete debt"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/80"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Add / Edit Debt Account Modal */}
+      {debtModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="debt-modal-title"
+        >
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-5 flex items-center justify-between">
+              <h2
+                id="debt-modal-title"
+                className="text-lg font-semibold text-slate-900 dark:text-white"
+              >
+                {editingDebt ? "Edit Debt Account" : "Add Debt Account"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setDebtModalOpen(false)}
+                aria-label="Close modal"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveDebt} className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Account Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={150}
+                    placeholder="e.g., Chase Sapphire Preferred"
+                    value={debtForm.name}
+                    onChange={(e) => setDebtForm({ ...debtForm, name: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Category
+                  </label>
+                  <select
+                    value={debtForm.category}
+                    onChange={(e) =>
+                      setDebtForm({ ...debtForm, category: e.target.value as DebtCategory })
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  >
+                    {DEBT_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {DEBT_CATEGORY_LABELS[cat]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Current Balance ($)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={debtForm.balance}
+                    onChange={(e) => setDebtForm({ ...debtForm, balance: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    APR (%)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.001"
+                    min="0"
+                    max="999.999"
+                    required
+                    placeholder="21.99"
+                    value={debtForm.apr}
+                    onChange={(e) => setDebtForm({ ...debtForm, apr: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Min Monthly Payment ($)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={debtForm.min_payment}
+                    onChange={(e) => setDebtForm({ ...debtForm, min_payment: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Monthly Due Day (1–31)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="31"
+                    required
+                    value={debtForm.due_day}
+                    onChange={(e) => setDebtForm({ ...debtForm, due_day: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Credit Limit (Optional $)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="e.g., 10000"
+                    value={debtForm.credit_limit}
+                    onChange={(e) => setDebtForm({ ...debtForm, credit_limit: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              {editingDebt && (
+                <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={debtForm.is_active}
+                    onChange={(e) => setDebtForm({ ...debtForm, is_active: e.target.checked })}
+                    className="h-4 w-4 rounded accent-emerald-600"
+                  />
+                  Account is active
+                </label>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDebtModalOpen(false)}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingDebt}
+                  className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                >
+                  {savingDebt ? "Saving..." : editingDebt ? "Save Changes" : "Create Debt"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Log Payment Modal */}
+      {logPaymentDebt && (
+        <LogPaymentModal
+          debt={logPaymentDebt}
+          onClose={() => setLogPaymentDebt(null)}
+          onSuccess={(payment) => {
+            setStatusMsg(
+              `Logged ${formatCurrency(payment.amount)} payment toward ${logPaymentDebt.name}.`
+            );
+            setLogPaymentDebt(null);
+            void loadDebts();
+          }}
+        />
+      )}
+
+      {/* Payment History Modal (Edit & Delete Payments) */}
+      {historyDebt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="payment-history-title"
+        >
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+              <div>
+                <h2
+                  id="payment-history-title"
+                  className="text-lg font-semibold text-slate-900 dark:text-white"
+                >
+                  Payment History — {historyDebt.name}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Edit or delete past manual payments; balance adjusts automatically
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryDebt(null)}
+                aria-label="Close modal"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6">
+              {loadingPayments ? (
+                <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                  Loading payments...
+                </p>
+              ) : payments.length === 0 ? (
+                <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                  No manual payments logged for this account yet.
+                </p>
+              ) : (
+                <ul className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {payments.map((payment) => {
+                    const isEditing = editingPaymentId === payment.id;
+                    const isBusy = savingPaymentId === payment.id;
+                    return (
+                      <li key={payment.id} className="py-3 first:pt-0 last:pb-0">
+                        {isEditing ? (
+                          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-950/60">
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <div>
+                                <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
+                                  Amount ($)
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0.01"
+                                  value={editPayAmount}
+                                  onChange={(e) => setEditPayAmount(e.target.value)}
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
+                                  Payment Date
+                                </label>
+                                <input
+                                  type="date"
+                                  value={editPayDate}
+                                  onChange={(e) => setEditPayDate(e.target.value)}
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
+                                Note
+                              </label>
+                              <input
+                                type="text"
+                                value={editPayNote}
+                                onChange={(e) => setEditPayNote(e.target.value)}
+                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                              />
+                            </div>
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingPaymentId(null)}
+                                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleSavePaymentEdit(payment.id)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                {isBusy ? "Saving..." : "Save"}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
+                                  {formatCurrency(payment.amount)}
+                                </span>
+                                <span className="text-xs text-slate-500 dark:text-slate-400">
+                                  on {formatDate(payment.payment_date)}
+                                </span>
+                              </div>
+                              {payment.note && (
+                                <p className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-300">
+                                  {payment.note}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => startEditPayment(payment)}
+                                aria-label="Edit payment"
+                                className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleDeletePayment(payment.id)}
+                                aria-label="Delete payment"
+                                className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
