@@ -1,0 +1,124 @@
+# Debt & Cashflow Tracker (`Finance-Tracking`)
+
+> [!NOTE]
+> **AI Assistance Disclosure:** Portions of this project—including boilerplate generation, debugging, and documentation—were developed with the assistance of AI tools. All code has been reviewed, tested, and validated by a human maintainer.
+
+A self-hosted, privacy-first personal finance web application for tracking debt balances, payments, asset accounts, net worth, payoff plans, and scheduled cashflow forecasts—built with **FastAPI**, **SQLite (WAL)**, and **React + TypeScript** in a single Docker container.
+
+## Privacy Model (Manual Entry Only)
+
+`Finance-Tracking` is strictly **manual entry** by design:
+
+- **No third-party bank-syncing APIs** (no Plaid, Yodlee, Finicity, or MX integrations).
+- **No receipt OCR** or external document-scanning services.
+- **No granular transaction/spending categorization.**
+- All data stays on your own machine in a local SQLite database with full per-user isolation and one-click JSON/CSV export.
+
+## Features
+
+- **Dashboard & Net Worth Tracking**: View consolidated totals for Liquid Cash (checking & savings), Investments (`401k`, `ira`, `roth_ira`, `brokerage`), Property & Real Estate (`primary_home`, `rental_property`, `real_estate`), Total Debt (including mortgages), and Total Net Worth, alongside an upcoming obligations feed with quick-post and quick-payment actions.
+- **30 / 60 / 90-Day Cashflow Forecast**: Deterministic daily balance projection across all liquid accounts or filtered to a single checking/savings account, highlighting projected low points and scheduled inflows/outflows.
+- **Debt Management & Atomic Payments**: Track credit cards (including utilization against credit limits), personal loans, auto loans, student loans, lines of credit, and mortgages. Logging a payment atomically records payment history and updates the debt balance.
+- **Goal-Date Debt Payoff Planner & Plan-vs-Actual Analytics**: Dedicated **Payoff Plan** workspace comparing **Avalanche** (highest APR first) vs. **Snowball** (lowest balance first) payoff strategies, solving for the monthly payment required to hit a target debt-free date, saving an active plan snapshot, and comparing actual payment progress against the saved plan over time.
+- **Banking & Split Cashflow Scheduling**: Manage checking, savings, investment, and property accounts alongside a split schedule manager separating **Deposits / Expenses** (income & bills) from **Transfers** (account-to-account transfers and transfers directly toward debt/mortgage accounts) across `one_time`, `weekly`, `bi_weekly`, `semi_monthly`, `monthly`, `quarterly`, and `annually` schedules.
+- **Confirm-Before-Post Modal & Ledger Lifecycle**: Review and adjust the title, amount, posted date, or source/destination accounts in a confirmation modal before posting a scheduled transaction (automatically advancing its next scheduled date). Recorded ledger entries support **Edit**, **Reverse** (audit-safe offsetting entry), and **Delete**, with automatic asset balance and linked debt payment reconciliation.
+- **Security & Account Controls**: Multi-user support with strict per-user tenant isolation, Argon2id password hashing, signed HTTP-only JWT session cookies, configurable registration gating (`ALLOW_REGISTRATION`), sliding-window login rate limiting, password rotation, JSON/CSV export, and cascading account deletion.
+
+## Quick Start (Docker Compose)
+
+### Prerequisites
+
+- [Docker](https://docs.docker.com/get-docker/)
+- Docker Compose v2 (`docker compose`)
+
+### Installation
+
+1. **Clone the repository**
+
+   ```bash
+   git clone https://github.com/GreenBrickSoftware/Finance-Tracking.git
+   cd Finance-Tracking
+   ```
+
+2. **Create your `.env` file**
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Open `.env` and set a strong random `SECRET_KEY` before starting in production:
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+   Key environment variables:
+
+   | Variable | Default | Description |
+   | --- | --- | --- |
+   | `SECRET_KEY` | *(required in prod)* | Secret key used to sign HS256 JWT session cookies. Generate a 32+ byte random hex string. |
+   | `APP_PORT` | `8000` | Host port mapped to container port `8000`. |
+   | `ALLOW_REGISTRATION` | `true` | Controls whether new user signups are allowed. Set to `false` after creating your initial account(s); `POST /api/auth/register` returns `403 Forbidden` when disabled. |
+   | `DATABASE_PATH` | `/data/finance.db` | SQLite database path inside the container (persisted on the host via `./data:/data`). |
+   | `FORWARDED_ALLOW_IPS` | `*` | Proxy IPs/CIDRs trusted by Uvicorn `--proxy-headers`. Keep `*` behind Cloudflare Tunnel or dynamic Docker proxy networks, or restrict to specific proxy CIDRs (e.g. `127.0.0.1,172.16.0.0/12`). |
+   | `ACCESS_TOKEN_EXPIRE_MINUTES` | `10080` | Session cookie lifetime in minutes (default: 7 days). |
+   | `COOKIE_NAME` | `finance_session` | Name of the HTTP-only session cookie. |
+   | `LOGIN_RATE_LIMIT_ATTEMPTS` | `10` | Maximum failed/attempted logins per IP per rate-limit window. |
+   | `LOGIN_RATE_LIMIT_WINDOW_SECONDS` | `60` | Sliding window duration (seconds) for login brute-force protection. |
+
+3. **Build and start the container**
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+4. **Access the app and verify health**
+
+   - Web UI: [http://localhost:8000](http://localhost:8000)
+   - Health check: `GET http://localhost:8000/health` returns HTTP `200` with `{"status":"ok","db":"connected"}`
+   - OpenAPI docs: [http://localhost:8000/docs](http://localhost:8000/docs) (`/openapi.json` for raw schema)
+
+   > [!TIP]
+   > For a personal/private instance, create your account first and then set `ALLOW_REGISTRATION=false` in `.env` and run `docker compose up -d` to close public registration.
+
+### Updating
+
+Pull the latest changes and rebuild the container—your SQLite data in `./data` is preserved and idempotent schema migrations run automatically on startup:
+
+```bash
+git pull && docker compose up -d --build
+```
+
+## Reverse Proxy & Cloudflare Tunnel
+
+The container is preconfigured for TLS-terminating reverse proxies (Cloudflare Tunnel, Cloudflare Proxy, Nginx, Caddy, Traefik):
+
+- **Proxy headers**: Uvicorn runs with `--proxy-headers --forwarded-allow-ips="${FORWARDED_ALLOW_IPS:-*}"`. Restrict `FORWARDED_ALLOW_IPS` to your proxy IP/CIDR when your proxy address is static (for example `127.0.0.1,172.16.0.0/12`).
+- **HTTPS session cookies**: Session cookies always set `HttpOnly` and `SameSite=Lax`, and automatically set `Secure` whenever a request arrives over HTTPS, includes `X-Forwarded-Proto: https`, or includes Cloudflare's `CF-Visitor: {"scheme":"https"}` header.
+- **No redirect loops**: Application-level HTTP-to-HTTPS redirect middleware is intentionally omitted so TLS termination at Cloudflare or a reverse proxy will not cause redirect loops.
+- **Real client IP rate limiting**: Login rate limiting resolves the originating client IP in priority order: `CF-Connecting-IP` → first IP in `X-Forwarded-For` → direct socket peer IP.
+
+## Data Persistence, Backups & Export
+
+- **SQLite WAL storage**: `docker-compose.yml` mounts `./data:/data`, persisting the database at `./data/finance.db` on the host. Every connection enforces `PRAGMA journal_mode=WAL;`, `PRAGMA foreign_keys=ON;`, and `PRAGMA busy_timeout=5000;`.
+- **File-level backups**: Because SQLite runs in WAL mode, temporary `-wal` and `-shm` sidecar files live alongside `finance.db`. For clean file-level backups, either stop the container (`docker compose stop`) before copying `./data/` or use SQLite's online backup command (e.g., `sqlite3 ./data/finance.db ".backup './finance-backup.db'"`).
+- **In-app JSON & CSV export**: Download your debts, payments, asset accounts, scheduled cashflows, and ledger history at any time from **Settings → Data Portability & Backup** (`GET /api/users/export?format=json|csv`).
+
+## Tech Stack
+
+- **Backend**: Python 3.12+, FastAPI, SQLAlchemy 2.x, Pydantic v2, Uvicorn, Argon2id (`argon2-cffi`), PyJWT, SQLite (WAL)
+- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Recharts, Lucide React
+- **Runtime**: Single multi-stage Docker container serving the compiled SPA and `/api/*` from port `8000`
+
+## Documentation
+
+Detailed technical documentation lives in [`docs/`](docs/):
+
+- [Documentation Index](docs/README.md) — Scope guardrails and guide overview
+- [Architecture](docs/architecture.md) — Stack, single-container build, SPA serving, and codebase map
+- [Data Model](docs/data-model.md) — SQLite schema, WAL/FK PRAGMAs, and cascading deletes
+- [Auth & Security](docs/auth-and-security.md) — Password hashing, proxy-aware cookies, rate limiting, and tenant isolation
+
+## License
+
+This project is licensed under the MIT License.
