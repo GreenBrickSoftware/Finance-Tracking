@@ -42,6 +42,7 @@ EXPECTED_TABLES = {
         "id",
         "debt_account_id",
         "user_id",
+        "entry_type",
         "amount",
         "principal_amount",
         "interest_amount",
@@ -272,6 +273,61 @@ def test_database_constraints_reject_invalid_values(db_session: Session) -> None
             user_id=user.id,
             amount=Decimal("0.00"),
             payment_date=date(2026, 11, 1),
+        )
+    )
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    # Invalid debt entry_type must fail
+    db_session.add(
+        DebtPayment(
+            debt_account_id=debt.id,
+            user_id=user.id,
+            entry_type="mystery_charge",
+            amount=Decimal("25.00"),
+            payment_date=date(2026, 11, 1),
+        )
+    )
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    # Breakdown columns on non-payment entry_type must fail
+    db_session.add(
+        DebtPayment(
+            debt_account_id=debt.id,
+            user_id=user.id,
+            entry_type="interest_charge",
+            amount=Decimal("25.00"),
+            principal_amount=Decimal("0.00"),
+            interest_amount=Decimal("25.00"),
+            payment_date=date(2026, 11, 1),
+        )
+    )
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    # Valid negative adjustment succeeds, while zero adjustment fails
+    db_session.add(
+        DebtPayment(
+            debt_account_id=debt.id,
+            user_id=user.id,
+            entry_type="adjustment",
+            amount=Decimal("-15.00"),
+            payment_date=date(2026, 11, 2),
+        )
+    )
+    db_session.commit()
+
+    db_session.add(
+        DebtPayment(
+            debt_account_id=debt.id,
+            user_id=user.id,
+            entry_type="adjustment",
+            amount=Decimal("0.00"),
+            payment_date=date(2026, 11, 2),
         )
     )
     with pytest.raises(IntegrityError):
@@ -811,6 +867,134 @@ def test_pre_gre24_sqlite_migration_adds_mortgage_original_balance_and_payment_b
                     conn.execute(
                         text(f"UPDATE debt_payments SET {col_name} = -0.01 WHERE id = 20")
                     )
+    finally:
+        pre_engine.dispose()
+
+
+def test_pre_gre28_sqlite_migration_adds_entry_type_defaulting_to_payment(
+    tmp_path: Path,
+) -> None:
+    """Verify pre-GRE-28 DBs (with GRE-24 P/I/E columns but no entry_type) migrate losslessly."""
+    legacy_db = tmp_path / "pre_gre28_finance.db"
+    pre_engine = create_db_engine(str(legacy_db))
+    try:
+        with pre_engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE users (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        username VARCHAR(100) NOT NULL UNIQUE,
+                        email VARCHAR(255) NOT NULL UNIQUE,
+                        password_hash VARCHAR(255) NOT NULL,
+                        created_at DATETIME NOT NULL
+                    );
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE debt_accounts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        name VARCHAR(150) NOT NULL,
+                        category VARCHAR(32) NOT NULL CHECK (category IN ('credit_card', 'personal_loan', 'auto_loan', 'student_loan', 'line_of_credit', 'mortgage')),
+                        account_last4 VARCHAR(4),
+                        notes TEXT,
+                        balance NUMERIC(12, 2) NOT NULL CHECK (balance >= 0),
+                        original_balance NUMERIC(12, 2) CHECK (original_balance IS NULL OR original_balance >= 0),
+                        apr NUMERIC(6, 3) NOT NULL CHECK (apr >= 0),
+                        min_payment NUMERIC(12, 2) NOT NULL CHECK (min_payment >= 0),
+                        due_day INTEGER NOT NULL CHECK (due_day >= 1 AND due_day <= 31),
+                        credit_limit NUMERIC(12, 2) CHECK (credit_limit IS NULL OR credit_limit >= 0),
+                        is_active BOOLEAN NOT NULL,
+                        updated_at DATETIME NOT NULL
+                    );
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE debt_payments (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        debt_account_id INTEGER NOT NULL REFERENCES debt_accounts(id) ON DELETE CASCADE,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
+                        principal_amount NUMERIC(12, 2) CHECK (principal_amount IS NULL OR principal_amount >= 0),
+                        interest_amount NUMERIC(12, 2) CHECK (interest_amount IS NULL OR interest_amount >= 0),
+                        escrow_amount NUMERIC(12, 2) CHECK (escrow_amount IS NULL OR escrow_amount >= 0),
+                        payment_date DATE NOT NULL,
+                        note TEXT,
+                        created_at DATETIME NOT NULL
+                    );
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO users (id, username, email, password_hash, created_at) "
+                    "VALUES (1, 'pre28', 'pre28@example.com', 'hash', '2026-01-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO debt_accounts (id, user_id, name, category, balance, apr, min_payment, due_day, credit_limit, is_active, updated_at) "
+                    "VALUES (10, 1, 'Sapphire Card', 'credit_card', 2500.00, 21.990, 75.00, 15, 10000.00, 1, '2026-01-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO debt_payments (id, debt_account_id, user_id, amount, principal_amount, interest_amount, escrow_amount, payment_date, note, created_at) "
+                    "VALUES (20, 10, 1, 200.00, 160.00, 40.00, 0.00, '2026-02-01', 'Pre-GRE-28 payment', '2026-02-01 12:00:00')"
+                )
+            )
+
+        # Idempotent migration runs cleanly twice
+        init_db(pre_engine)
+        init_db(pre_engine)
+
+        inspector = inspect(pre_engine)
+        payment_cols = {col["name"] for col in inspector.get_columns("debt_payments")}
+        assert "entry_type" in payment_cols
+
+        with pre_engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT entry_type, amount, principal_amount, interest_amount, note "
+                    "FROM debt_payments WHERE id = 20"
+                )
+            ).one()
+            assert row[0] == "payment"
+            assert Decimal(str(row[1])) == Decimal("200.00")
+            assert Decimal(str(row[2])) == Decimal("160.00")
+            assert Decimal(str(row[3])) == Decimal("40.00")
+            assert row[4] == "Pre-GRE-28 payment"
+
+            # New entry types now work on the migrated table
+            conn.execute(
+                text(
+                    "INSERT INTO debt_payments (debt_account_id, user_id, entry_type, amount, payment_date, note, created_at) "
+                    "VALUES (10, 1, 'interest_charge', 45.81, '2026-03-01', 'Statement interest', '2026-03-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO debt_payments (debt_account_id, user_id, entry_type, amount, payment_date, note, created_at) "
+                    "VALUES (10, 1, 'adjustment', -12.50, '2026-03-02', 'Statement credit', '2026-03-02 00:00:00')"
+                )
+            )
+
+        # Invalid entry_type rejected by migrated CHECK constraint
+        with pytest.raises(IntegrityError):
+            with pre_engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO debt_payments (debt_account_id, user_id, entry_type, amount, payment_date, created_at) "
+                        "VALUES (10, 1, 'bogus', 10.00, '2026-03-03', '2026-03-03 00:00:00')"
+                    )
+                )
     finally:
         pre_engine.dispose()
 

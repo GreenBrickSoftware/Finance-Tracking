@@ -7,7 +7,7 @@ import json
 from typing import Any, Literal
 
 from app.models import DebtAccount, DebtPayment, PayoffPlan
-from app.services.debt_service import effective_balance_reduction
+from app.services.debt_service import effective_balance_delta
 from app.schemas.analytics import (
     DebtSummaryResponse,
     GoalDateSolution,
@@ -21,7 +21,7 @@ from app.schemas.analytics import (
     PayoffSimulationResponse,
     PlanActualMonthPoint,
 )
-from app.schemas.common import PayoffStrategy, quantize_apr, quantize_money
+from app.schemas.common import DebtEntryType, PayoffStrategy, quantize_apr, quantize_money
 
 ZERO = Decimal("0.00")
 ZERO_APR = Decimal("0.000")
@@ -874,22 +874,24 @@ def compute_plan_vs_actual(
 
     eligible_payments = [p for p in payments if p.payment_date <= effective_as_of]
 
-    # Monthly actual totals across all historical payments (for chart visibility)
+    # Monthly actual payment totals across all historical payments (excludes charges/fees/adjustments)
     monthly_actual_all: dict[str, Decimal] = {}
-    # Monthly principal reduction totals (for accurate backward balance reconstruction on mortgages)
-    monthly_principal_all: dict[str, Decimal] = {}
-    # Monthly actual totals within the active plan window (for apples-to-apples plan progress KPIs)
+    # Monthly signed balance deltas across all debt entries (payments, interest charges, fees, adjustments)
+    # for accurate backward end-of-month balance reconstruction from today's live balance.
+    monthly_balance_delta_all: dict[str, Decimal] = {}
+    # Monthly actual payment totals within the active plan window (for apples-to-apples plan progress KPIs)
     monthly_actual_plan: dict[str, Decimal] = {}
-    for payment in eligible_payments:
-        ym = _format_ym(payment.payment_date)
-        amt = _to_money(payment.amount)
-        principal_amt = effective_balance_reduction(payment)
-        monthly_actual_all[ym] = quantize_money(monthly_actual_all.get(ym, ZERO) + amt)
-        monthly_principal_all[ym] = quantize_money(
-            monthly_principal_all.get(ym, ZERO) + principal_amt
+    for entry in eligible_payments:
+        ym = _format_ym(entry.payment_date)
+        bal_delta = effective_balance_delta(entry)
+        monthly_balance_delta_all[ym] = quantize_money(
+            monthly_balance_delta_all.get(ym, ZERO) + bal_delta
         )
-        if payment.payment_date >= plan.plan_start_date:
-            monthly_actual_plan[ym] = quantize_money(monthly_actual_plan.get(ym, ZERO) + amt)
+        if entry.entry_type == DebtEntryType.payment.value:
+            amt = _to_money(entry.amount)
+            monthly_actual_all[ym] = quantize_money(monthly_actual_all.get(ym, ZERO) + amt)
+            if entry.payment_date >= plan.plan_start_date:
+                monthly_actual_plan[ym] = quantize_money(monthly_actual_plan.get(ym, ZERO) + amt)
 
     if eligible_payments:
         earliest_payment_ym = min(_format_ym(p.payment_date) for p in eligible_payments)
@@ -912,12 +914,16 @@ def compute_plan_vs_actual(
     )
 
     # Reconstruct historical end-of-month actual debt balances backwards from today's actual balance.
+    # Because end_balance(m) = end_balance(m-1) + net_delta(m), walking backwards subtracts net_delta(m).
     actual_balance_by_ym: dict[str, Decimal] = {}
     running_balance = actual_remaining_balance
     actual_balance_by_ym[months[-1]] = running_balance
     for idx in range(len(months) - 2, -1, -1):
         next_ym = months[idx + 1]
-        running_balance = quantize_money(running_balance + monthly_principal_all.get(next_ym, ZERO))
+        running_balance = max(
+            ZERO,
+            quantize_money(running_balance - monthly_balance_delta_all.get(next_ym, ZERO)),
+        )
         actual_balance_by_ym[months[idx]] = running_balance
 
     series: list[PlanActualMonthPoint] = []

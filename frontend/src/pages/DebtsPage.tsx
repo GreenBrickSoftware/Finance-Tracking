@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  Calculator,
   Calendar,
   Check,
   CreditCard,
@@ -8,17 +9,22 @@ import {
   History,
   Plus,
   Power,
+  Scale,
   Target,
   Trash2,
+  TrendingUp,
   X,
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
 import type { NavSection } from "../components/Layout";
+import { LogChargeModal } from "../components/LogChargeModal";
 import { LogPaymentModal } from "../components/LogPaymentModal";
+import { ReconcileBalanceModal } from "../components/ReconcileBalanceModal";
 import type {
   DebtAccountCreate,
   DebtAccountResponse,
   DebtCategory,
+  DebtEntryType,
   DebtPaymentResponse,
   DebtSummaryResponse,
 } from "../types/api";
@@ -26,6 +32,10 @@ import {
   ACCOUNT_LAST4_REGEX,
   DEBT_CATEGORIES,
   DEBT_CATEGORY_LABELS,
+  DEBT_ENTRY_TYPES,
+  DEBT_ENTRY_TYPE_LABELS,
+  estimateMonthlyInterest,
+  estimatePrincipalInterestSplit,
   formatAccountLabel,
   formatAccountLast4,
   formatCurrency,
@@ -82,19 +92,23 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [debtModalError, setDebtModalError] = useState<string | null>(null);
   const [savingDebt, setSavingDebt] = useState(false);
 
-  // Log Payment modal state
+  // Log Payment, Charge, and Reconcile modal state
   const [logPaymentDebt, setLogPaymentDebt] = useState<DebtAccountResponse | null>(null);
+  const [logChargeDebt, setLogChargeDebt] = useState<DebtAccountResponse | null>(null);
+  const [reconcileDebt, setReconcileDebt] = useState<DebtAccountResponse | null>(null);
 
   // Payment History modal state
   const [historyDebt, setHistoryDebt] = useState<DebtAccountResponse | null>(null);
   const [payments, setPayments] = useState<DebtPaymentResponse[]>([]);
   const [loadingPayments, setLoadingPayments] = useState(false);
   const [editingPaymentId, setEditingPaymentId] = useState<number | null>(null);
+  const [editPayEntryType, setEditPayEntryType] = useState<DebtEntryType>("payment");
   const [editPayAmount, setEditPayAmount] = useState("");
   const [editPayPrincipal, setEditPayPrincipal] = useState("");
   const [editPayInterest, setEditPayInterest] = useState("");
   const [editPayEscrow, setEditPayEscrow] = useState("");
   const [editPayHasBreakdown, setEditPayHasBreakdown] = useState(false);
+  const [editPayHadInitialBreakdown, setEditPayHadInitialBreakdown] = useState(false);
   const [editPayDate, setEditPayDate] = useState("");
   const [editPayNote, setEditPayNote] = useState("");
   const [savingPaymentId, setSavingPaymentId] = useState<number | null>(null);
@@ -109,6 +123,9 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       ]);
       setDebts(list);
       setSummary(sum);
+      setHistoryDebt((prev) =>
+        prev ? (list.find((d) => d.id === prev.id) ?? prev) : null
+      );
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to load debt accounts.");
     } finally {
@@ -325,13 +342,19 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   }
 
   function startEditPayment(payment: DebtPaymentResponse) {
+    const entryType: DebtEntryType = payment.entry_type ?? "payment";
     const hasExistingBreakdown =
-      payment.principal_amount != null ||
-      payment.interest_amount != null ||
-      payment.escrow_amount != null;
-    const useBreakdown = historyDebt?.category === "mortgage" || hasExistingBreakdown;
+      entryType === "payment" &&
+      (payment.principal_amount != null ||
+        payment.interest_amount != null ||
+        payment.escrow_amount != null);
+    const useBreakdown =
+      entryType === "payment" &&
+      (historyDebt?.category === "mortgage" || hasExistingBreakdown);
     setEditingPaymentId(payment.id);
+    setEditPayEntryType(entryType);
     setEditPayHasBreakdown(useBreakdown);
+    setEditPayHadInitialBreakdown(hasExistingBreakdown);
     setEditPayAmount(payment.amount.toFixed(2));
     if (hasExistingBreakdown) {
       setEditPayPrincipal((payment.principal_amount ?? 0).toFixed(2));
@@ -350,6 +373,38 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     setEditPayNote(payment.note ?? "");
   }
 
+  function handleEstimateEditFromApr(payment: DebtPaymentResponse) {
+    if (!historyDebt) return;
+    if (editPayEntryType === "interest_charge") {
+      const est = estimateMonthlyInterest(historyDebt.balance, historyDebt.apr);
+      if (est > 0) setEditPayAmount(est.toFixed(2));
+      return;
+    }
+    if (editPayEntryType !== "payment") return;
+    const isMortgage = historyDebt.category === "mortgage";
+    const parsedAmt = Number.parseFloat(editPayAmount);
+    const parsedEscrow = isMortgage ? Number.parseFloat(editPayEscrow) || 0 : 0;
+    const totalForSplit =
+      Number.isFinite(parsedAmt) && parsedAmt > 0 ? parsedAmt : payment.amount;
+    const priorPrincipal =
+      payment.entry_type === "payment"
+        ? (payment.principal_amount ?? payment.amount)
+        : 0;
+    const referenceBalance = historyDebt.balance + priorPrincipal;
+    const { principal, interest } = estimatePrincipalInterestSplit(
+      referenceBalance,
+      historyDebt.apr,
+      totalForSplit,
+      parsedEscrow
+    );
+    setEditPayHasBreakdown(true);
+    setEditPayPrincipal(principal.toFixed(2));
+    setEditPayInterest(interest.toFixed(2));
+    if (isMortgage && !editPayEscrow.trim()) {
+      setEditPayEscrow("0.00");
+    }
+  }
+
   async function handleSavePaymentEdit(paymentId: number) {
     const parseNonNeg = (raw: string): number => {
       if (!raw.trim()) return 0;
@@ -357,6 +412,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       return Number.isFinite(val) ? val : Number.NaN;
     };
 
+    const isMortgage = historyDebt?.category === "mortgage";
     let amountToSave: number;
     let breakdownPayload: {
       principal_amount?: number | null;
@@ -364,10 +420,10 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       escrow_amount?: number | null;
     } = {};
 
-    if (editPayHasBreakdown) {
+    if (editPayEntryType === "payment" && editPayHasBreakdown) {
       const p = parseNonNeg(editPayPrincipal);
       const i = parseNonNeg(editPayInterest);
-      const e = parseNonNeg(editPayEscrow);
+      const e = isMortgage ? parseNonNeg(editPayEscrow) : 0;
       if (
         !Number.isFinite(p) ||
         !Number.isFinite(i) ||
@@ -376,33 +432,60 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
         i < 0 ||
         e < 0
       ) {
-        setErrorMsg("Principal, Interest, and Escrow must be valid non-negative numbers.");
+        setErrorMsg(
+          isMortgage
+            ? "Principal, Interest, and Escrow must be valid non-negative numbers."
+            : "Principal and Interest must be valid non-negative numbers."
+        );
         return;
       }
       const total = p + i + e;
       if (total <= 0) {
-        setErrorMsg("Total payment (Principal + Interest + Escrow) must be greater than $0.00.");
+        setErrorMsg("Total payment must be greater than $0.00.");
         return;
       }
       amountToSave = Number(total.toFixed(2));
-      breakdownPayload = {
-        principal_amount: Number(p.toFixed(2)),
-        interest_amount: Number(i.toFixed(2)),
-        escrow_amount: Number(e.toFixed(2)),
-      };
+      breakdownPayload = isMortgage
+        ? {
+            principal_amount: Number(p.toFixed(2)),
+            interest_amount: Number(i.toFixed(2)),
+            escrow_amount: Number(e.toFixed(2)),
+          }
+        : {
+            principal_amount: Number(p.toFixed(2)),
+            interest_amount: Number(i.toFixed(2)),
+            escrow_amount: 0,
+          };
     } else {
       const parsedAmount = Number.parseFloat(editPayAmount);
-      if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-        setErrorMsg("Payment amount must be greater than $0.00.");
+      if (!Number.isFinite(parsedAmount)) {
+        setErrorMsg("Enter a valid dollar amount.");
+        return;
+      }
+      if (editPayEntryType === "adjustment") {
+        if (parsedAmount === 0) {
+          setErrorMsg("Adjustment amount must be non-zero.");
+          return;
+        }
+      } else if (parsedAmount <= 0) {
+        setErrorMsg("Amount must be greater than $0.00.");
         return;
       }
       amountToSave = Number(parsedAmount.toFixed(2));
+      if (editPayEntryType === "payment" && editPayHadInitialBreakdown) {
+        breakdownPayload = {
+          principal_amount: null,
+          interest_amount: null,
+          escrow_amount: null,
+        };
+      }
     }
 
     setSavingPaymentId(paymentId);
     setErrorMsg(null);
     try {
       await api.updatePayment(paymentId, {
+        entry_type: editPayEntryType,
         amount: amountToSave,
         ...breakdownPayload,
         payment_date: editPayDate,
@@ -416,16 +499,16 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
         ]);
         setPayments(updatedPayments);
       }
-      setStatusMsg("Payment updated and balance reconciled.");
+      setStatusMsg("Entry updated and balance reconciled.");
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to update payment.");
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to update entry.");
     } finally {
       setSavingPaymentId(null);
     }
   }
 
   async function handleDeletePayment(paymentId: number) {
-    if (!window.confirm("Delete this payment record and reverse its effect on the balance?")) {
+    if (!window.confirm("Delete this entry and reverse its effect on the balance?")) {
       return;
     }
     setSavingPaymentId(paymentId);
@@ -439,9 +522,9 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
         ]);
         setPayments(updatedPayments);
       }
-      setStatusMsg("Payment deleted and balance adjusted.");
+      setStatusMsg("Entry deleted and balance adjusted.");
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete payment.");
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete entry.");
     } finally {
       setSavingPaymentId(null);
     }
@@ -749,60 +832,86 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                       )}
                     </div>
 
-                    <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
-                      <button
-                        type="button"
-                        disabled={!debt.is_active || debt.balance <= 0}
-                        onClick={() => setLogPaymentDebt(debt)}
-                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
-                      >
-                        <DollarSign className="h-3.5 w-3.5" />
-                        Log Payment
-                      </button>
+                    <div className="mt-5 space-y-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!debt.is_active || debt.balance <= 0}
+                          onClick={() => setLogPaymentDebt(debt)}
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                        >
+                          <DollarSign className="h-3.5 w-3.5" />
+                          Log Payment
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={() => void openHistoryModal(debt)}
-                        title="Payment history"
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                      >
-                        <History className="h-3.5 w-3.5" />
-                        History
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => setLogChargeDebt(debt)}
+                          title="Log interest charge, fee, or adjustment"
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-500/40 bg-amber-50 px-2.5 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/70"
+                        >
+                          <TrendingUp className="h-3.5 w-3.5" />
+                          Charge
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(debt)}
-                        aria-label={`Edit ${formatAccountLabel(debt)}`}
-                        title="Edit debt"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => setReconcileDebt(debt)}
+                          title="Reconcile against statement balance"
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-sky-500/40 bg-sky-50 px-2.5 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/70"
+                        >
+                          <Scale className="h-3.5 w-3.5" />
+                          Reconcile
+                        </button>
+                      </div>
 
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleActive(debt)}
-                        aria-label={
-                          debt.is_active
-                            ? `Deactivate ${formatAccountLabel(debt)}`
-                            : `Reactivate ${formatAccountLabel(debt)}`
-                        }
-                        title={debt.is_active ? "Deactivate" : "Reactivate"}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-                      >
-                        <Power className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void openHistoryModal(debt)}
+                          title="Payment & balance history"
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        >
+                          <History className="h-3.5 w-3.5" />
+                          History
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteDebt(debt)}
-                        aria-label={`Delete ${formatAccountLabel(debt)}`}
-                        title="Delete debt"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/80"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(debt)}
+                            aria-label={`Edit ${formatAccountLabel(debt)}`}
+                            title="Edit debt"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleActive(debt)}
+                            aria-label={
+                              debt.is_active
+                                ? `Deactivate ${formatAccountLabel(debt)}`
+                                : `Reactivate ${formatAccountLabel(debt)}`
+                            }
+                            title={debt.is_active ? "Deactivate" : "Reactivate"}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                          >
+                            <Power className="h-3.5 w-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteDebt(debt)}
+                            aria-label={`Delete ${formatAccountLabel(debt)}`}
+                            title="Delete debt"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/80"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   </article>
                 );
@@ -1085,7 +1194,39 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
         />
       )}
 
-      {/* Payment History Modal (Edit & Delete Payments) */}
+      {/* Log Interest / Charge / Adjustment Modal */}
+      {logChargeDebt && (
+        <LogChargeModal
+          debt={logChargeDebt}
+          onClose={() => setLogChargeDebt(null)}
+          onSuccess={(entry) => {
+            const label = DEBT_ENTRY_TYPE_LABELS[entry.entry_type] ?? "Charge";
+            setStatusMsg(
+              `Logged ${label.toLowerCase()} of ${formatCurrency(Math.abs(entry.amount))} on ${formatAccountLabel(logChargeDebt)}.`
+            );
+            setLogChargeDebt(null);
+            void loadDebts();
+          }}
+        />
+      )}
+
+      {/* Reconcile Statement Balance Modal */}
+      {reconcileDebt && (
+        <ReconcileBalanceModal
+          debt={reconcileDebt}
+          onClose={() => setReconcileDebt(null)}
+          onSuccess={(entry) => {
+            const label = DEBT_ENTRY_TYPE_LABELS[entry.entry_type] ?? "Entry";
+            setStatusMsg(
+              `Reconciled ${formatAccountLabel(reconcileDebt)} with a ${label.toLowerCase()} of ${formatCurrency(Math.abs(entry.amount))}.`
+            );
+            setReconcileDebt(null);
+            void loadDebts();
+          }}
+        />
+      )}
+
+      {/* Payment & Balance History Modal (Edit & Delete Entries) */}
       {historyDebt && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
@@ -1100,10 +1241,11 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                   id="payment-history-title"
                   className="text-lg font-semibold text-slate-900 dark:text-white"
                 >
-                  Payment History — {formatAccountLabel(historyDebt)}
+                  Payment &amp; Balance History — {formatAccountLabel(historyDebt)}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Edit or delete past manual payments; balance adjusts automatically
+                  Current balance {formatCurrency(historyDebt.balance)} · Edit or delete entries to
+                  reconcile automatically
                 </p>
               </div>
               <button
@@ -1119,24 +1261,133 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
             <div className="flex-1 overflow-y-auto p-6">
               {loadingPayments ? (
                 <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                  Loading payments...
+                  Loading history...
                 </p>
               ) : payments.length === 0 ? (
                 <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                  No manual payments logged for this account yet.
+                  No payments, charges, or adjustments logged for this account yet.
                 </p>
               ) : (
                 <ul className="divide-y divide-slate-200 dark:divide-slate-800">
                   {payments.map((payment) => {
                     const isEditing = editingPaymentId === payment.id;
                     const isBusy = savingPaymentId === payment.id;
+                    const entryType: DebtEntryType = payment.entry_type ?? "payment";
+                    const isPaymentEntry = entryType === "payment";
+                    const isMortgageHistory = historyDebt.category === "mortgage";
+                    const hasBreakdown =
+                      isPaymentEntry &&
+                      (payment.principal_amount != null ||
+                        payment.interest_amount != null ||
+                        payment.escrow_amount != null);
+                    const showEscrowBadge =
+                      isMortgageHistory || (payment.escrow_amount ?? 0) > 0;
+
+                    const badgeStyle =
+                      entryType === "payment"
+                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        : entryType === "interest_charge"
+                          ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                          : entryType === "fee"
+                            ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                            : "bg-sky-500/15 text-sky-700 dark:text-sky-300";
+
+                    const amountColor =
+                      entryType === "payment"
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : entryType === "adjustment" && payment.amount < 0
+                          ? "text-sky-600 dark:text-sky-400"
+                          : "text-rose-600 dark:text-rose-400";
+
+                    const formattedSignedAmount =
+                      entryType === "payment"
+                        ? `−${formatCurrency(payment.amount)}`
+                        : payment.amount >= 0
+                          ? `+${formatCurrency(payment.amount)}`
+                          : `−${formatCurrency(Math.abs(payment.amount))}`;
+
                     return (
                       <li key={payment.id} className="py-3 first:pt-0 last:pb-0">
                         {isEditing ? (
                           <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-950/60">
-                            {editPayHasBreakdown ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <label className="text-[11px] font-medium uppercase text-slate-500">
+                                  Type
+                                </label>
+                                <select
+                                  value={editPayEntryType}
+                                  onChange={(e) => {
+                                    const nextType = e.target.value as DebtEntryType;
+                                    setEditPayEntryType(nextType);
+                                    if (nextType !== "payment") {
+                                      setEditPayHasBreakdown(false);
+                                    } else if (isMortgageHistory) {
+                                      setEditPayHasBreakdown(true);
+                                    }
+                                  }}
+                                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                >
+                                  {DEBT_ENTRY_TYPES.map((t) => (
+                                    <option key={t} value={t}>
+                                      {DEBT_ENTRY_TYPE_LABELS[t]}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                {editPayEntryType === "payment" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (editPayHasBreakdown) {
+                                        const total =
+                                          (Number.parseFloat(editPayPrincipal) || 0) +
+                                          (Number.parseFloat(editPayInterest) || 0) +
+                                          (isMortgageHistory
+                                            ? Number.parseFloat(editPayEscrow) || 0
+                                            : 0);
+                                        if (total > 0) setEditPayAmount(total.toFixed(2));
+                                        setEditPayHasBreakdown(false);
+                                      } else {
+                                        const amt =
+                                          Number.parseFloat(editPayAmount) || payment.amount;
+                                        if (!editPayPrincipal && !editPayInterest) {
+                                          setEditPayPrincipal(amt.toFixed(2));
+                                          setEditPayInterest("0.00");
+                                          setEditPayEscrow("0.00");
+                                        }
+                                        setEditPayHasBreakdown(true);
+                                      }
+                                    }}
+                                    className="text-xs font-medium text-sky-600 hover:underline dark:text-sky-400"
+                                  >
+                                    {editPayHasBreakdown ? "Clear P/I Split" : "Add P/I Split"}
+                                  </button>
+                                )}
+                                {(editPayEntryType === "payment" ||
+                                  editPayEntryType === "interest_charge") &&
+                                  historyDebt.apr > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleEstimateEditFromApr(payment)}
+                                      className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+                                    >
+                                      <Calculator className="h-3 w-3" />
+                                      Estimate from APR
+                                    </button>
+                                  )}
+                              </div>
+                            </div>
+
+                            {editPayEntryType === "payment" && editPayHasBreakdown ? (
                               <div className="space-y-2.5">
-                                <div className="grid gap-3 sm:grid-cols-3">
+                                <div
+                                  className={`grid gap-3 ${
+                                    isMortgageHistory ? "sm:grid-cols-3" : "sm:grid-cols-2"
+                                  }`}
+                                >
                                   <div>
                                     <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
                                       Principal ($)
@@ -1163,36 +1414,40 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                                     />
                                   </div>
-                                  <div>
-                                    <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
-                                      Escrow ($)
-                                    </label>
-                                    <input
-                                      type="number"
-                                      step="0.01"
-                                      min="0"
-                                      value={editPayEscrow}
-                                      onChange={(e) => setEditPayEscrow(e.target.value)}
-                                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                                    />
-                                  </div>
+                                  {isMortgageHistory && (
+                                    <div>
+                                      <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
+                                        Escrow ($)
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        value={editPayEscrow}
+                                        onChange={(e) => setEditPayEscrow(e.target.value)}
+                                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                      />
+                                    </div>
+                                  )}
                                 </div>
                                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                                   <span className="text-slate-500 dark:text-slate-400">
-                                    Only Principal adjusts the mortgage balance.
+                                    Only Principal adjusts the debt balance.
                                   </span>
                                   <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
                                     Total:{" "}
                                     {formatCurrency(
                                       (Number.parseFloat(editPayPrincipal) || 0) +
                                         (Number.parseFloat(editPayInterest) || 0) +
-                                        (Number.parseFloat(editPayEscrow) || 0)
+                                        (isMortgageHistory
+                                          ? Number.parseFloat(editPayEscrow) || 0
+                                          : 0)
                                     )}
                                   </span>
                                 </div>
                                 <div>
                                   <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
-                                    Payment Date
+                                    Date
                                   </label>
                                   <input
                                     type="date"
@@ -1211,15 +1466,15 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                   <input
                                     type="number"
                                     step="0.01"
-                                    min="0.01"
+                                    min={editPayEntryType === "adjustment" ? undefined : "0.01"}
                                     value={editPayAmount}
                                     onChange={(e) => setEditPayAmount(e.target.value)}
-                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                                   />
                                 </div>
                                 <div>
                                   <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
-                                    Payment Date
+                                    Date
                                   </label>
                                   <input
                                     type="date"
@@ -1263,17 +1518,22 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                         ) : (
                           <div className="flex items-center justify-between gap-3">
                             <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span className="text-sm font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
-                                  {formatCurrency(payment.amount)}
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className={`text-sm font-semibold tabular-nums ${amountColor}`}
+                                >
+                                  {formattedSignedAmount}
+                                </span>
+                                <span
+                                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${badgeStyle}`}
+                                >
+                                  {DEBT_ENTRY_TYPE_LABELS[entryType]}
                                 </span>
                                 <span className="text-xs text-slate-500 dark:text-slate-400">
                                   on {formatDate(payment.payment_date)}
                                 </span>
                               </div>
-                              {(payment.principal_amount != null ||
-                                payment.interest_amount != null ||
-                                payment.escrow_amount != null) && (
+                              {hasBreakdown && (
                                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-medium tabular-nums">
                                   <span className="rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300">
                                     Principal {formatCurrency(payment.principal_amount ?? 0)}
@@ -1281,9 +1541,11 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                   <span className="rounded-md bg-amber-500/10 px-1.5 py-0.5 text-amber-700 dark:text-amber-300">
                                     Interest {formatCurrency(payment.interest_amount ?? 0)}
                                   </span>
-                                  <span className="rounded-md bg-sky-500/10 px-1.5 py-0.5 text-sky-700 dark:text-sky-300">
-                                    Escrow {formatCurrency(payment.escrow_amount ?? 0)}
-                                  </span>
+                                  {showEscrowBadge && (
+                                    <span className="rounded-md bg-sky-500/10 px-1.5 py-0.5 text-sky-700 dark:text-sky-300">
+                                      Escrow {formatCurrency(payment.escrow_amount ?? 0)}
+                                    </span>
+                                  )}
                                 </div>
                               )}
                               {payment.note && (
@@ -1298,7 +1560,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => startEditPayment(payment)}
-                                aria-label="Edit payment"
+                                aria-label="Edit entry"
                                 className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                               >
                                 <Edit3 className="h-3.5 w-3.5" />
@@ -1307,7 +1569,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => void handleDeletePayment(payment.id)}
-                                aria-label="Delete payment"
+                                aria-label="Delete entry"
                                 className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-950/60"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />

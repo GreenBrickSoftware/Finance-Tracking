@@ -146,7 +146,14 @@ class DebtAccount(Base):
 class DebtPayment(Base):
     __tablename__ = "debt_payments"
     __table_args__ = (
-        CheckConstraint("amount > 0", name="ck_debt_payments_amount_positive"),
+        CheckConstraint(
+            "entry_type IN ('payment', 'interest_charge', 'fee', 'adjustment')",
+            name="ck_debt_payments_entry_type",
+        ),
+        CheckConstraint(
+            "(entry_type = 'adjustment' AND amount != 0) OR (entry_type != 'adjustment' AND amount > 0)",
+            name="ck_debt_payments_amount_valid",
+        ),
         CheckConstraint(
             "principal_amount IS NULL OR principal_amount >= 0",
             name="ck_debt_payments_principal_non_negative",
@@ -159,6 +166,10 @@ class DebtPayment(Base):
             "escrow_amount IS NULL OR escrow_amount >= 0",
             name="ck_debt_payments_escrow_non_negative",
         ),
+        CheckConstraint(
+            "entry_type = 'payment' OR (principal_amount IS NULL AND interest_amount IS NULL AND escrow_amount IS NULL)",
+            name="ck_debt_payments_breakdown_payment_only",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -167,6 +178,13 @@ class DebtPayment(Base):
     )
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    entry_type: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="payment",
+        server_default=text("'payment'"),
+        index=True,
     )
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     principal_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)

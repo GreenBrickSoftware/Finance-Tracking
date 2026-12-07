@@ -9,6 +9,7 @@ from app.schemas.common import (
     ACCOUNT_NOTES_MAX_LENGTH,
     AprDecimal,
     DebtCategory,
+    DebtEntryType,
     MoneyDecimal,
     normalize_account_last4,
     normalize_account_notes,
@@ -57,6 +58,50 @@ def normalize_payment_breakdown(
             f"must equal amount ({total:.2f})"
         )
     return total, p, i, e
+
+
+def validate_debt_entry_amount_and_breakdown(
+    entry_type: DebtEntryType | str,
+    amount: Decimal | None,
+    principal_amount: Decimal | None,
+    interest_amount: Decimal | None,
+    escrow_amount: Decimal | None,
+    *,
+    require_amount_if_no_breakdown: bool = True,
+) -> tuple[Decimal | None, Decimal | None, Decimal | None, Decimal | None]:
+    """Validate amount and optional P/I/E breakdown according to entry_type."""
+    et = entry_type.value if isinstance(entry_type, DebtEntryType) else str(entry_type)
+    has_breakdown = (
+        principal_amount is not None
+        or interest_amount is not None
+        or escrow_amount is not None
+    )
+
+    if et != DebtEntryType.payment.value:
+        if has_breakdown:
+            raise ValueError(
+                "principal_amount, interest_amount, and escrow_amount are only valid when entry_type is 'payment'"
+            )
+        if amount is None:
+            raise ValueError("amount is required")
+        total = quantize_money(amount)
+        if et == DebtEntryType.adjustment.value:
+            if total == ZERO_MONEY:
+                raise ValueError("adjustment amount must be non-zero")
+        elif total <= ZERO_MONEY:
+            raise ValueError(f"{et} amount must be greater than 0.00")
+        return total, None, None, None
+
+    if amount is not None and quantize_money(amount) <= ZERO_MONEY:
+        raise ValueError("payment amount must be greater than 0.00")
+
+    return normalize_payment_breakdown(
+        amount,
+        principal_amount,
+        interest_amount,
+        escrow_amount,
+        require_amount_if_no_breakdown=require_amount_if_no_breakdown,
+    )
 
 
 class DebtAccountBase(BaseModel):
@@ -148,7 +193,8 @@ class DebtAccountResponse(DebtAccountBase):
 
 
 class DebtPaymentCreate(BaseModel):
-    amount: MoneyDecimal | None = Field(default=None, gt=Decimal("0.00"))
+    entry_type: DebtEntryType = DebtEntryType.payment
+    amount: MoneyDecimal | None = Field(default=None)
     principal_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     interest_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     escrow_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
@@ -157,7 +203,8 @@ class DebtPaymentCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_breakdown(self) -> "DebtPaymentCreate":
-        total, p, i, e = normalize_payment_breakdown(
+        total, p, i, e = validate_debt_entry_amount_and_breakdown(
+            self.entry_type,
             self.amount,
             self.principal_amount,
             self.interest_amount,
@@ -172,7 +219,8 @@ class DebtPaymentCreate(BaseModel):
 
 
 class DebtPaymentUpdate(BaseModel):
-    amount: MoneyDecimal | None = Field(default=None, gt=Decimal("0.00"))
+    entry_type: DebtEntryType | None = None
+    amount: MoneyDecimal | None = Field(default=None)
     principal_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     interest_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     escrow_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
@@ -186,6 +234,7 @@ class DebtPaymentResponse(BaseModel):
     id: int
     debt_account_id: int
     user_id: int
+    entry_type: DebtEntryType = DebtEntryType.payment
     amount: MoneyDecimal
     principal_amount: MoneyDecimal | None = None
     interest_amount: MoneyDecimal | None = None

@@ -621,7 +621,7 @@
           "debts"
         ],
         "summary": "List Debt Payments",
-        "description": "List payments logged against a specific debt account.",
+        "description": "List payments and balance entries logged against a specific debt account.",
         "operationId": "list_debt_payments_api_debts__debt_id__payments_get",
         "parameters": [
           {
@@ -631,6 +631,22 @@
             "schema": {
               "type": "integer",
               "title": "Debt Id"
+            }
+          },
+          {
+            "name": "entry_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DebtEntryType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entry Type"
             }
           }
         ],
@@ -666,7 +682,7 @@
           "debts"
         ],
         "summary": "Log Debt Payment",
-        "description": "Atomically deduct payment from debt balance (floor at 0.00, deactivate if 0.00) and record payment.",
+        "description": "Atomically apply a payment, interest charge, fee, or adjustment to a debt account.",
         "operationId": "log_debt_payment_api_debts__debt_id__payments_post",
         "parameters": [
           {
@@ -719,7 +735,7 @@
           "debts"
         ],
         "summary": "List All Payments",
-        "description": "List all debt payments owned by the authenticated user.",
+        "description": "List all debt payments and balance entries owned by the authenticated user.",
         "operationId": "list_all_payments_api_payments_get",
         "parameters": [
           {
@@ -736,6 +752,22 @@
                 }
               ],
               "title": "Debt Account Id"
+            }
+          },
+          {
+            "name": "entry_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DebtEntryType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entry Type"
             }
           }
         ],
@@ -4231,20 +4263,29 @@
         ],
         "title": "DebtCategory"
       },
+      "DebtEntryType": {
+        "type": "string",
+        "enum": [
+          "payment",
+          "interest_charge",
+          "fee",
+          "adjustment"
+        ],
+        "title": "DebtEntryType"
+      },
       "DebtPaymentCreate": {
         "properties": {
+          "entry_type": {
+            "$ref": "#/components/schemas/DebtEntryType",
+            "default": "payment"
+          },
           "amount": {
             "anyOf": [
               {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string"
-                  }
-                ],
-                "gt": "0.00"
+                "type": "number"
+              },
+              {
+                "type": "string"
               },
               {
                 "type": "null"
@@ -4347,6 +4388,10 @@
             "type": "integer",
             "title": "User Id"
           },
+          "entry_type": {
+            "$ref": "#/components/schemas/DebtEntryType",
+            "default": "payment"
+          },
           "amount": {
             "type": "number",
             "title": "Amount"
@@ -4419,18 +4464,23 @@
       },
       "DebtPaymentUpdate": {
         "properties": {
+          "entry_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DebtEntryType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "amount": {
             "anyOf": [
               {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string"
-                  }
-                ],
-                "gt": "0.00"
+                "type": "number"
+              },
+              {
+                "type": "string"
               },
               {
                 "type": "null"
@@ -7130,10 +7180,13 @@
             "default": null,
             "title": "User Id"
           },
+          "entry_type": {
+            "$ref": "#/components/schemas/DebtEntryType",
+            "default": "payment"
+          },
           "amount": {
             "anyOf": [
               {
-                "exclusiveMinimum": 0.0,
                 "type": "number"
               },
               {
