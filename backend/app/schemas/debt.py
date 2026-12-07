@@ -2,7 +2,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.common import (
     ACCOUNT_LAST4_PATTERN,
@@ -12,7 +12,51 @@ from app.schemas.common import (
     MoneyDecimal,
     normalize_account_last4,
     normalize_account_notes,
+    quantize_money,
 )
+
+BREAKDOWN_TOLERANCE = Decimal("0.01")
+ZERO_MONEY = Decimal("0.00")
+
+
+def normalize_payment_breakdown(
+    amount: Decimal | None,
+    principal_amount: Decimal | None,
+    interest_amount: Decimal | None,
+    escrow_amount: Decimal | None,
+    *,
+    require_amount_if_no_breakdown: bool = True,
+) -> tuple[Decimal | None, Decimal | None, Decimal | None, Decimal | None]:
+    """Normalize optional Principal/Interest/Escrow breakdown and validate sum against amount."""
+    has_breakdown = (
+        principal_amount is not None
+        or interest_amount is not None
+        or escrow_amount is not None
+    )
+    if not has_breakdown:
+        if require_amount_if_no_breakdown and amount is None:
+            raise ValueError("amount is required")
+        return (quantize_money(amount) if amount is not None else None), None, None, None
+
+    p = quantize_money(principal_amount if principal_amount is not None else ZERO_MONEY)
+    i = quantize_money(interest_amount if interest_amount is not None else ZERO_MONEY)
+    e = quantize_money(escrow_amount if escrow_amount is not None else ZERO_MONEY)
+    breakdown_sum = quantize_money(p + i + e)
+
+    if amount is None:
+        if breakdown_sum <= ZERO_MONEY:
+            raise ValueError(
+                "principal_amount + interest_amount + escrow_amount must be greater than 0.00"
+            )
+        return breakdown_sum, p, i, e
+
+    total = quantize_money(amount)
+    if abs(breakdown_sum - total) > BREAKDOWN_TOLERANCE:
+        raise ValueError(
+            f"principal_amount + interest_amount + escrow_amount ({breakdown_sum:.2f}) "
+            f"must equal amount ({total:.2f})"
+        )
+    return total, p, i, e
 
 
 class DebtAccountBase(BaseModel):
@@ -26,6 +70,7 @@ class DebtAccountBase(BaseModel):
     )
     notes: str | None = Field(default=None, max_length=ACCOUNT_NOTES_MAX_LENGTH)
     balance: MoneyDecimal = Field(..., ge=Decimal("0.00"))
+    original_balance: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     apr: AprDecimal = Field(..., ge=Decimal("0.000"), le=Decimal("999.999"))
     min_payment: MoneyDecimal = Field(..., ge=Decimal("0.00"))
     due_day: int = Field(..., ge=1, le=31)
@@ -66,6 +111,7 @@ class DebtAccountUpdate(BaseModel):
     )
     notes: str | None = Field(default=None, max_length=ACCOUNT_NOTES_MAX_LENGTH)
     balance: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
+    original_balance: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     apr: AprDecimal | None = Field(default=None, ge=Decimal("0.000"), le=Decimal("999.999"))
     min_payment: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     due_day: int | None = Field(default=None, ge=1, le=31)
@@ -102,13 +148,34 @@ class DebtAccountResponse(DebtAccountBase):
 
 
 class DebtPaymentCreate(BaseModel):
-    amount: MoneyDecimal = Field(..., gt=Decimal("0.00"))
+    amount: MoneyDecimal | None = Field(default=None, gt=Decimal("0.00"))
+    principal_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
+    interest_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
+    escrow_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     payment_date: date
     note: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_breakdown(self) -> "DebtPaymentCreate":
+        total, p, i, e = normalize_payment_breakdown(
+            self.amount,
+            self.principal_amount,
+            self.interest_amount,
+            self.escrow_amount,
+            require_amount_if_no_breakdown=True,
+        )
+        self.amount = total
+        self.principal_amount = p
+        self.interest_amount = i
+        self.escrow_amount = e
+        return self
 
 
 class DebtPaymentUpdate(BaseModel):
     amount: MoneyDecimal | None = Field(default=None, gt=Decimal("0.00"))
+    principal_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
+    interest_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
+    escrow_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     payment_date: date | None = None
     note: str | None = Field(default=None, max_length=1000)
 
@@ -120,6 +187,9 @@ class DebtPaymentResponse(BaseModel):
     debt_account_id: int
     user_id: int
     amount: MoneyDecimal
+    principal_amount: MoneyDecimal | None = None
+    interest_amount: MoneyDecimal | None = None
+    escrow_amount: MoneyDecimal | None = None
     payment_date: date
     note: str | None = None
     created_at: datetime

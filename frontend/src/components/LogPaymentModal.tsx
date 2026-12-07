@@ -11,24 +11,70 @@ interface LogPaymentModalProps {
 }
 
 export function LogPaymentModal({ debt, onClose, onSuccess }: LogPaymentModalProps) {
+  const isMortgage = debt.category === "mortgage";
   const defaultAmount = debt.min_payment > 0 ? Math.min(debt.min_payment, debt.balance) : debt.balance;
   const [amount, setAmount] = useState<string>(defaultAmount > 0 ? defaultAmount.toFixed(2) : "");
+  const [principalAmount, setPrincipalAmount] = useState<string>("");
+  const [interestAmount, setInterestAmount] = useState<string>("");
+  const [escrowAmount, setEscrowAmount] = useState<string>("");
   const [paymentDate, setPaymentDate] = useState<string>(toIsoDate());
   const [note, setNote] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const parsedAmount = Number.parseFloat(amount);
-  const projectedBalance =
-    Number.isFinite(parsedAmount) && parsedAmount > 0
-      ? Math.max(0, debt.balance - parsedAmount)
-      : debt.balance;
+  const parseNonNeg = (raw: string): number => {
+    if (!raw.trim()) return 0;
+    const val = Number.parseFloat(raw);
+    return Number.isFinite(val) ? val : Number.NaN;
+  };
+
+  const parsedPrincipal = parseNonNeg(principalAmount);
+  const parsedInterest = parseNonNeg(interestAmount);
+  const parsedEscrow = parseNonNeg(escrowAmount);
+  const hasAnyBreakdownInput =
+    principalAmount.trim() !== "" ||
+    interestAmount.trim() !== "" ||
+    escrowAmount.trim() !== "";
+
+  const breakdownSum =
+    Number.isFinite(parsedPrincipal) &&
+    Number.isFinite(parsedInterest) &&
+    Number.isFinite(parsedEscrow)
+      ? parsedPrincipal + parsedInterest + parsedEscrow
+      : Number.NaN;
+
+  const parsedAmount = isMortgage ? breakdownSum : Number.parseFloat(amount);
+  const validPrincipalReduction = isMortgage
+    ? Number.isFinite(parsedPrincipal) && parsedPrincipal > 0
+      ? parsedPrincipal
+      : 0
+    : Number.isFinite(parsedAmount) && parsedAmount > 0
+      ? parsedAmount
+      : 0;
+  const projectedBalance = Math.max(0, debt.balance - validPrincipalReduction);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setErrorMsg(null);
 
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    if (isMortgage) {
+      if (
+        !hasAnyBreakdownInput ||
+        !Number.isFinite(parsedPrincipal) ||
+        !Number.isFinite(parsedInterest) ||
+        !Number.isFinite(parsedEscrow) ||
+        parsedPrincipal < 0 ||
+        parsedInterest < 0 ||
+        parsedEscrow < 0
+      ) {
+        setErrorMsg("Enter valid non-negative Principal, Interest, and Escrow amounts.");
+        return;
+      }
+      if (!Number.isFinite(breakdownSum) || breakdownSum <= 0) {
+        setErrorMsg("Total mortgage payment (Principal + Interest + Escrow) must be greater than $0.00.");
+        return;
+      }
+    } else if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       setErrorMsg("Payment amount must be greater than $0.00.");
       return;
     }
@@ -37,6 +83,13 @@ export function LogPaymentModal({ debt, onClose, onSuccess }: LogPaymentModalPro
     try {
       const payment = await api.createDebtPayment(debt.id, {
         amount: Number(parsedAmount.toFixed(2)),
+        ...(isMortgage
+          ? {
+              principal_amount: Number(parsedPrincipal.toFixed(2)),
+              interest_amount: Number(parsedInterest.toFixed(2)),
+              escrow_amount: Number(parsedEscrow.toFixed(2)),
+            }
+          : {}),
         payment_date: paymentDate,
         note: note.trim() ? note.trim() : null,
       });
@@ -55,7 +108,7 @@ export function LogPaymentModal({ debt, onClose, onSuccess }: LogPaymentModalPro
       aria-modal="true"
       aria-labelledby="log-payment-title"
     >
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-5 flex items-start justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -66,7 +119,7 @@ export function LogPaymentModal({ debt, onClose, onSuccess }: LogPaymentModalPro
                 id="log-payment-title"
                 className="text-lg font-semibold text-slate-900 dark:text-white"
               >
-                Log Debt Payment
+                {isMortgage ? "Log Mortgage Payment" : "Log Debt Payment"}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {formatAccountLabel(debt)}
@@ -86,15 +139,20 @@ export function LogPaymentModal({ debt, onClose, onSuccess }: LogPaymentModalPro
         <div className="mb-4 grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950/60">
           <div>
             <p className="text-slate-500 dark:text-slate-400">Current Balance</p>
-            <p className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-white">
+            <p className="mt-0.5 text-sm font-semibold tabular-nums text-slate-900 dark:text-white">
               {formatCurrency(debt.balance)}
             </p>
           </div>
           <div>
             <p className="text-slate-500 dark:text-slate-400">Balance After Payment</p>
-            <p className="mt-0.5 text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+            <p className="mt-0.5 text-sm font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
               {formatCurrency(projectedBalance)}
             </p>
+            {isMortgage && validPrincipalReduction > 0 && (
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                −{formatCurrency(validPrincipalReduction)} principal
+              </p>
+            )}
           </div>
         </div>
 
@@ -105,46 +163,139 @@ export function LogPaymentModal({ debt, onClose, onSuccess }: LogPaymentModalPro
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label
-                htmlFor="payment-amount"
-                className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
-              >
-                Amount ($)
-              </label>
-              <div className="flex gap-2">
-                {debt.min_payment > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setAmount(debt.min_payment.toFixed(2))}
-                    className="text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
-                  >
-                    Min ({formatCurrency(debt.min_payment)})
-                  </button>
-                )}
+          {isMortgage ? (
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-950/50">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                  Mortgage Payment Breakdown
+                </span>
                 {debt.balance > 0 && (
                   <button
                     type="button"
-                    onClick={() => setAmount(debt.balance.toFixed(2))}
+                    onClick={() => {
+                      setPrincipalAmount(debt.balance.toFixed(2));
+                      setInterestAmount("0.00");
+                      setEscrowAmount("0.00");
+                    }}
                     className="text-xs font-medium text-sky-600 hover:underline dark:text-sky-400"
                   >
-                    Pay Full
+                    Pay Full Principal
                   </button>
                 )}
               </div>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label
+                    htmlFor="payment-principal"
+                    className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                  >
+                    Principal ($)
+                  </label>
+                  <input
+                    id="payment-principal"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={principalAmount}
+                    onChange={(e) => setPrincipalAmount(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="payment-interest"
+                    className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                  >
+                    Interest ($)
+                  </label>
+                  <input
+                    id="payment-interest"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={interestAmount}
+                    onChange={(e) => setInterestAmount(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="payment-escrow"
+                    className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                  >
+                    Escrow ($)
+                  </label>
+                  <input
+                    id="payment-escrow"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={escrowAmount}
+                    onChange={(e) => setEscrowAmount(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-slate-200 pt-2.5 text-sm dark:border-slate-800">
+                <span className="font-medium text-slate-600 dark:text-slate-300">
+                  Total Payment (P + I + E)
+                </span>
+                <span className="font-bold tabular-nums text-slate-900 dark:text-white">
+                  {formatCurrency(Number.isFinite(breakdownSum) ? breakdownSum : 0)}
+                </span>
+              </div>
+
+              <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                Only <span className="font-semibold text-emerald-700 dark:text-emerald-400">Principal</span> reduces your mortgage balance. Interest and Escrow are tracked in your payment history.
+              </p>
             </div>
-            <input
-              id="payment-amount"
-              type="number"
-              step="0.01"
-              min="0.01"
-              required
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-            />
-          </div>
+          ) : (
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <label
+                  htmlFor="payment-amount"
+                  className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                >
+                  Amount ($)
+                </label>
+                <div className="flex gap-2">
+                  {debt.min_payment > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setAmount(debt.min_payment.toFixed(2))}
+                      className="text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+                    >
+                      Min ({formatCurrency(debt.min_payment)})
+                    </button>
+                  )}
+                  {debt.balance > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setAmount(debt.balance.toFixed(2))}
+                      className="text-xs font-medium text-sky-600 hover:underline dark:text-sky-400"
+                    >
+                      Pay Full
+                    </button>
+                  )}
+                </div>
+              </div>
+              <input
+                id="payment-amount"
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              />
+            </div>
+          )}
 
           <div>
             <label

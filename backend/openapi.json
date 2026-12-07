@@ -2949,6 +2949,63 @@
             ],
             "title": "Amount"
           },
+          "principal_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal Amount"
+          },
+          "interest_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Amount"
+          },
+          "escrow_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escrow Amount"
+          },
           "title": {
             "anyOf": [
               {
@@ -3205,6 +3262,63 @@
             ],
             "title": "Amount"
           },
+          "principal_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal Amount"
+          },
+          "interest_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Amount"
+          },
+          "escrow_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escrow Amount"
+          },
           "posted_date": {
             "type": "string",
             "format": "date",
@@ -3459,6 +3573,63 @@
             ],
             "title": "Amount"
           },
+          "principal_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal Amount"
+          },
+          "interest_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Amount"
+          },
+          "escrow_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escrow Amount"
+          },
           "posted_date": {
             "anyOf": [
               {
@@ -3675,6 +3846,25 @@
             ],
             "title": "Balance"
           },
+          "original_balance": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Balance"
+          },
           "apr": {
             "anyOf": [
               {
@@ -3782,6 +3972,18 @@
           "balance": {
             "type": "number",
             "title": "Balance"
+          },
+          "original_balance": {
+            "anyOf": [
+              {
+                "type": "number",
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Balance"
           },
           "apr": {
             "type": "number",
@@ -3912,6 +4114,25 @@
             ],
             "title": "Balance"
           },
+          "original_balance": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Balance"
+          },
           "apr": {
             "anyOf": [
               {
@@ -4015,14 +4236,78 @@
           "amount": {
             "anyOf": [
               {
-                "type": "number",
-                "exclusiveMinimum": 0.0
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "gt": "0.00"
               },
               {
-                "type": "string"
+                "type": "null"
               }
             ],
             "title": "Amount"
+          },
+          "principal_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal Amount"
+          },
+          "interest_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Amount"
+          },
+          "escrow_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escrow Amount"
           },
           "payment_date": {
             "type": "string",
@@ -4044,7 +4329,6 @@
         },
         "type": "object",
         "required": [
-          "amount",
           "payment_date"
         ],
         "title": "DebtPaymentCreate"
@@ -4066,6 +4350,39 @@
           "amount": {
             "type": "number",
             "title": "Amount"
+          },
+          "principal_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal Amount"
+          },
+          "interest_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Amount"
+          },
+          "escrow_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escrow Amount"
           },
           "payment_date": {
             "type": "string",
@@ -4120,6 +4437,63 @@
               }
             ],
             "title": "Amount"
+          },
+          "principal_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal Amount"
+          },
+          "interest_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interest Amount"
+          },
+          "escrow_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escrow Amount"
           },
           "payment_date": {
             "anyOf": [
@@ -6625,6 +6999,26 @@
             ],
             "title": "Balance"
           },
+          "original_balance": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Original Balance"
+          },
           "apr": {
             "anyOf": [
               {
@@ -6747,6 +7141,66 @@
               }
             ],
             "title": "Amount"
+          },
+          "principal_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Principal Amount"
+          },
+          "interest_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Interest Amount"
+          },
+          "escrow_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Escrow Amount"
           },
           "payment_date": {
             "format": "date",

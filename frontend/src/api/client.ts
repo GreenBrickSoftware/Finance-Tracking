@@ -219,6 +219,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  getPayment: (paymentId: number) =>
+    requestJson<DebtPaymentResponse>(`/api/payments/${paymentId}`),
   updatePayment: (paymentId: number, payload: DebtPaymentUpdate) =>
     requestJson<DebtPaymentResponse>(`/api/payments/${paymentId}`, {
       method: "PATCH",

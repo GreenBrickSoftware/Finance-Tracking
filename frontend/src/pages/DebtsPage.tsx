@@ -44,6 +44,7 @@ interface DebtFormState {
   account_last4: string;
   notes: string;
   balance: string;
+  original_balance: string;
   apr: string;
   min_payment: string;
   due_day: string;
@@ -57,6 +58,7 @@ const EMPTY_DEBT_FORM: DebtFormState = {
   account_last4: "",
   notes: "",
   balance: "",
+  original_balance: "",
   apr: "",
   min_payment: "",
   due_day: "15",
@@ -88,6 +90,10 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [loadingPayments, setLoadingPayments] = useState(false);
   const [editingPaymentId, setEditingPaymentId] = useState<number | null>(null);
   const [editPayAmount, setEditPayAmount] = useState("");
+  const [editPayPrincipal, setEditPayPrincipal] = useState("");
+  const [editPayInterest, setEditPayInterest] = useState("");
+  const [editPayEscrow, setEditPayEscrow] = useState("");
+  const [editPayHasBreakdown, setEditPayHasBreakdown] = useState(false);
   const [editPayDate, setEditPayDate] = useState("");
   const [editPayNote, setEditPayNote] = useState("");
   const [savingPaymentId, setSavingPaymentId] = useState<number | null>(null);
@@ -158,6 +164,8 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       account_last4: debt.account_last4 ?? "",
       notes: debt.notes ?? "",
       balance: debt.balance.toFixed(2),
+      original_balance:
+        debt.original_balance != null ? debt.original_balance.toFixed(2) : "",
       apr: String(debt.apr),
       min_payment: debt.min_payment.toFixed(2),
       due_day: String(debt.due_day),
@@ -174,17 +182,31 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     setStatusMsg(null);
 
     const balance = Number.parseFloat(debtForm.balance);
+    const originalBalance =
+      debtForm.category === "mortgage" && debtForm.original_balance.trim()
+        ? Number.parseFloat(debtForm.original_balance)
+        : null;
     const apr = Number.parseFloat(debtForm.apr);
     const minPayment = Number.parseFloat(debtForm.min_payment);
     const dueDay = Number.parseInt(debtForm.due_day, 10);
-    const creditLimit = debtForm.credit_limit.trim()
-      ? Number.parseFloat(debtForm.credit_limit)
-      : null;
+    const creditLimit =
+      debtForm.category !== "mortgage" && debtForm.credit_limit.trim()
+        ? Number.parseFloat(debtForm.credit_limit)
+        : null;
     const cleanedLast4 = debtForm.account_last4.trim();
     const cleanedNotes = debtForm.notes.trim();
 
     if (cleanedLast4 && !ACCOUNT_LAST4_REGEX.test(cleanedLast4)) {
       setErrorMsg("Last 4 digits must be exactly 4 numeric digits (0-9).");
+      setSavingDebt(false);
+      return;
+    }
+
+    if (
+      originalBalance !== null &&
+      (!Number.isFinite(originalBalance) || originalBalance < 0)
+    ) {
+      setErrorMsg("Original balance must be a valid non-negative number.");
       setSavingDebt(false);
       return;
     }
@@ -211,6 +233,10 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       account_last4: cleanedLast4 || null,
       notes: cleanedNotes || null,
       balance: Number(balance.toFixed(2)),
+      original_balance:
+        originalBalance != null && Number.isFinite(originalBalance)
+          ? Number(originalBalance.toFixed(2))
+          : null,
       apr: Number(apr.toFixed(3)),
       min_payment: Number(minPayment.toFixed(2)),
       due_day: dueDay,
@@ -290,23 +316,86 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   }
 
   function startEditPayment(payment: DebtPaymentResponse) {
+    const hasExistingBreakdown =
+      payment.principal_amount != null ||
+      payment.interest_amount != null ||
+      payment.escrow_amount != null;
+    const useBreakdown = historyDebt?.category === "mortgage" || hasExistingBreakdown;
     setEditingPaymentId(payment.id);
+    setEditPayHasBreakdown(useBreakdown);
     setEditPayAmount(payment.amount.toFixed(2));
+    if (hasExistingBreakdown) {
+      setEditPayPrincipal((payment.principal_amount ?? 0).toFixed(2));
+      setEditPayInterest((payment.interest_amount ?? 0).toFixed(2));
+      setEditPayEscrow((payment.escrow_amount ?? 0).toFixed(2));
+    } else if (useBreakdown) {
+      setEditPayPrincipal(payment.amount.toFixed(2));
+      setEditPayInterest("0.00");
+      setEditPayEscrow("0.00");
+    } else {
+      setEditPayPrincipal("");
+      setEditPayInterest("");
+      setEditPayEscrow("");
+    }
     setEditPayDate(payment.payment_date.slice(0, 10));
     setEditPayNote(payment.note ?? "");
   }
 
   async function handleSavePaymentEdit(paymentId: number) {
-    const parsedAmount = Number.parseFloat(editPayAmount);
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setErrorMsg("Payment amount must be greater than $0.00.");
-      return;
+    const parseNonNeg = (raw: string): number => {
+      if (!raw.trim()) return 0;
+      const val = Number.parseFloat(raw);
+      return Number.isFinite(val) ? val : Number.NaN;
+    };
+
+    let amountToSave: number;
+    let breakdownPayload: {
+      principal_amount?: number | null;
+      interest_amount?: number | null;
+      escrow_amount?: number | null;
+    } = {};
+
+    if (editPayHasBreakdown) {
+      const p = parseNonNeg(editPayPrincipal);
+      const i = parseNonNeg(editPayInterest);
+      const e = parseNonNeg(editPayEscrow);
+      if (
+        !Number.isFinite(p) ||
+        !Number.isFinite(i) ||
+        !Number.isFinite(e) ||
+        p < 0 ||
+        i < 0 ||
+        e < 0
+      ) {
+        setErrorMsg("Principal, Interest, and Escrow must be valid non-negative numbers.");
+        return;
+      }
+      const total = p + i + e;
+      if (total <= 0) {
+        setErrorMsg("Total payment (Principal + Interest + Escrow) must be greater than $0.00.");
+        return;
+      }
+      amountToSave = Number(total.toFixed(2));
+      breakdownPayload = {
+        principal_amount: Number(p.toFixed(2)),
+        interest_amount: Number(i.toFixed(2)),
+        escrow_amount: Number(e.toFixed(2)),
+      };
+    } else {
+      const parsedAmount = Number.parseFloat(editPayAmount);
+      if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+        setErrorMsg("Payment amount must be greater than $0.00.");
+        return;
+      }
+      amountToSave = Number(parsedAmount.toFixed(2));
     }
+
     setSavingPaymentId(paymentId);
     setErrorMsg(null);
     try {
       await api.updatePayment(paymentId, {
-        amount: Number(parsedAmount.toFixed(2)),
+        amount: amountToSave,
+        ...breakdownPayload,
         payment_date: editPayDate,
         note: editPayNote.trim() ? editPayNote.trim() : null,
       });
@@ -528,6 +617,16 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                       : utilPct >= 30
                         ? "bg-amber-500"
                         : "bg-emerald-500";
+                const hasMortgageOrigin =
+                  debt.category === "mortgage" &&
+                  debt.original_balance != null &&
+                  debt.original_balance > 0;
+                const principalPaid = hasMortgageOrigin
+                  ? Math.max(0, debt.original_balance! - debt.balance)
+                  : 0;
+                const paidOffPct = hasMortgageOrigin
+                  ? Math.min(100, Math.max(0, (principalPaid / debt.original_balance!) * 100))
+                  : null;
 
                 return (
                   <article
@@ -600,6 +699,33 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                               className={`h-full rounded-full transition-all ${utilColor}`}
                               style={{ width: `${Math.min(100, Math.max(0, utilPct))}%` }}
                             />
+                          </div>
+                        </div>
+                      )}
+
+                      {hasMortgageOrigin && paidOffPct !== null && (
+                        <div className="mt-3 space-y-2">
+                          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                            <span>Original Balance</span>
+                            <span className="font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                              {formatCurrency(debt.original_balance!)}
+                            </span>
+                          </div>
+                          <div>
+                            <div className="mb-1 flex items-center justify-between text-xs">
+                              <span className="text-slate-500 dark:text-slate-400">
+                                Principal Paid ({formatCurrency(principalPaid)})
+                              </span>
+                              <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                                {formatPercent(paidOffPct, 1)} paid off
+                              </span>
+                            </div>
+                            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                              <div
+                                className="h-full rounded-full bg-emerald-500 transition-all"
+                                style={{ width: `${paidOffPct}%` }}
+                              />
+                            </div>
                           </div>
                         </div>
                       )}
@@ -832,20 +958,43 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                   />
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                    Credit Limit (Optional $)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="e.g., 10000"
-                    value={debtForm.credit_limit}
-                    onChange={(e) => setDebtForm({ ...debtForm, credit_limit: e.target.value })}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                  />
-                </div>
+                {debtForm.category === "mortgage" ? (
+                  <div>
+                    <label
+                      htmlFor="debt-original-balance"
+                      className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                    >
+                      Original Balance (Optional $)
+                    </label>
+                    <input
+                      id="debt-original-balance"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="e.g., 350000"
+                      value={debtForm.original_balance}
+                      onChange={(e) =>
+                        setDebtForm({ ...debtForm, original_balance: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Credit Limit (Optional $)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      placeholder="e.g., 10000"
+                      value={debtForm.credit_limit}
+                      onChange={(e) => setDebtForm({ ...debtForm, credit_limit: e.target.value })}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </div>
+                )}
 
                 <div className="sm:col-span-2">
                   <div className="mb-1 flex items-center justify-between">
@@ -970,32 +1119,102 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                       <li key={payment.id} className="py-3 first:pt-0 last:pb-0">
                         {isEditing ? (
                           <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-950/60">
-                            <div className="grid gap-3 sm:grid-cols-2">
-                              <div>
-                                <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
-                                  Amount ($)
-                                </label>
-                                <input
-                                  type="number"
-                                  step="0.01"
-                                  min="0.01"
-                                  value={editPayAmount}
-                                  onChange={(e) => setEditPayAmount(e.target.value)}
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                                />
+                            {editPayHasBreakdown ? (
+                              <div className="space-y-2.5">
+                                <div className="grid gap-3 sm:grid-cols-3">
+                                  <div>
+                                    <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
+                                      Principal ($)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      min="0"
+                                      value={editPayPrincipal}
+                                      onChange={(e) => setEditPayPrincipal(e.target.value)}
+                                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
+                                      Interest ($)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      min="0"
+                                      value={editPayInterest}
+                                      onChange={(e) => setEditPayInterest(e.target.value)}
+                                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
+                                      Escrow ($)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      min="0"
+                                      value={editPayEscrow}
+                                      onChange={(e) => setEditPayEscrow(e.target.value)}
+                                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                    />
+                                  </div>
+                                </div>
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                  <span className="text-slate-500 dark:text-slate-400">
+                                    Only Principal adjusts the mortgage balance.
+                                  </span>
+                                  <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
+                                    Total:{" "}
+                                    {formatCurrency(
+                                      (Number.parseFloat(editPayPrincipal) || 0) +
+                                        (Number.parseFloat(editPayInterest) || 0) +
+                                        (Number.parseFloat(editPayEscrow) || 0)
+                                    )}
+                                  </span>
+                                </div>
+                                <div>
+                                  <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
+                                    Payment Date
+                                  </label>
+                                  <input
+                                    type="date"
+                                    value={editPayDate}
+                                    onChange={(e) => setEditPayDate(e.target.value)}
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                  />
+                                </div>
                               </div>
-                              <div>
-                                <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
-                                  Payment Date
-                                </label>
-                                <input
-                                  type="date"
-                                  value={editPayDate}
-                                  onChange={(e) => setEditPayDate(e.target.value)}
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                                />
+                            ) : (
+                              <div className="grid gap-3 sm:grid-cols-2">
+                                <div>
+                                  <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
+                                    Amount ($)
+                                  </label>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0.01"
+                                    value={editPayAmount}
+                                    onChange={(e) => setEditPayAmount(e.target.value)}
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
+                                    Payment Date
+                                  </label>
+                                  <input
+                                    type="date"
+                                    value={editPayDate}
+                                    onChange={(e) => setEditPayDate(e.target.value)}
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                                  />
+                                </div>
                               </div>
-                            </div>
+                            )}
                             <div>
                               <label className="mb-1 block text-[11px] font-medium uppercase text-slate-500">
                                 Note
@@ -1037,6 +1256,21 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                   on {formatDate(payment.payment_date)}
                                 </span>
                               </div>
+                              {(payment.principal_amount != null ||
+                                payment.interest_amount != null ||
+                                payment.escrow_amount != null) && (
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-medium tabular-nums">
+                                  <span className="rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-300">
+                                    Principal {formatCurrency(payment.principal_amount ?? 0)}
+                                  </span>
+                                  <span className="rounded-md bg-amber-500/10 px-1.5 py-0.5 text-amber-700 dark:text-amber-300">
+                                    Interest {formatCurrency(payment.interest_amount ?? 0)}
+                                  </span>
+                                  <span className="rounded-md bg-sky-500/10 px-1.5 py-0.5 text-sky-700 dark:text-sky-300">
+                                    Escrow {formatCurrency(payment.escrow_amount ?? 0)}
+                                  </span>
+                                </div>
+                              )}
                               {payment.note && (
                                 <p className="mt-0.5 truncate text-xs text-slate-600 dark:text-slate-300">
                                   {payment.note}

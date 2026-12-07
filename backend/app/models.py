@@ -93,6 +93,10 @@ class DebtAccount(Base):
             name="ck_debt_accounts_credit_limit_non_negative",
         ),
         CheckConstraint(
+            "original_balance IS NULL OR original_balance >= 0",
+            name="ck_debt_accounts_original_balance_non_negative",
+        ),
+        CheckConstraint(
             "account_last4 IS NULL OR (length(account_last4) = 4 AND account_last4 GLOB '[0-9][0-9][0-9][0-9]')",
             name="ck_debt_accounts_account_last4",
         ),
@@ -109,6 +113,7 @@ class DebtAccount(Base):
     balance: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), nullable=False, default=Decimal("0.00")
     )
+    original_balance: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     apr: Mapped[Decimal] = mapped_column(
         Numeric(6, 3), nullable=False, default=Decimal("0.000")
     )
@@ -142,6 +147,18 @@ class DebtPayment(Base):
     __tablename__ = "debt_payments"
     __table_args__ = (
         CheckConstraint("amount > 0", name="ck_debt_payments_amount_positive"),
+        CheckConstraint(
+            "principal_amount IS NULL OR principal_amount >= 0",
+            name="ck_debt_payments_principal_non_negative",
+        ),
+        CheckConstraint(
+            "interest_amount IS NULL OR interest_amount >= 0",
+            name="ck_debt_payments_interest_non_negative",
+        ),
+        CheckConstraint(
+            "escrow_amount IS NULL OR escrow_amount >= 0",
+            name="ck_debt_payments_escrow_non_negative",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -152,6 +169,9 @@ class DebtPayment(Base):
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    principal_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    interest_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    escrow_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     payment_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
