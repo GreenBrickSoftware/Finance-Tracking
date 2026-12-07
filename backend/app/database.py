@@ -70,6 +70,13 @@ def _table_needs_migration(
             "'mortgage'" not in create_sql
             or "account_last4" not in existing_columns
             or "notes" not in existing_columns
+            or "original_balance" not in existing_columns
+        )
+    if table_name == "debt_payments":
+        return (
+            "principal_amount" not in existing_columns
+            or "interest_amount" not in existing_columns
+            or "escrow_amount" not in existing_columns
         )
     if table_name == "asset_accounts":
         return (
@@ -141,6 +148,7 @@ def _migrate_sqlite_schema_if_needed(active_engine: Engine) -> None:
 
     migratable_tables = (
         "debt_accounts",
+        "debt_payments",
         "asset_accounts",
         "scheduled_cashflows",
         "cashflow_ledger",

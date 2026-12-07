@@ -85,6 +85,9 @@ export function PostTransactionModal({
   const [debitLinkedDebtId, setDebitLinkedDebtId] = useState(
     !isTransfer && cashflow.linked_debt_id != null ? String(cashflow.linked_debt_id) : ""
   );
+  const [principalAmount, setPrincipalAmount] = useState("");
+  const [interestAmount, setInterestAmount] = useState("");
+  const [escrowAmount, setEscrowAmount] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -131,6 +134,54 @@ export function PostTransactionModal({
     parsedTransferDest.linked_debt_id != null
       ? debtsById.get(parsedTransferDest.linked_debt_id)
       : undefined;
+  const isMortgagePayment = destDebt?.category === "mortgage";
+
+  const parseBreakdownField = (raw: string): number => {
+    if (!raw.trim()) return 0;
+    const val = Number.parseFloat(raw);
+    return Number.isFinite(val) ? val : Number.NaN;
+  };
+
+  const hasBreakdownInput =
+    isMortgagePayment &&
+    (principalAmount.trim() !== "" ||
+      interestAmount.trim() !== "" ||
+      escrowAmount.trim() !== "");
+  const parsedPrincipal = parseBreakdownField(principalAmount);
+  const parsedInterest = parseBreakdownField(interestAmount);
+  const parsedEscrow = parseBreakdownField(escrowAmount);
+  const breakdownSum =
+    Number.isFinite(parsedPrincipal) &&
+    Number.isFinite(parsedInterest) &&
+    Number.isFinite(parsedEscrow)
+      ? parsedPrincipal + parsedInterest + parsedEscrow
+      : Number.NaN;
+  const breakdownMismatch =
+    hasBreakdownInput &&
+    Number.isFinite(breakdownSum) &&
+    Number.isFinite(parsedAmount) &&
+    Math.abs(breakdownSum - parsedAmount) > 0.01;
+
+  function updateBreakdownField(
+    field: "principal" | "interest" | "escrow",
+    nextVal: string
+  ) {
+    const nextP = field === "principal" ? nextVal : principalAmount;
+    const nextI = field === "interest" ? nextVal : interestAmount;
+    const nextE = field === "escrow" ? nextVal : escrowAmount;
+    if (field === "principal") setPrincipalAmount(nextVal);
+    else if (field === "interest") setInterestAmount(nextVal);
+    else setEscrowAmount(nextVal);
+
+    if (nextP.trim() !== "" || nextI.trim() !== "" || nextE.trim() !== "") {
+      const p = parseBreakdownField(nextP);
+      const i = parseBreakdownField(nextI);
+      const e = parseBreakdownField(nextE);
+      if (Number.isFinite(p) && Number.isFinite(i) && Number.isFinite(e) && p >= 0 && i >= 0 && e >= 0) {
+        setAmount((p + i + e).toFixed(2));
+      }
+    }
+  }
 
   const projectedSourceBalance =
     sourceAsset != null
@@ -140,8 +191,13 @@ export function PostTransactionModal({
       : null;
   const projectedDestAssetBalance =
     destAsset != null ? destAsset.balance + validAmount : null;
+  const effectiveDebtReduction = hasBreakdownInput
+    ? Number.isFinite(parsedPrincipal) && parsedPrincipal > 0
+      ? parsedPrincipal
+      : 0
+    : validAmount;
   const projectedDebtBalance =
-    destDebt != null ? Math.max(0, destDebt.balance - validAmount) : null;
+    destDebt != null ? Math.max(0, destDebt.balance - effectiveDebtReduction) : null;
 
   function handleSourceAccountChange(nextIdStr: string) {
     setAssetAccountId(nextIdStr);
@@ -168,6 +224,36 @@ export function PostTransactionModal({
       return;
     }
 
+    let breakdownFields: Pick<
+      CashflowExecuteRequest,
+      "principal_amount" | "interest_amount" | "escrow_amount"
+    > = {};
+
+    if (hasBreakdownInput) {
+      if (
+        !Number.isFinite(parsedPrincipal) ||
+        !Number.isFinite(parsedInterest) ||
+        !Number.isFinite(parsedEscrow) ||
+        parsedPrincipal < 0 ||
+        parsedInterest < 0 ||
+        parsedEscrow < 0
+      ) {
+        setErrorMsg("Principal, Interest, and Escrow must be valid non-negative numbers.");
+        return;
+      }
+      if (Math.abs(breakdownSum - parsedAmount) > 0.01) {
+        setErrorMsg(
+          `Principal + Interest + Escrow (${formatCurrency(breakdownSum)}) must equal Total Payment (${formatCurrency(parsedAmount)}).`
+        );
+        return;
+      }
+      breakdownFields = {
+        principal_amount: Number(parsedPrincipal.toFixed(2)),
+        interest_amount: Number(parsedInterest.toFixed(2)),
+        escrow_amount: Number(parsedEscrow.toFixed(2)),
+      };
+    }
+
     let payload: CashflowExecuteRequest;
 
     if (isTransfer) {
@@ -183,6 +269,7 @@ export function PostTransactionModal({
       payload = {
         title: cleanedTitle,
         amount: Number(parsedAmount.toFixed(2)),
+        ...breakdownFields,
         posted_date: postedDate,
         asset_account_id: sourceAssetIdNum,
         to_asset_account_id,
@@ -194,6 +281,7 @@ export function PostTransactionModal({
       payload = {
         title: cleanedTitle,
         amount: Number(parsedAmount.toFixed(2)),
+        ...breakdownFields,
         posted_date: postedDate,
         asset_account_id: sourceAssetIdNum,
         to_asset_account_id: null,
@@ -321,7 +409,12 @@ export function PostTransactionModal({
             {destDebt && projectedDebtBalance !== null && (
               <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-2 dark:border-slate-800">
                 <span className="font-medium text-slate-600 dark:text-slate-300">
-                  {formatAccountLabel(destDebt)} (Debt)
+                  {formatAccountLabel(destDebt)} ({isMortgagePayment ? "Mortgage" : "Debt"})
+                  {hasBreakdownInput && Number.isFinite(parsedPrincipal) && (
+                    <span className="ml-1.5 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      −{formatCurrency(parsedPrincipal)} principal
+                    </span>
+                  )}
                 </span>
                 <span className="inline-flex items-center gap-1.5 font-semibold tabular-nums">
                   <span className="text-slate-500 dark:text-slate-400">
@@ -368,7 +461,7 @@ export function PostTransactionModal({
                 htmlFor="post-tx-amount"
                 className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
               >
-                Amount ($)
+                {isMortgagePayment ? "Total Payment ($)" : "Amount ($)"}
               </label>
               <input
                 id="post-tx-amount"
@@ -378,7 +471,7 @@ export function PostTransactionModal({
                 required
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
               />
             </div>
 
@@ -508,6 +601,107 @@ export function PostTransactionModal({
               </div>
             ) : null}
           </div>
+
+          {isMortgagePayment && (
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-950/50">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                  Mortgage Payment Breakdown
+                </span>
+                {hasBreakdownInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrincipalAmount("");
+                      setInterestAmount("");
+                      setEscrowAmount("");
+                    }}
+                    className="text-xs font-medium text-slate-500 hover:underline dark:text-slate-400"
+                  >
+                    Clear split
+                  </button>
+                )}
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label
+                    htmlFor="post-tx-principal"
+                    className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                  >
+                    Principal ($)
+                  </label>
+                  <input
+                    id="post-tx-principal"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={principalAmount}
+                    onChange={(e) => updateBreakdownField("principal", e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="post-tx-interest"
+                    className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                  >
+                    Interest ($)
+                  </label>
+                  <input
+                    id="post-tx-interest"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={interestAmount}
+                    onChange={(e) => updateBreakdownField("interest", e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="post-tx-escrow"
+                    className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                  >
+                    Escrow ($)
+                  </label>
+                  <input
+                    id="post-tx-escrow"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={escrowAmount}
+                    onChange={(e) => updateBreakdownField("escrow", e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              {breakdownMismatch && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                  <span>
+                    P + I + E sum ({formatCurrency(breakdownSum)}) differs from Total Payment (
+                    {formatCurrency(parsedAmount)}).
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAmount(breakdownSum.toFixed(2))}
+                    className="shrink-0 font-semibold underline"
+                  >
+                    Sync Total
+                  </button>
+                </div>
+              )}
+
+              <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                Only <span className="font-semibold text-emerald-700 dark:text-emerald-400">Principal</span> reduces the mortgage balance while the full{" "}
+                <span className="font-semibold text-slate-700 dark:text-slate-200">Total Payment (P + I + E)</span> is debited from the bank account.
+              </p>
+            </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button

@@ -55,6 +55,10 @@ EXPORT_CSV_COLUMNS = [
     "subtype",
     "account_last4",
     "amount_or_balance",
+    "original_balance",
+    "principal_amount",
+    "interest_amount",
+    "escrow_amount",
     "apr",
     "min_payment",
     "due_day",
@@ -197,6 +201,12 @@ def export_user_data(
                 "subtype": "",
                 "account_last4": debt.account_last4 or "",
                 "amount_or_balance": f"{debt.balance:.2f}",
+                "original_balance": (
+                    f"{debt.original_balance:.2f}" if debt.original_balance is not None else ""
+                ),
+                "principal_amount": "",
+                "interest_amount": "",
+                "escrow_amount": "",
                 "apr": f"{debt.apr:.3f}",
                 "min_payment": f"{debt.min_payment:.2f}",
                 "due_day": debt.due_day,
@@ -224,6 +234,20 @@ def export_user_data(
                 "subtype": "",
                 "account_last4": "",
                 "amount_or_balance": f"{payment.amount:.2f}",
+                "original_balance": "",
+                "principal_amount": (
+                    f"{payment.principal_amount:.2f}"
+                    if payment.principal_amount is not None
+                    else ""
+                ),
+                "interest_amount": (
+                    f"{payment.interest_amount:.2f}"
+                    if payment.interest_amount is not None
+                    else ""
+                ),
+                "escrow_amount": (
+                    f"{payment.escrow_amount:.2f}" if payment.escrow_amount is not None else ""
+                ),
                 "apr": "",
                 "min_payment": "",
                 "due_day": "",
@@ -251,6 +275,10 @@ def export_user_data(
                 "subtype": asset.subtype or "",
                 "account_last4": asset.account_last4 or "",
                 "amount_or_balance": f"{asset.balance:.2f}",
+                "original_balance": "",
+                "principal_amount": "",
+                "interest_amount": "",
+                "escrow_amount": "",
                 "apr": "",
                 "min_payment": "",
                 "due_day": "",
@@ -278,6 +306,10 @@ def export_user_data(
                 "subtype": "",
                 "account_last4": "",
                 "amount_or_balance": f"{sched.amount:.2f}",
+                "original_balance": "",
+                "principal_amount": "",
+                "interest_amount": "",
+                "escrow_amount": "",
                 "apr": "",
                 "min_payment": "",
                 "due_day": "",
@@ -307,6 +339,10 @@ def export_user_data(
                 "subtype": "",
                 "account_last4": "",
                 "amount_or_balance": f"{entry.amount:.2f}",
+                "original_balance": "",
+                "principal_amount": "",
+                "interest_amount": "",
+                "escrow_amount": "",
                 "apr": "",
                 "min_payment": "",
                 "due_day": "",

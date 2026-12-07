@@ -77,6 +77,7 @@ export interface DebtAccountCreate {
   account_last4?: string | null;
   notes?: string | null;
   balance: number;
+  original_balance?: number | null;
   apr: number;
   min_payment: number;
   due_day: number;
@@ -90,6 +91,7 @@ export interface DebtAccountUpdate {
   account_last4?: string | null;
   notes?: string | null;
   balance?: number | null;
+  original_balance?: number | null;
   apr?: number | null;
   min_payment?: number | null;
   due_day?: number | null;
@@ -105,6 +107,7 @@ export interface DebtAccountResponse {
   account_last4: string | null;
   notes: string | null;
   balance: number;
+  original_balance: number | null;
   apr: number;
   min_payment: number;
   due_day: number;
@@ -114,13 +117,19 @@ export interface DebtAccountResponse {
 }
 
 export interface DebtPaymentCreate {
-  amount: number;
+  amount?: number | null;
+  principal_amount?: number | null;
+  interest_amount?: number | null;
+  escrow_amount?: number | null;
   payment_date: string;
   note?: string | null;
 }
 
 export interface DebtPaymentUpdate {
   amount?: number | null;
+  principal_amount?: number | null;
+  interest_amount?: number | null;
+  escrow_amount?: number | null;
   payment_date?: string | null;
   note?: string | null;
 }
@@ -130,6 +139,9 @@ export interface DebtPaymentResponse {
   debt_account_id: number;
   user_id: number;
   amount: number;
+  principal_amount: number | null;
+  interest_amount: number | null;
+  escrow_amount: number | null;
   payment_date: string;
   note: string | null;
   created_at: string;
@@ -211,6 +223,9 @@ export interface ScheduledCashflowResponse {
 export interface CashflowExecuteRequest {
   posted_date?: string | null;
   amount?: number | null;
+  principal_amount?: number | null;
+  interest_amount?: number | null;
+  escrow_amount?: number | null;
   title?: string | null;
   asset_account_id?: number | null;
   to_asset_account_id?: number | null;
@@ -225,6 +240,9 @@ export interface CashflowLedgerCreate {
   title: string;
   flow_type: CashflowType;
   amount: number;
+  principal_amount?: number | null;
+  interest_amount?: number | null;
+  escrow_amount?: number | null;
   posted_date: string;
 }
 
@@ -235,6 +253,9 @@ export interface CashflowLedgerUpdate {
   title?: string | null;
   flow_type?: CashflowType | null;
   amount?: number | null;
+  principal_amount?: number | null;
+  interest_amount?: number | null;
+  escrow_amount?: number | null;
   posted_date?: string | null;
 }
 

@@ -108,6 +108,7 @@ def create_debt(
         account_last4=payload.account_last4,
         notes=payload.notes,
         balance=payload.balance,
+        original_balance=payload.original_balance,
         apr=payload.apr,
         min_payment=payload.min_payment,
         due_day=payload.due_day,
@@ -224,9 +225,18 @@ def log_debt_payment(
             amount=payload.amount,
             payment_date=payload.payment_date,
             note=payload.note,
+            principal_amount=payload.principal_amount,
+            interest_amount=payload.interest_amount,
+            escrow_amount=payload.escrow_amount,
         )
         db.commit()
         db.refresh(payment)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
     except Exception:
         db.rollback()
         raise
@@ -285,12 +295,24 @@ def edit_payment(
             debt,
             payment,
             new_amount=updates.get("amount"),
+            update_principal="principal_amount" in updates,
+            new_principal_amount=updates.get("principal_amount"),
+            update_interest="interest_amount" in updates,
+            new_interest_amount=updates.get("interest_amount"),
+            update_escrow="escrow_amount" in updates,
+            new_escrow_amount=updates.get("escrow_amount"),
             new_payment_date=updates.get("payment_date"),
             update_note="note" in updates,
             new_note=updates.get("note"),
         )
         db.commit()
         db.refresh(payment)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
     except Exception:
         db.rollback()
         raise
