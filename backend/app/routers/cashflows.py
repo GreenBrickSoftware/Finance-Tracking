@@ -28,7 +28,11 @@ from app.schemas.cashflow import (
     validate_cashflow_targets,
 )
 from app.schemas.common import CashflowFrequency, CashflowType, MessageResponse
-from app.schemas.debt import DebtAccountResponse, DebtPaymentResponse
+from app.schemas.debt import (
+    DebtAccountResponse,
+    DebtPaymentResponse,
+    normalize_payment_breakdown,
+)
 from app.services.debt_service import to_money
 from app.services.forecast_engine import advance_scheduled_cashflow_in_place
 from app.services.ledger_service import (
@@ -189,6 +193,9 @@ def create_manual_ledger_entry(
             dest_asset=dest_asset,
             linked_debt=linked_debt,
             note_prefix="Posted from ledger",
+            principal_amount=payload.principal_amount,
+            interest_amount=payload.interest_amount,
+            escrow_amount=payload.escrow_amount,
         )
         entry = CashflowLedger(
             user_id=current_user.id,
@@ -302,6 +309,19 @@ def update_ledger_entry(
         else None
     )
 
+    has_non_null_breakdown = any(
+        updates.get(k) is not None
+        for k in ("principal_amount", "interest_amount", "escrow_amount")
+    )
+    if has_non_null_breakdown and (
+        new_linked_debt is None
+        or effective_flow_type_str == CashflowType.deposit.value
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Payment breakdown (principal, interest, escrow) is only valid for debits or transfers linked to a debt",
+        )
+
     try:
         update_ledger_entry_atomically(
             db,
@@ -314,9 +334,21 @@ def update_ledger_entry(
             new_title=effective_title,
             new_amount=effective_amount,
             new_posted_date=effective_posted_date,
+            update_principal="principal_amount" in updates,
+            new_principal_amount=updates.get("principal_amount"),
+            update_interest="interest_amount" in updates,
+            new_interest_amount=updates.get("interest_amount"),
+            update_escrow="escrow_amount" in updates,
+            new_escrow_amount=updates.get("escrow_amount"),
         )
         db.commit()
         db.refresh(entry)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
     except Exception:
         db.rollback()
         raise
@@ -680,6 +712,37 @@ def execute_scheduled_cashflow(
         if cashflow.flow_type in (CashflowType.transfer.value, CashflowType.debit.value):
             linked_debt = _get_owned_debt_or_404(db, effective_linked_debt_id, current_user.id)
 
+    raw_principal = overrides.get("principal_amount")
+    raw_interest = overrides.get("interest_amount")
+    raw_escrow = overrides.get("escrow_amount")
+    has_breakdown = (
+        raw_principal is not None or raw_interest is not None or raw_escrow is not None
+    )
+    resolved_principal = None
+    resolved_interest = None
+    resolved_escrow = None
+    if has_breakdown:
+        if linked_debt is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Payment breakdown (principal, interest, escrow) is only valid when linked to a debt account",
+            )
+        try:
+            _, resolved_principal, resolved_interest, resolved_escrow = (
+                normalize_payment_breakdown(
+                    effective_amount,
+                    to_money(raw_principal) if raw_principal is not None else None,
+                    to_money(raw_interest) if raw_interest is not None else None,
+                    to_money(raw_escrow) if raw_escrow is not None else None,
+                    require_amount_if_no_breakdown=True,
+                )
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from exc
+
     try:
         debt_payment = apply_ledger_effect(
             db,
@@ -692,6 +755,9 @@ def execute_scheduled_cashflow(
             dest_asset=dest_asset,
             linked_debt=linked_debt,
             note_prefix="Posted from scheduled cashflow",
+            principal_amount=resolved_principal,
+            interest_amount=resolved_interest,
+            escrow_amount=resolved_escrow,
         )
 
         ledger_entry = CashflowLedger(

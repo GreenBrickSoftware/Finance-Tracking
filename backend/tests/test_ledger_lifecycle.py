@@ -602,3 +602,159 @@ def test_ledger_edit_reverse_delete_and_execute_override_tenant_isolation(
     assert client.get(f"/api/assets/{alice_asset['id']}").json()["balance"] == 900.00
     assert client.get(f"/api/debts/{alice_debt['id']}").json()["balance"] == 500.00
     assert len(client.get("/api/cashflows/ledger").json()) == 1
+
+
+def test_scheduled_mortgage_transfer_execute_edit_reverse_and_delete_pie_accounting(
+    client: TestClient,
+) -> None:
+    """Scheduled mortgage transfer debits checking by full P+I+E and reduces mortgage by principal only."""
+    _register(client, "mtg_ledger", "mtg_ledger@example.com")
+
+    checking = _create_asset(client, "Main Checking", "checking", 10000.00)
+    mortgage = client.post(
+        "/api/debts",
+        json={
+            "name": "Primary Home Mortgage",
+            "category": "mortgage",
+            "balance": 300000.00,
+            "original_balance": 320000.00,
+            "apr": 6.125,
+            "min_payment": 2500.00,
+            "due_day": 1,
+        },
+    ).json()
+
+    sched = client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "linked_debt_id": mortgage["id"],
+            "title": "Monthly Mortgage Payment",
+            "flow_type": "transfer",
+            "amount": 2500.00,
+            "frequency": "monthly",
+            "next_date": "2026-12-01",
+        },
+    ).json()
+
+    unlinked_debit = client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "title": "Electric Utility",
+            "flow_type": "debit",
+            "amount": 150.00,
+            "frequency": "monthly",
+            "next_date": "2026-12-05",
+        },
+    ).json()
+
+    # 1. Refusal tests: mismatched P+I+E or P/I/E on unlinked cashflow rejected with zero DB side effects
+    bad_exec = client.post(
+        f"/api/cashflows/{sched['id']}/execute",
+        json={
+            "posted_date": "2026-12-01",
+            "amount": 2500.00,
+            "principal_amount": 800.00,
+            "interest_amount": 1000.00,
+            "escrow_amount": 500.00,
+        },
+    )
+    assert bad_exec.status_code == 422
+
+    bad_unlinked = client.post(
+        f"/api/cashflows/{unlinked_debit['id']}/execute",
+        json={
+            "posted_date": "2026-12-05",
+            "principal_amount": 100.00,
+            "interest_amount": 50.00,
+            "escrow_amount": 0.00,
+        },
+    )
+    assert bad_unlinked.status_code == 422
+    assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 10000.00
+    assert client.get(f"/api/debts/{mortgage['id']}").json()["balance"] == 300000.00
+    assert client.get(f"/api/cashflows/{sched['id']}").json()["next_date"] == "2026-12-01"
+
+    # 2. Execute scheduled mortgage transfer with P/I/E breakdown
+    exec_resp = client.post(
+        f"/api/cashflows/{sched['id']}/execute",
+        json={
+            "posted_date": "2026-12-01",
+            "amount": 2500.00,
+            "principal_amount": 800.00,
+            "interest_amount": 1200.00,
+            "escrow_amount": 500.00,
+        },
+    )
+    assert exec_resp.status_code == 200, exec_resp.text
+    exec_body = exec_resp.json()
+    ledger_id = exec_body["ledger_entry"]["id"]
+
+    # Checking debited by FULL $2,500; Mortgage reduced by PRINCIPAL ONLY $800
+    assert exec_body["asset_account"]["balance"] == 7500.00
+    assert exec_body["debt_account"]["balance"] == 299200.00
+    assert exec_body["debt_payment"]["amount"] == 2500.00
+    assert exec_body["debt_payment"]["principal_amount"] == 800.00
+    assert exec_body["debt_payment"]["interest_amount"] == 1200.00
+    assert exec_body["debt_payment"]["escrow_amount"] == 500.00
+    assert exec_body["scheduled_cashflow"]["next_date"] == "2027-01-01"
+
+    # 3. Edit mortgage ledger entry: changing amount without updating breakdown is rejected (422)
+    bad_edit = client.patch(
+        f"/api/cashflows/ledger/{ledger_id}",
+        json={"amount": 2600.00},
+    )
+    assert bad_edit.status_code == 422
+    assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 7500.00
+    assert client.get(f"/api/debts/{mortgage['id']}").json()["balance"] == 299200.00
+
+    # Edit mortgage ledger entry with updated amount + breakdown
+    edit_ok = client.patch(
+        f"/api/cashflows/ledger/{ledger_id}",
+        json={
+            "amount": 2600.00,
+            "principal_amount": 900.00,
+            "interest_amount": 1200.00,
+            "escrow_amount": 500.00,
+        },
+    )
+    assert edit_ok.status_code == 200, edit_ok.text
+    assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 7400.00
+    assert client.get(f"/api/debts/{mortgage['id']}").json()["balance"] == 299100.00
+    linked_pmt = client.get(f"/api/payments/{exec_body['debt_payment']['id']}").json()
+    assert linked_pmt["amount"] == 2600.00
+    assert linked_pmt["principal_amount"] == 900.00
+
+    # 4. Reverse mortgage ledger entry -> checking +2600, mortgage +900 (principal only)
+    rev_resp = client.post(
+        f"/api/cashflows/ledger/{ledger_id}/reverse",
+        json={"posted_date": "2026-12-02"},
+    )
+    assert rev_resp.status_code == 200, rev_resp.text
+    rev_body = rev_resp.json()
+    assert rev_body["original_entry"]["is_reversed"] is True
+    assert rev_body["asset_account"]["balance"] == 10000.00
+    assert rev_body["debt_account"]["balance"] == 300000.00
+    assert client.get(f"/api/debts/{mortgage['id']}/payments").json() == []
+
+    # 5. Execute next scheduled payment, then DELETE ledger entry -> checking +2500, mortgage +820
+    exec2 = client.post(
+        f"/api/cashflows/{sched['id']}/execute",
+        json={
+            "posted_date": "2027-01-01",
+            "principal_amount": 820.00,
+            "interest_amount": 1180.00,
+            "escrow_amount": 500.00,
+        },
+    )
+    assert exec2.status_code == 200, exec2.text
+    exec2_body = exec2.json()
+    assert exec2_body["asset_account"]["balance"] == 7500.00
+    assert exec2_body["debt_account"]["balance"] == 299180.00
+
+    del_resp = client.delete(f"/api/cashflows/ledger/{exec2_body['ledger_entry']['id']}")
+    assert del_resp.status_code == 200
+    assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 10000.00
+    assert client.get(f"/api/debts/{mortgage['id']}").json()["balance"] == 300000.00
+    assert client.get(f"/api/debts/{mortgage['id']}/payments").json() == []

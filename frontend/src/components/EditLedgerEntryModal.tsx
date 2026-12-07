@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -68,11 +68,93 @@ export function EditLedgerEntryModal({
   const [debitLinkedDebtId, setDebitLinkedDebtId] = useState(
     !isTransfer && entry.linked_debt_id != null ? String(entry.linked_debt_id) : ""
   );
+  const [principalAmount, setPrincipalAmount] = useState("");
+  const [interestAmount, setInterestAmount] = useState("");
+  const [escrowAmount, setEscrowAmount] = useState("");
+  const [hadInitialBreakdown, setHadInitialBreakdown] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const debtsById = useMemo(() => new Map(debts.map((d) => [d.id, d])), [debts]);
   const sourceAssetIdNum = Number.parseInt(assetAccountId, 10);
+
+  const currentLinkedDebtId = isTransfer
+    ? parseDestinationKey(destinationKey).linked_debt_id
+    : !isDeposit && debitLinkedDebtId
+      ? Number.parseInt(debitLinkedDebtId, 10)
+      : null;
+  const destDebt =
+    currentLinkedDebtId != null ? debtsById.get(currentLinkedDebtId) : undefined;
+  const isMortgagePayment = destDebt?.category === "mortgage";
+
+  useEffect(() => {
+    let active = true;
+    if (entry.linked_payment_id != null) {
+      api
+        .getPayment(entry.linked_payment_id)
+        .then((pmt) => {
+          if (!active) return;
+          if (
+            pmt.principal_amount != null ||
+            pmt.interest_amount != null ||
+            pmt.escrow_amount != null
+          ) {
+            setPrincipalAmount((pmt.principal_amount ?? 0).toFixed(2));
+            setInterestAmount((pmt.interest_amount ?? 0).toFixed(2));
+            setEscrowAmount((pmt.escrow_amount ?? 0).toFixed(2));
+            setHadInitialBreakdown(true);
+          }
+        })
+        .catch(() => {
+          // Ignore if linked payment is no longer present.
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [entry.linked_payment_id]);
+
+  const parseBreakdownField = (raw: string): number => {
+    if (!raw.trim()) return 0;
+    const val = Number.parseFloat(raw);
+    return Number.isFinite(val) ? val : Number.NaN;
+  };
+
+  const hasBreakdownInput =
+    isMortgagePayment &&
+    (principalAmount.trim() !== "" ||
+      interestAmount.trim() !== "" ||
+      escrowAmount.trim() !== "");
+  const parsedPrincipal = parseBreakdownField(principalAmount);
+  const parsedInterest = parseBreakdownField(interestAmount);
+  const parsedEscrow = parseBreakdownField(escrowAmount);
+  const breakdownSum =
+    Number.isFinite(parsedPrincipal) &&
+    Number.isFinite(parsedInterest) &&
+    Number.isFinite(parsedEscrow)
+      ? parsedPrincipal + parsedInterest + parsedEscrow
+      : Number.NaN;
+
+  function updateBreakdownField(
+    field: "principal" | "interest" | "escrow",
+    nextVal: string
+  ) {
+    const nextP = field === "principal" ? nextVal : principalAmount;
+    const nextI = field === "interest" ? nextVal : interestAmount;
+    const nextE = field === "escrow" ? nextVal : escrowAmount;
+    if (field === "principal") setPrincipalAmount(nextVal);
+    else if (field === "interest") setInterestAmount(nextVal);
+    else setEscrowAmount(nextVal);
+
+    if (nextP.trim() !== "" || nextI.trim() !== "" || nextE.trim() !== "") {
+      const p = parseBreakdownField(nextP);
+      const i = parseBreakdownField(nextI);
+      const e = parseBreakdownField(nextE);
+      if (Number.isFinite(p) && Number.isFinite(i) && Number.isFinite(e) && p >= 0 && i >= 0 && e >= 0) {
+        setAmount((p + i + e).toFixed(2));
+      }
+    }
+  }
 
   const destinationAssets = useMemo(
     () => assets.filter((a) => a.id !== sourceAssetIdNum),
@@ -115,6 +197,42 @@ export function EditLedgerEntryModal({
       return;
     }
 
+    let breakdownFields: Pick<
+      CashflowLedgerUpdate,
+      "principal_amount" | "interest_amount" | "escrow_amount"
+    > = {};
+
+    if (hasBreakdownInput) {
+      if (
+        !Number.isFinite(parsedPrincipal) ||
+        !Number.isFinite(parsedInterest) ||
+        !Number.isFinite(parsedEscrow) ||
+        parsedPrincipal < 0 ||
+        parsedInterest < 0 ||
+        parsedEscrow < 0
+      ) {
+        setErrorMsg("Principal, Interest, and Escrow must be valid non-negative numbers.");
+        return;
+      }
+      if (Math.abs(breakdownSum - parsedAmount) > 0.01) {
+        setErrorMsg(
+          `Principal + Interest + Escrow (${formatCurrency(breakdownSum)}) must equal Total Payment (${formatCurrency(parsedAmount)}).`
+        );
+        return;
+      }
+      breakdownFields = {
+        principal_amount: Number(parsedPrincipal.toFixed(2)),
+        interest_amount: Number(parsedInterest.toFixed(2)),
+        escrow_amount: Number(parsedEscrow.toFixed(2)),
+      };
+    } else if (hadInitialBreakdown && isMortgagePayment) {
+      breakdownFields = {
+        principal_amount: null,
+        interest_amount: null,
+        escrow_amount: null,
+      };
+    }
+
     let payload: CashflowLedgerUpdate;
 
     if (isTransfer) {
@@ -130,6 +248,7 @@ export function EditLedgerEntryModal({
       payload = {
         title: cleanedTitle,
         amount: Number(parsedAmount.toFixed(2)),
+        ...breakdownFields,
         posted_date: postedDate,
         asset_account_id: sourceAssetIdNum,
         to_asset_account_id,
@@ -141,6 +260,7 @@ export function EditLedgerEntryModal({
       payload = {
         title: cleanedTitle,
         amount: Number(parsedAmount.toFixed(2)),
+        ...breakdownFields,
         posted_date: postedDate,
         asset_account_id: sourceAssetIdNum,
         to_asset_account_id: null,
@@ -371,6 +491,90 @@ export function EditLedgerEntryModal({
               </div>
             ) : null}
           </div>
+
+          {isMortgagePayment && (
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-950/50">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                  Mortgage Payment Breakdown
+                </span>
+                {hasBreakdownInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrincipalAmount("");
+                      setInterestAmount("");
+                      setEscrowAmount("");
+                    }}
+                    className="text-xs font-medium text-slate-500 hover:underline dark:text-slate-400"
+                  >
+                    Clear split
+                  </button>
+                )}
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label
+                    htmlFor="edit-ledger-principal"
+                    className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                  >
+                    Principal ($)
+                  </label>
+                  <input
+                    id="edit-ledger-principal"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={principalAmount}
+                    onChange={(e) => updateBreakdownField("principal", e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="edit-ledger-interest"
+                    className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                  >
+                    Interest ($)
+                  </label>
+                  <input
+                    id="edit-ledger-interest"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={interestAmount}
+                    onChange={(e) => updateBreakdownField("interest", e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="edit-ledger-escrow"
+                    className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                  >
+                    Escrow ($)
+                  </label>
+                  <input
+                    id="edit-ledger-escrow"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder="0.00"
+                    value={escrowAmount}
+                    onChange={(e) => updateBreakdownField("escrow", e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                Only <span className="font-semibold text-emerald-700 dark:text-emerald-400">Principal</span> affects the mortgage balance; the full Total Payment adjusts the bank account.
+              </p>
+            </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button

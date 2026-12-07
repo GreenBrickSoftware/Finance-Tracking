@@ -17,7 +17,11 @@ from app.schemas.common import (
     normalize_account_last4,
     normalize_account_notes,
 )
-from app.schemas.debt import DebtAccountResponse, DebtPaymentResponse
+from app.schemas.debt import (
+    DebtAccountResponse,
+    DebtPaymentResponse,
+    normalize_payment_breakdown,
+)
 
 
 def validate_asset_subtype(
@@ -244,6 +248,9 @@ class CashflowLedgerCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=150)
     flow_type: CashflowType
     amount: MoneyDecimal = Field(..., gt=Decimal("0.00"))
+    principal_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
+    interest_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
+    escrow_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     posted_date: date
 
     @field_validator("title")
@@ -262,6 +269,26 @@ class CashflowLedgerCreate(BaseModel):
             self.to_asset_account_id,
             self.linked_debt_id,
         )
+        has_breakdown = (
+            self.principal_amount is not None
+            or self.interest_amount is not None
+            or self.escrow_amount is not None
+        )
+        if has_breakdown:
+            if self.linked_debt_id is None or self.flow_type == CashflowType.deposit:
+                raise ValueError(
+                    "Payment breakdown (principal, interest, escrow) is only valid for debits or transfers linked to a debt"
+                )
+            _, p, i, e = normalize_payment_breakdown(
+                self.amount,
+                self.principal_amount,
+                self.interest_amount,
+                self.escrow_amount,
+                require_amount_if_no_breakdown=True,
+            )
+            self.principal_amount = p
+            self.interest_amount = i
+            self.escrow_amount = e
         return self
 
 
@@ -272,6 +299,9 @@ class CashflowLedgerUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=150)
     flow_type: CashflowType | None = None
     amount: MoneyDecimal | None = Field(default=None, gt=Decimal("0.00"))
+    principal_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
+    interest_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
+    escrow_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     posted_date: date | None = None
 
     @field_validator("title")
@@ -318,6 +348,9 @@ class CashflowLedgerReverseResponse(BaseModel):
 class CashflowExecuteRequest(BaseModel):
     posted_date: date | None = None
     amount: MoneyDecimal | None = Field(default=None, gt=Decimal("0.00"))
+    principal_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
+    interest_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
+    escrow_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     title: str | None = Field(default=None, min_length=1, max_length=150)
     asset_account_id: int | None = None
     to_asset_account_id: int | None = None
