@@ -47,6 +47,7 @@ def test_settings(tmp_path: Path) -> Settings:
         ACCESS_TOKEN_EXPIRE_MINUTES=60,
         LOGIN_RATE_LIMIT_ATTEMPTS=5,
         LOGIN_RATE_LIMIT_WINDOW_SECONDS=60,
+        EMAIL_SCHEDULER_ENABLED=False,
     )
 
 

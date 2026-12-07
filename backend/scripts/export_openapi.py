@@ -11,6 +11,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 # Use in-memory DB during static OpenAPI generation so no local file is touched.
 os.environ.setdefault("DATABASE_PATH", ":memory:")
+os.environ.setdefault("EMAIL_SCHEDULER_ENABLED", "false")
 
 from app.main import app  # noqa: E402
 
