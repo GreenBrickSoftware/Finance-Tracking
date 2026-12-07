@@ -308,3 +308,123 @@ def test_payment_edit_upward_flooring_note_only_edit_and_debt_delete_cascade(
     assert client.delete(f"/api/debts/{debt_id}").status_code == 200
     assert client.get("/api/payments").json() == []
     assert client.get(f"/api/payments/{p1['id']}").status_code == 404
+
+
+def test_debt_account_last4_and_notes_crud_and_validation(client: TestClient) -> None:
+    _register_and_login(client, "debt_info_user", "debt_info@example.com")
+
+    # Create with leading-zero last4 and trimmed notes
+    created = client.post(
+        "/api/debts",
+        json={
+            "name": "Chase Sapphire",
+            "category": "credit_card",
+            "account_last4": " 0429 ",
+            "notes": "  0% intro APR until Nov 2026  ",
+            "balance": 1200.00,
+            "apr": 21.99,
+            "min_payment": 40.00,
+            "due_day": 15,
+            "credit_limit": 8000.00,
+        },
+    )
+    assert created.status_code == 201
+    debt = created.json()
+    assert debt["account_last4"] == "0429"
+    assert debt["notes"] == "0% intro APR until Nov 2026"
+
+    # Blank/whitespace last4 and notes normalize to None on create
+    blank = client.post(
+        "/api/debts",
+        json={
+            "name": "Chase Sapphire",
+            "category": "credit_card",
+            "account_last4": "   ",
+            "notes": "   ",
+            "balance": 500.00,
+            "apr": 19.99,
+            "min_payment": 25.00,
+            "due_day": 20,
+        },
+    )
+    assert blank.status_code == 201
+    assert blank.json()["account_last4"] is None
+    assert blank.json()["notes"] is None
+
+    # Invalid account_last4 & overly long notes rejected with 422 and zero DB side effects
+    bad_last4_values: list[object] = ["12", "123", "12345", "abcd", "12a4", "١٢٣٤", 1234]
+    for bad_last4 in bad_last4_values:
+        resp = client.post(
+            "/api/debts",
+            json={
+                "name": "Invalid Last4 Card",
+                "category": "credit_card",
+                "account_last4": bad_last4,
+                "balance": 100.00,
+                "apr": 15.0,
+                "min_payment": 10.00,
+                "due_day": 10,
+            },
+        )
+        assert resp.status_code == 422, f"Expected 422 for account_last4={bad_last4!r}"
+
+    too_long_note = client.post(
+        "/api/debts",
+        json={
+            "name": "Long Note Card",
+            "category": "credit_card",
+            "notes": "x" * 1001,
+            "balance": 100.00,
+            "apr": 15.0,
+            "min_payment": 10.00,
+            "due_day": 10,
+        },
+    )
+    assert too_long_note.status_code == 422
+    assert len(client.get("/api/debts").json()) == 2
+
+    # Partial PATCH omitting account_last4 & notes preserves existing values
+    debt_id = debt["id"]
+    keep_resp = client.patch(f"/api/debts/{debt_id}", json={"balance": 1100.00})
+    assert keep_resp.status_code == 200
+    assert keep_resp.json()["account_last4"] == "0429"
+    assert keep_resp.json()["notes"] == "0% intro APR until Nov 2026"
+
+    # Update via PATCH & PUT
+    upd = client.patch(
+        f"/api/debts/{debt_id}",
+        json={"account_last4": "9876", "notes": "Autopay from Checking"},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["account_last4"] == "9876"
+    assert upd.json()["notes"] == "Autopay from Checking"
+
+    # Clear via empty string and via explicit None
+    cleared_empty = client.patch(
+        f"/api/debts/{debt_id}",
+        json={"account_last4": "", "notes": "   "},
+    )
+    assert cleared_empty.status_code == 200
+    assert cleared_empty.json()["account_last4"] is None
+    assert cleared_empty.json()["notes"] is None
+
+    re_set = client.put(
+        f"/api/debts/{debt_id}",
+        json={"account_last4": "0001", "notes": "Updated via PUT"},
+    )
+    assert re_set.status_code == 200
+    assert re_set.json()["account_last4"] == "0001"
+    assert re_set.json()["notes"] == "Updated via PUT"
+
+    cleared_none = client.patch(
+        f"/api/debts/{debt_id}",
+        json={"account_last4": None, "notes": None},
+    )
+    assert cleared_none.status_code == 200
+    assert cleared_none.json()["account_last4"] is None
+    assert cleared_none.json()["notes"] is None
+
+    # Rejected PATCH produces zero DB side effects
+    bad_patch = client.patch(f"/api/debts/{debt_id}", json={"account_last4": "99"})
+    assert bad_patch.status_code == 422
+    assert client.get(f"/api/debts/{debt_id}").json()["account_last4"] is None

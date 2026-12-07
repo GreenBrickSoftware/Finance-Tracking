@@ -12,7 +12,12 @@ import type {
   DebtAccountResponse,
   UpcomingObligationItem,
 } from "../types/api";
-import { daysUntilDate, formatCurrency, formatShortDate } from "../utils/format";
+import {
+  daysUntilDate,
+  formatAccountLabel,
+  formatCurrency,
+  formatShortDate,
+} from "../utils/format";
 
 interface UpcomingObligationsProps {
   items: UpcomingObligationItem[];
@@ -127,16 +132,22 @@ export function UpcomingObligations({
                       </span>
                       {isTransfer && account && (toAccount || debt) ? (
                         <span className="inline-flex items-center gap-1 rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
-                          <span className="truncate">{account.name}</span>
+                          <span className="truncate">{formatAccountLabel(account)}</span>
                           <ArrowRight className="h-2.5 w-2.5 shrink-0" />
-                          <span className="truncate">{toAccount?.name ?? debt?.name}</span>
+                          <span className="truncate">
+                            {toAccount
+                              ? formatAccountLabel(toAccount)
+                              : debt
+                                ? formatAccountLabel(debt)
+                                : ""}
+                          </span>
                         </span>
                       ) : (
                         <>
                           {account && (
                             <>
                               <span>•</span>
-                              <span className="truncate">{account.name}</span>
+                              <span className="truncate">{formatAccountLabel(account)}</span>
                             </>
                           )}
                           {item.source === "debt_due_date" && (
@@ -146,7 +157,7 @@ export function UpcomingObligations({
                           )}
                           {item.source === "scheduled_cashflow" && debt && (
                             <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
-                              Linked: {debt.name}
+                              Linked: {formatAccountLabel(debt)}
                             </span>
                           )}
                         </>

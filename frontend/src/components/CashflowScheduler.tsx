@@ -34,6 +34,7 @@ import {
   CASHFLOW_TYPE_LABELS,
   DEBT_CATEGORY_LABELS,
   daysUntilDate,
+  formatAccountLabel,
   formatCurrency,
   formatDate,
   toIsoDate,
@@ -593,13 +594,15 @@ export function CashflowScheduler({
 
                           {isTransfer ? (
                             <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
-                              <span>{account?.name ?? `Account #${cf.asset_account_id}`}</span>
+                              <span>
+                                {account ? formatAccountLabel(account) : `Account #${cf.asset_account_id}`}
+                              </span>
                               <ArrowRight className="h-3 w-3 shrink-0" />
                               <span>
                                 {toAccount
-                                  ? toAccount.name
+                                  ? formatAccountLabel(toAccount)
                                   : linkedDebt
-                                    ? `${linkedDebt.name} (${DEBT_CATEGORY_LABELS[linkedDebt.category]})`
+                                    ? `${formatAccountLabel(linkedDebt)} (${DEBT_CATEGORY_LABELS[linkedDebt.category]})`
                                     : "Missing destination"}
                               </span>
                             </span>
@@ -608,13 +611,13 @@ export function CashflowScheduler({
                               {account && (
                                 <>
                                   <span>•</span>
-                                  <span>{account.name}</span>
+                                  <span>{formatAccountLabel(account)}</span>
                                 </>
                               )}
                               {linkedDebt && (
                                 <span className="inline-flex items-center gap-1 rounded bg-sky-500/10 px-1.5 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300">
                                   <Link2 className="h-3 w-3" />
-                                  {linkedDebt.name}
+                                  {formatAccountLabel(linkedDebt)}
                                 </span>
                               )}
                             </>
@@ -713,7 +716,7 @@ export function CashflowScheduler({
               <option value="">All Accounts</option>
               {assets.map((acc) => (
                 <option key={acc.id} value={acc.id}>
-                  {acc.name}
+                  {formatAccountLabel(acc)}
                 </option>
               ))}
             </select>
@@ -757,11 +760,13 @@ export function CashflowScheduler({
                     const isTransfer = entry.flow_type === "transfer";
                     const isReversalEntry = entry.reversed_entry_id != null;
                     const isEditOrReverseDisabled = entry.is_reversed || isReversalEntry;
-                    const srcLabel = account ? account.name : `Account #${entry.asset_account_id}`;
+                    const srcLabel = account
+                      ? formatAccountLabel(account)
+                      : `Account #${entry.asset_account_id}`;
                     const dstLabel = toAccount
-                      ? toAccount.name
+                      ? formatAccountLabel(toAccount)
                       : linkedDebt
-                        ? linkedDebt.name
+                        ? formatAccountLabel(linkedDebt)
                         : entry.to_asset_account_id != null
                           ? `Account #${entry.to_asset_account_id}`
                           : entry.linked_debt_id != null
@@ -1005,7 +1010,7 @@ export function CashflowScheduler({
                       >
                         {assets.map((acc) => (
                           <option key={acc.id} value={acc.id}>
-                            {acc.name} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
+                            {formatAccountLabel(acc)} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
                             {formatCurrency(acc.balance)})
                           </option>
                         ))}
@@ -1027,7 +1032,7 @@ export function CashflowScheduler({
                           <optgroup label="Asset Accounts">
                             {transferDestinationAssets.map((acc) => (
                               <option key={`asset-${acc.id}`} value={`asset:${acc.id}`}>
-                                {acc.name} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
+                                {formatAccountLabel(acc)} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
                                 {formatCurrency(acc.balance)})
                               </option>
                             ))}
@@ -1037,7 +1042,7 @@ export function CashflowScheduler({
                           <optgroup label="Debts & Mortgages">
                             {transferDestinationDebts.map((debt) => (
                               <option key={`debt-${debt.id}`} value={`debt:${debt.id}`}>
-                                {debt.name} ({DEBT_CATEGORY_LABELS[debt.category]} •{" "}
+                                {formatAccountLabel(debt)} ({DEBT_CATEGORY_LABELS[debt.category]} •{" "}
                                 {formatCurrency(debt.balance)} bal)
                               </option>
                             ))}
@@ -1092,7 +1097,7 @@ export function CashflowScheduler({
                       >
                         {assets.map((acc) => (
                           <option key={acc.id} value={acc.id}>
-                            {acc.name} ({formatCurrency(acc.balance)})
+                            {formatAccountLabel(acc)} ({formatCurrency(acc.balance)})
                           </option>
                         ))}
                       </select>

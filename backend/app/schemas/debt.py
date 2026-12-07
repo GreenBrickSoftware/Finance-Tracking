@@ -1,14 +1,30 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.common import AprDecimal, DebtCategory, MoneyDecimal
+from app.schemas.common import (
+    ACCOUNT_LAST4_PATTERN,
+    ACCOUNT_NOTES_MAX_LENGTH,
+    AprDecimal,
+    DebtCategory,
+    MoneyDecimal,
+    normalize_account_last4,
+    normalize_account_notes,
+)
 
 
 class DebtAccountBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=150)
     category: DebtCategory
+    account_last4: str | None = Field(
+        default=None,
+        min_length=4,
+        max_length=4,
+        pattern=ACCOUNT_LAST4_PATTERN,
+    )
+    notes: str | None = Field(default=None, max_length=ACCOUNT_NOTES_MAX_LENGTH)
     balance: MoneyDecimal = Field(..., ge=Decimal("0.00"))
     apr: AprDecimal = Field(..., ge=Decimal("0.000"), le=Decimal("999.999"))
     min_payment: MoneyDecimal = Field(..., ge=Decimal("0.00"))
@@ -24,6 +40,16 @@ class DebtAccountBase(BaseModel):
             raise ValueError("Name cannot be blank")
         return cleaned
 
+    @field_validator("account_last4", mode="before")
+    @classmethod
+    def validate_account_last4(cls, v: Any) -> str | None:
+        return normalize_account_last4(v)
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def validate_notes(cls, v: Any) -> str | None:
+        return normalize_account_notes(v)
+
 
 class DebtAccountCreate(DebtAccountBase):
     pass
@@ -32,6 +58,13 @@ class DebtAccountCreate(DebtAccountBase):
 class DebtAccountUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=150)
     category: DebtCategory | None = None
+    account_last4: str | None = Field(
+        default=None,
+        min_length=4,
+        max_length=4,
+        pattern=ACCOUNT_LAST4_PATTERN,
+    )
+    notes: str | None = Field(default=None, max_length=ACCOUNT_NOTES_MAX_LENGTH)
     balance: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     apr: AprDecimal | None = Field(default=None, ge=Decimal("0.000"), le=Decimal("999.999"))
     min_payment: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
@@ -48,6 +81,16 @@ class DebtAccountUpdate(BaseModel):
         if not cleaned:
             raise ValueError("Name cannot be blank")
         return cleaned
+
+    @field_validator("account_last4", mode="before")
+    @classmethod
+    def validate_optional_account_last4(cls, v: Any) -> str | None:
+        return normalize_account_last4(v)
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def validate_optional_notes(cls, v: Any) -> str | None:
+        return normalize_account_notes(v)
 
 
 class DebtAccountResponse(DebtAccountBase):

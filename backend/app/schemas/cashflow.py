@@ -1,9 +1,12 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.common import (
+    ACCOUNT_LAST4_PATTERN,
+    ACCOUNT_NOTES_MAX_LENGTH,
     INVESTMENT_SUBTYPES,
     PROPERTY_SUBTYPES,
     AssetAccountType,
@@ -11,6 +14,8 @@ from app.schemas.common import (
     CashflowFrequency,
     CashflowType,
     MoneyDecimal,
+    normalize_account_last4,
+    normalize_account_notes,
 )
 from app.schemas.debt import DebtAccountResponse, DebtPaymentResponse
 
@@ -75,6 +80,13 @@ class AssetAccountBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=150)
     account_type: AssetAccountType
     subtype: AssetSubtype | None = None
+    account_last4: str | None = Field(
+        default=None,
+        min_length=4,
+        max_length=4,
+        pattern=ACCOUNT_LAST4_PATTERN,
+    )
+    notes: str | None = Field(default=None, max_length=ACCOUNT_NOTES_MAX_LENGTH)
     balance: MoneyDecimal = Field(default=Decimal("0.00"))
 
     @field_validator("name")
@@ -84,6 +96,16 @@ class AssetAccountBase(BaseModel):
         if not cleaned:
             raise ValueError("Name cannot be blank")
         return cleaned
+
+    @field_validator("account_last4", mode="before")
+    @classmethod
+    def validate_account_last4(cls, v: Any) -> str | None:
+        return normalize_account_last4(v)
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def validate_notes(cls, v: Any) -> str | None:
+        return normalize_account_notes(v)
 
     @model_validator(mode="after")
     def validate_subtype_for_account_type(self) -> "AssetAccountBase":
@@ -99,6 +121,13 @@ class AssetAccountUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=150)
     account_type: AssetAccountType | None = None
     subtype: AssetSubtype | None = None
+    account_last4: str | None = Field(
+        default=None,
+        min_length=4,
+        max_length=4,
+        pattern=ACCOUNT_LAST4_PATTERN,
+    )
+    notes: str | None = Field(default=None, max_length=ACCOUNT_NOTES_MAX_LENGTH)
     balance: MoneyDecimal | None = None
 
     @field_validator("name")
@@ -110,6 +139,16 @@ class AssetAccountUpdate(BaseModel):
         if not cleaned:
             raise ValueError("Name cannot be blank")
         return cleaned
+
+    @field_validator("account_last4", mode="before")
+    @classmethod
+    def validate_optional_account_last4(cls, v: Any) -> str | None:
+        return normalize_account_last4(v)
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def validate_optional_notes(cls, v: Any) -> str | None:
+        return normalize_account_notes(v)
 
 
 class AssetBalanceUpdate(BaseModel):

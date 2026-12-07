@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { DollarSign, X } from "lucide-react";
 import { ApiError, api } from "../api/client";
 import type { DebtAccountResponse, DebtPaymentResponse } from "../types/api";
-import { formatCurrency, toIsoDate } from "../utils/format";
+import { formatAccountLabel, formatCurrency, toIsoDate } from "../utils/format";
 
 interface LogPaymentModalProps {
   debt: DebtAccountResponse;
@@ -68,7 +68,9 @@ export function LogPaymentModal({ debt, onClose, onSuccess }: LogPaymentModalPro
               >
                 Log Debt Payment
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">{debt.name}</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {formatAccountLabel(debt)}
+              </p>
             </div>
           </div>
           <button

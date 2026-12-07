@@ -27,6 +27,8 @@ EXPECTED_TABLES = {
         "user_id",
         "name",
         "category",
+        "account_last4",
+        "notes",
         "balance",
         "apr",
         "min_payment",
@@ -50,6 +52,8 @@ EXPECTED_TABLES = {
         "name",
         "account_type",
         "subtype",
+        "account_last4",
+        "notes",
         "balance",
         "updated_at",
     },
@@ -484,9 +488,13 @@ def test_idempotent_sqlite_migration_upgrades_legacy_database(tmp_path: Path) ->
             assert conn.execute(text("PRAGMA foreign_keys;")).scalar() == 1
             assert conn.execute(text("PRAGMA foreign_key_check;")).fetchall() == []
 
-            # Existing rows preserved verbatim
+            # Existing rows preserved verbatim with NULL defaults for new optional columns
             assert conn.execute(text("SELECT name FROM debt_accounts WHERE id = 10")).scalar() == "Legacy Card"
+            assert conn.execute(text("SELECT account_last4 FROM debt_accounts WHERE id = 10")).scalar() is None
+            assert conn.execute(text("SELECT notes FROM debt_accounts WHERE id = 10")).scalar() is None
             assert conn.execute(text("SELECT name FROM asset_accounts WHERE id = 30")).scalar() == "Legacy Checking"
+            assert conn.execute(text("SELECT account_last4 FROM asset_accounts WHERE id = 30")).scalar() is None
+            assert conn.execute(text("SELECT notes FROM asset_accounts WHERE id = 30")).scalar() is None
             assert conn.execute(text("SELECT title FROM scheduled_cashflows WHERE id = 40")).scalar() == "Legacy Autopay"
             assert conn.execute(text("SELECT title FROM cashflow_ledger WHERE id = 50")).scalar() == "Legacy Paycheck"
             assert conn.execute(text("SELECT is_reversed FROM cashflow_ledger WHERE id = 50")).scalar() == 0
@@ -496,14 +504,14 @@ def test_idempotent_sqlite_migration_upgrades_legacy_database(tmp_path: Path) ->
             # New enum values and columns now work on the migrated DB
             conn.execute(
                 text(
-                    "INSERT INTO debt_accounts (user_id, name, category, balance, apr, min_payment, due_day, credit_limit, is_active, updated_at) "
-                    "VALUES (1, 'Home Mortgage', 'mortgage', 300000.00, 6.250, 1950.00, 1, NULL, 1, '2026-02-01 00:00:00')"
+                    "INSERT INTO debt_accounts (user_id, name, category, account_last4, notes, balance, apr, min_payment, due_day, credit_limit, is_active, updated_at) "
+                    "VALUES (1, 'Home Mortgage', 'mortgage', '0429', 'Fixed 30yr loan', 300000.00, 6.250, 1950.00, 1, NULL, 1, '2026-02-01 00:00:00')"
                 )
             )
             conn.execute(
                 text(
-                    "INSERT INTO asset_accounts (user_id, name, account_type, subtype, balance, updated_at) "
-                    "VALUES (1, 'Primary Home', 'property', 'primary_home', 425000.00, '2026-02-01 00:00:00')"
+                    "INSERT INTO asset_accounts (user_id, name, account_type, subtype, account_last4, notes, balance, updated_at) "
+                    "VALUES (1, 'Primary Home', 'property', 'primary_home', '8812', 'County parcel ref', 425000.00, '2026-02-01 00:00:00')"
                 )
             )
             conn.execute(
@@ -548,6 +556,127 @@ def test_idempotent_sqlite_migration_upgrades_legacy_database(tmp_path: Path) ->
             assert conn.execute(text("SELECT COUNT(*) FROM email_notification_logs")).scalar() == 0
     finally:
         legacy_engine.dispose()
+
+
+def test_idempotent_migration_adds_account_last4_and_notes_to_pre_gre23_db(
+    tmp_path: Path,
+) -> None:
+    """Pre-GRE-23 DBs (already having mortgage/property) must gain account_last4 & notes losslessly."""
+    db_path = tmp_path / "pre_gre23.db"
+    pre_engine = create_db_engine(str(db_path))
+    try:
+        with pre_engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE users (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        username VARCHAR(100) NOT NULL UNIQUE,
+                        email VARCHAR(255) NOT NULL UNIQUE,
+                        password_hash VARCHAR(255) NOT NULL,
+                        created_at DATETIME NOT NULL
+                    );
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE debt_accounts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        name VARCHAR(150) NOT NULL,
+                        category VARCHAR(32) NOT NULL CHECK (category IN ('credit_card', 'personal_loan', 'auto_loan', 'student_loan', 'line_of_credit', 'mortgage')),
+                        balance NUMERIC(12, 2) NOT NULL CHECK (balance >= 0),
+                        apr NUMERIC(6, 3) NOT NULL CHECK (apr >= 0),
+                        min_payment NUMERIC(12, 2) NOT NULL CHECK (min_payment >= 0),
+                        due_day INTEGER NOT NULL CHECK (due_day >= 1 AND due_day <= 31),
+                        credit_limit NUMERIC(12, 2) CHECK (credit_limit IS NULL OR credit_limit >= 0),
+                        is_active BOOLEAN NOT NULL,
+                        updated_at DATETIME NOT NULL
+                    );
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE asset_accounts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        name VARCHAR(150) NOT NULL,
+                        account_type VARCHAR(32) NOT NULL CHECK (account_type IN ('checking', 'savings', 'investment', 'property')),
+                        subtype VARCHAR(32) CHECK (subtype IS NULL OR subtype IN ('401k', 'ira', 'roth_ira', 'brokerage', 'primary_home', 'rental_property', 'real_estate')),
+                        balance NUMERIC(12, 2) NOT NULL,
+                        updated_at DATETIME NOT NULL
+                    );
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO users (id, username, email, password_hash, created_at) "
+                    "VALUES (1, 'pre23', 'pre23@example.com', 'hash', '2026-01-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO debt_accounts (id, user_id, name, category, balance, apr, min_payment, due_day, credit_limit, is_active, updated_at) "
+                    "VALUES (100, 1, 'Chase Sapphire', 'credit_card', 2400.00, 21.990, 75.00, 15, 10000.00, 1, '2026-01-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO asset_accounts (id, user_id, name, account_type, subtype, balance, updated_at) "
+                    "VALUES (200, 1, 'Main Checking', 'checking', NULL, 4200.00, '2026-01-01 00:00:00')"
+                )
+            )
+
+        init_db(pre_engine)
+        init_db(pre_engine)
+
+        inspector = inspect(pre_engine)
+        debt_cols = {col["name"] for col in inspector.get_columns("debt_accounts")}
+        asset_cols = {col["name"] for col in inspector.get_columns("asset_accounts")}
+        assert {"account_last4", "notes"}.issubset(debt_cols)
+        assert {"account_last4", "notes"}.issubset(asset_cols)
+
+        with pre_engine.begin() as conn:
+            debt_row = conn.execute(
+                text("SELECT name, balance, account_last4, notes FROM debt_accounts WHERE id = 100")
+            ).one()
+            assert debt_row[0] == "Chase Sapphire"
+            assert Decimal(str(debt_row[1])) == Decimal("2400.00")
+            assert debt_row[2] is None
+            assert debt_row[3] is None
+
+            asset_row = conn.execute(
+                text("SELECT name, balance, account_last4, notes FROM asset_accounts WHERE id = 200")
+            ).one()
+            assert asset_row[0] == "Main Checking"
+            assert Decimal(str(asset_row[1])) == Decimal("4200.00")
+            assert asset_row[2] is None
+            assert asset_row[3] is None
+
+            # Update migrated rows with last4 & notes and verify DB CHECK constraint rejects bad last4
+            conn.execute(
+                text(
+                    "UPDATE debt_accounts SET account_last4 = '0429', notes = 'Primary travel card' WHERE id = 100"
+                )
+            )
+            conn.execute(
+                text(
+                    "UPDATE asset_accounts SET account_last4 = '9012', notes = 'Joint household checking' WHERE id = 200"
+                )
+            )
+
+        with pytest.raises(IntegrityError):
+            with pre_engine.begin() as conn:
+                conn.execute(
+                    text("UPDATE debt_accounts SET account_last4 = '12ab' WHERE id = 100")
+                )
+    finally:
+        pre_engine.dispose()
 
 
 def test_openapi_file_matches_live_schema(client: TestClient) -> None:

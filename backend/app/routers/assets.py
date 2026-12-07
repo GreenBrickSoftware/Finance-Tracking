@@ -64,6 +64,8 @@ def create_asset(
         name=payload.name,
         account_type=payload.account_type.value,
         subtype=payload.subtype.value if payload.subtype is not None else None,
+        account_last4=payload.account_last4,
+        notes=payload.notes,
         balance=payload.balance,
         updated_at=utcnow(),
     )
@@ -130,6 +132,10 @@ def update_asset(
         asset.name = updates["name"]
     if "account_type" in updates:
         asset.account_type = new_type_str
+    if "account_last4" in updates:
+        asset.account_last4 = updates["account_last4"]
+    if "notes" in updates:
+        asset.notes = updates["notes"]
     if "balance" in updates:
         asset.balance = updates["balance"]
 
