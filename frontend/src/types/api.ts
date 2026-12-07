@@ -264,6 +264,7 @@ export interface CashflowExecuteResponse {
 }
 
 export interface UserDataExport {
+  schema_version?: number;
   exported_at: string;
   user: UserResponse;
   debt_accounts: DebtAccountResponse[];
@@ -271,7 +272,38 @@ export interface UserDataExport {
   asset_accounts: AssetAccountResponse[];
   scheduled_cashflows: ScheduledCashflowResponse[];
   cashflow_ledger: CashflowLedgerResponse[];
+  payoff_plans?: PayoffPlanResponse[];
   email_notification_settings?: EmailNotificationSettingsSummary | null;
+}
+
+export interface BackupRestoreCounts {
+  asset_accounts: number;
+  debt_accounts: number;
+  debt_payments: number;
+  scheduled_cashflows: number;
+  cashflow_ledger: number;
+  payoff_plans: number;
+  email_notification_settings: number;
+}
+
+export interface BackupRestoreRequest {
+  backup: Record<string, unknown>;
+  dry_run?: boolean;
+  confirm?: boolean;
+}
+
+export interface BackupRestoreResponse {
+  dry_run: boolean;
+  restored: boolean;
+  valid: boolean;
+  schema_version: number | null;
+  source_exported_at: string | null;
+  source_username: string | null;
+  counts: BackupRestoreCounts;
+  existing_counts: BackupRestoreCounts;
+  warnings: string[];
+  errors: string[];
+  detail: string;
 }
 
 // Analytics & Payoff Simulation (Milestone 2, 3, & Goal-Date Planner contract)

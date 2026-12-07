@@ -34,3 +34,12 @@ PRAGMA busy_timeout=5000;
 ## Cascading Deletion
 
 Deleting a `users` row cascades across all 8 child tables via both SQLite `ON DELETE CASCADE` (`PRAGMA foreign_keys=ON`) and SQLAlchemy ORM cascades, preserving complete isolation for all other users.
+
+## JSON Backup Export & Atomic Restore
+
+- **Export (`GET /api/users/export?format=json`)** produces a versioned `UserDataExport` document (`schema_version: 1`, `exported_at`, `user`) containing all user-owned financial data: `asset_accounts`, `debt_accounts`, `debt_payments`, `payoff_plans` (including parsed schedule/order snapshot), `scheduled_cashflows`, `cashflow_ledger`, and `email_notification_settings` (with `smtp_password_encrypted` redacted and replaced by `has_smtp_password: bool`).
+- **Restore (`POST /api/users/me/restore`)** accepts `{backup, dry_run, confirm}`:
+  - Validates structure, field types, enum constraints, ID uniqueness, and internal foreign-key consistency (`debt_payments.debt_account_id`, `scheduled_cashflows.*`, `cashflow_ledger.*` including `linked_payment_id` and self-referential `reversed_entry_id`) before writing any rows.
+  - Supports older JSON backups that omit `schema_version` or newer optional sections/fields (`payoff_plans`, `email_notification_settings`, `to_asset_account_id`, `linked_payment_id`, `is_reversed`, `reversed_entry_id`) using safe defaults.
+  - When `dry_run=true`, returns record counts, existing account counts, warnings, and validation errors without mutating the database.
+  - When `dry_run=false`, requires `confirm=true` and executes inside a single SQLite transaction: deletes existing records owned by `current_user.id`, inserts every backup record with newly generated primary keys, and remaps all internal foreign keys (plus `payoff_order[*].debt_account_id` in saved payoff plans) so cross-tenant primary keys never collide. Login credentials are never modified, and an existing encrypted SMTP password is preserved only when the restored `smtp_host` and `smtp_username` match.
