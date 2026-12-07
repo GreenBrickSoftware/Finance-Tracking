@@ -876,3 +876,130 @@ def test_plan_vs_actual_historical_analytics_statuses_and_series(client: TestCli
     assert post_plan["planned_remaining_balance"] == 0.0
     assert post_plan["planned_paid_to_date"] == plan["projected_total_paid"]
 
+
+def test_plan_vs_actual_excludes_charges_from_actual_paid_and_reconstructs_balances(
+    client: TestClient,
+) -> None:
+    """GRE-28: interest_charge/fee/adjustment are excluded from actual_paid while accurately reconstructing balances."""
+    _register(client, "pva_charges", "pva_charges@example.com")
+
+    card = client.post(
+        "/api/debts",
+        json={
+            "name": "Chase Freedom",
+            "category": "credit_card",
+            "balance": 1000.00,
+            "apr": 24.0,
+            "min_payment": 100.00,
+            "due_day": 15,
+        },
+    ).json()
+    debt_id = card["id"]
+
+    # Save plan starting 2026-09-01
+    saved = client.put(
+        "/api/analytics/payoff-plan",
+        json={
+            "strategy": "avalanche",
+            "extra_monthly_payment": 100.0,
+            "plan_start_date": "2026-09-01",
+        },
+    )
+    assert saved.status_code == 200
+
+    # Oct 2026: +$20 interest_charge, +$10 fee, -$200 payment with P/I split (P=$170, I=$30)
+    # Net balance delta in Oct = +20 + 10 - 170 = -140 -> end-of-Oct balance = $860
+    assert (
+        client.post(
+            f"/api/debts/{debt_id}/payments",
+            json={
+                "entry_type": "interest_charge",
+                "amount": 20.00,
+                "payment_date": "2026-10-01",
+                "note": "Oct interest",
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/api/debts/{debt_id}/payments",
+            json={
+                "entry_type": "fee",
+                "amount": 10.00,
+                "payment_date": "2026-10-02",
+                "note": "Oct fee",
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/api/debts/{debt_id}/payments",
+            json={
+                "entry_type": "payment",
+                "amount": 200.00,
+                "principal_amount": 170.00,
+                "interest_amount": 30.00,
+                "payment_date": "2026-10-15",
+                "note": "Oct payment",
+            },
+        ).status_code
+        == 201
+    )
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 860.00
+
+    # Nov 2026: +$15 interest_charge, -$25 adjustment (statement credit), -$150 unsplit payment
+    # Net balance delta in Nov = +15 - 25 - 150 = -160 -> end-of-Nov live balance = $700
+    assert (
+        client.post(
+            f"/api/debts/{debt_id}/payments",
+            json={
+                "entry_type": "interest_charge",
+                "amount": 15.00,
+                "payment_date": "2026-11-01",
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/api/debts/{debt_id}/payments",
+            json={
+                "entry_type": "adjustment",
+                "amount": -25.00,
+                "payment_date": "2026-11-05",
+                "note": "Statement credit",
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/api/debts/{debt_id}/payments",
+            json={
+                "entry_type": "payment",
+                "amount": 150.00,
+                "payment_date": "2026-11-15",
+            },
+        ).status_code
+        == 201
+    )
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 700.00
+
+    comp = client.get("/api/analytics/payoff-plan/comparison?as_of_date=2026-11-29")
+    assert comp.status_code == 200, comp.text
+    data = comp.json()
+
+    # Only the two payment entries ($200 + $150 = $350) count toward actual_paid_to_date!
+    assert data["actual_paid_to_date"] == 350.0
+    assert data["actual_remaining_balance"] == 700.0
+
+    by_month = {pt["month"]: pt for pt in data["series"]}
+    assert by_month["2026-09"]["actual_monthly_paid"] == 0.0
+    assert by_month["2026-09"]["actual_balance"] == 1000.0
+    assert by_month["2026-10"]["actual_monthly_paid"] == 200.0
+    assert by_month["2026-10"]["actual_balance"] == 860.0
+    assert by_month["2026-11"]["actual_monthly_paid"] == 150.0
+    assert by_month["2026-11"]["actual_balance"] == 700.0
+

@@ -82,6 +82,13 @@ class DebtCategory(StrEnum):
     mortgage = "mortgage"
 
 
+class DebtEntryType(StrEnum):
+    payment = "payment"
+    interest_charge = "interest_charge"
+    fee = "fee"
+    adjustment = "adjustment"
+
+
 class AssetAccountType(StrEnum):
     checking = "checking"
     savings = "savings"

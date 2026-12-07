@@ -4,8 +4,8 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from app.models import DebtAccount, DebtPayment, utcnow
-from app.schemas.common import quantize_money
-from app.schemas.debt import normalize_payment_breakdown
+from app.schemas.common import DebtEntryType, quantize_money
+from app.schemas.debt import validate_debt_entry_amount_and_breakdown
 
 ZERO = Decimal("0.00")
 
@@ -31,13 +31,34 @@ def payment_has_breakdown(
 
 
 def effective_balance_reduction(payment: DebtPayment) -> Decimal:
-    """Return the portion of a payment that reduces the parent debt account's balance."""
+    """Return the portion of a payment entry that reduces the parent debt account's balance."""
+    if payment.entry_type != DebtEntryType.payment.value:
+        return ZERO
     if payment_has_breakdown(
         payment.principal_amount,
         payment.interest_amount,
         payment.escrow_amount,
     ):
         return to_money(payment.principal_amount or ZERO)
+    return to_money(payment.amount)
+
+
+def _compute_balance_delta(
+    entry_type: str,
+    amount: Decimal,
+    principal_amount: Decimal | None,
+) -> Decimal:
+    """Compute signed debt balance change for an entry (negative reduces, positive increases)."""
+    if entry_type == DebtEntryType.payment.value:
+        reduction = principal_amount if principal_amount is not None else amount
+        return quantize_money(-reduction)
+    return quantize_money(amount)
+
+
+def effective_balance_delta(payment: DebtPayment) -> Decimal:
+    """Return the signed balance delta applied to the parent debt account by this entry."""
+    if payment.entry_type == DebtEntryType.payment.value:
+        return quantize_money(-effective_balance_reduction(payment))
     return to_money(payment.amount)
 
 
@@ -49,17 +70,24 @@ def apply_debt_payment(
     payment_date: date,
     note: str | None = None,
     *,
+    entry_type: DebtEntryType | str = DebtEntryType.payment,
     principal_amount: Decimal | None = None,
     interest_amount: Decimal | None = None,
     escrow_amount: Decimal | None = None,
 ) -> DebtPayment:
-    """Stage an atomic debt payment and balance deduction on the active session.
+    """Stage an atomic debt entry (payment, interest charge, fee, or adjustment) and balance update.
 
-    When a Principal/Interest/Escrow breakdown is provided, only ``principal_amount``
-    reduces ``debt.balance`` while the full ``amount`` is recorded on the payment.
+    - ``payment``: reduces ``debt.balance`` by ``principal_amount`` (when split) or ``amount``,
+      floored at ``0.00`` with automatic deactivation when balance reaches ``0.00``.
+    - ``interest_charge`` / ``fee`` / positive ``adjustment``: increases ``debt.balance`` by
+      ``amount`` and reactivates ``is_active = True`` when balance becomes ``> 0.00``.
+    - negative ``adjustment``: reduces ``debt.balance`` by ``abs(amount)`` without counting as a payment.
+
     Caller commits the session so multi-table operations stay in a single transaction.
     """
-    resolved_amount, resolved_p, resolved_i, resolved_e = normalize_payment_breakdown(
+    et = entry_type.value if isinstance(entry_type, DebtEntryType) else str(entry_type)
+    resolved_amount, resolved_p, resolved_i, resolved_e = validate_debt_entry_amount_and_breakdown(
+        et,
         to_money(amount) if amount is not None else None,
         to_money(principal_amount) if principal_amount is not None else None,
         to_money(interest_amount) if interest_amount is not None else None,
@@ -68,18 +96,21 @@ def apply_debt_payment(
     )
     assert resolved_amount is not None
 
-    balance_reduction = resolved_p if resolved_p is not None else resolved_amount
+    balance_delta = _compute_balance_delta(et, resolved_amount, resolved_p)
     current_balance = to_money(debt.balance)
-    new_balance = max(ZERO, quantize_money(current_balance - balance_reduction))
+    new_balance = max(ZERO, quantize_money(current_balance + balance_delta))
 
     debt.balance = new_balance
     if new_balance == ZERO:
         debt.is_active = False
+    elif balance_delta > ZERO and new_balance > ZERO:
+        debt.is_active = True
     debt.updated_at = utcnow()
 
     payment = DebtPayment(
         debt_account_id=debt.id,
         user_id=user_id,
+        entry_type=et,
         amount=resolved_amount,
         principal_amount=resolved_p,
         interest_amount=resolved_i,
@@ -97,6 +128,7 @@ def update_debt_payment(
     debt: DebtAccount,
     payment: DebtPayment,
     *,
+    new_entry_type: DebtEntryType | str | None = None,
     new_amount: Decimal | None = None,
     update_principal: bool = False,
     new_principal_amount: Decimal | None = None,
@@ -108,17 +140,38 @@ def update_debt_payment(
     update_note: bool = False,
     new_note: str | None = None,
 ) -> DebtPayment:
-    """Stage an atomic payment update and accurately recalculate debt balance & is_active."""
-    old_reduction = effective_balance_reduction(payment)
+    """Stage an atomic debt entry update and accurately recalculate debt balance & is_active."""
+    old_delta = effective_balance_delta(payment)
     old_has_breakdown = payment_has_breakdown(
         payment.principal_amount,
         payment.interest_amount,
         payment.escrow_amount,
     )
+    target_entry_type = (
+        new_entry_type.value
+        if isinstance(new_entry_type, DebtEntryType)
+        else (str(new_entry_type) if new_entry_type is not None else payment.entry_type)
+    )
     any_breakdown_updated = update_principal or update_interest or update_escrow
     target_amount = to_money(new_amount) if new_amount is not None else to_money(payment.amount)
 
-    if any_breakdown_updated:
+    if target_entry_type != DebtEntryType.payment.value:
+        cand_p = (
+            to_money(new_principal_amount)
+            if (update_principal and new_principal_amount is not None)
+            else None
+        )
+        cand_i = (
+            to_money(new_interest_amount)
+            if (update_interest and new_interest_amount is not None)
+            else None
+        )
+        cand_e = (
+            to_money(new_escrow_amount)
+            if (update_escrow and new_escrow_amount is not None)
+            else None
+        )
+    elif any_breakdown_updated:
         cand_p = (
             to_money(new_principal_amount)
             if (update_principal and new_principal_amount is not None)
@@ -143,7 +196,8 @@ def update_debt_payment(
         cand_i = None
         cand_e = None
 
-    resolved_amount, resolved_p, resolved_i, resolved_e = normalize_payment_breakdown(
+    resolved_amount, resolved_p, resolved_i, resolved_e = validate_debt_entry_amount_and_breakdown(
+        target_entry_type,
         target_amount,
         to_money(cand_p) if cand_p is not None else None,
         to_money(cand_i) if cand_i is not None else None,
@@ -152,12 +206,12 @@ def update_debt_payment(
     )
     assert resolved_amount is not None
 
-    new_reduction = resolved_p if resolved_p is not None else resolved_amount
-    delta = quantize_money(new_reduction - old_reduction)
+    new_delta = _compute_balance_delta(target_entry_type, resolved_amount, resolved_p)
+    net_change = quantize_money(new_delta - old_delta)
 
-    if delta != ZERO:
+    if net_change != ZERO:
         current_balance = to_money(debt.balance)
-        new_balance = max(ZERO, quantize_money(current_balance - delta))
+        new_balance = max(ZERO, quantize_money(current_balance + net_change))
         debt.balance = new_balance
         if new_balance == ZERO:
             debt.is_active = False
@@ -166,6 +220,7 @@ def update_debt_payment(
         debt.updated_at = utcnow()
         db.add(debt)
 
+    payment.entry_type = target_entry_type
     payment.amount = resolved_amount
     payment.principal_amount = resolved_p
     payment.interest_amount = resolved_i
@@ -186,13 +241,15 @@ def delete_debt_payment(
     debt: DebtAccount,
     payment: DebtPayment,
 ) -> None:
-    """Stage an atomic payment deletion and restore its balance reduction to the debt account."""
+    """Stage an atomic debt entry deletion and reverse its balance impact on the debt account."""
     current_balance = to_money(debt.balance)
-    restored_amount = effective_balance_reduction(payment)
-    new_balance = quantize_money(current_balance + restored_amount)
+    old_delta = effective_balance_delta(payment)
+    new_balance = max(ZERO, quantize_money(current_balance - old_delta))
 
     debt.balance = new_balance
-    if current_balance == ZERO and new_balance > ZERO:
+    if new_balance == ZERO:
+        debt.is_active = False
+    elif current_balance == ZERO and new_balance > ZERO:
         debt.is_active = True
     debt.updated_at = utcnow()
 

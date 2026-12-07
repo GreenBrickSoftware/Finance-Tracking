@@ -77,6 +77,8 @@ def _table_needs_migration(
             "principal_amount" not in existing_columns
             or "interest_amount" not in existing_columns
             or "escrow_amount" not in existing_columns
+            or "entry_type" not in existing_columns
+            or "'interest_charge'" not in create_sql
         )
     if table_name == "asset_accounts":
         return (

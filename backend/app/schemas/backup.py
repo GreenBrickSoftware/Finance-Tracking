@@ -10,7 +10,7 @@ from app.schemas.analytics import (
     PlanStrategy,
 )
 from app.schemas.cashflow import validate_asset_subtype
-from app.schemas.debt import normalize_payment_breakdown
+from app.schemas.debt import validate_debt_entry_amount_and_breakdown
 from app.schemas.common import (
     ACCOUNT_LAST4_PATTERN,
     ACCOUNT_NOTES_MAX_LENGTH,
@@ -20,6 +20,7 @@ from app.schemas.common import (
     CashflowFrequency,
     CashflowType,
     DebtCategory,
+    DebtEntryType,
     MoneyDecimal,
     normalize_account_last4,
     normalize_account_notes,
@@ -126,7 +127,8 @@ class BackupDebtPaymentItem(BaseModel):
     id: int | None = None
     debt_account_id: int
     user_id: int | None = None
-    amount: MoneyDecimal = Field(..., gt=Decimal("0.00"))
+    entry_type: DebtEntryType = DebtEntryType.payment
+    amount: MoneyDecimal
     principal_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     interest_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
     escrow_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
@@ -136,13 +138,16 @@ class BackupDebtPaymentItem(BaseModel):
 
     @model_validator(mode="after")
     def validate_breakdown(self) -> "BackupDebtPaymentItem":
-        _, p, i, e = normalize_payment_breakdown(
+        resolved_amt, p, i, e = validate_debt_entry_amount_and_breakdown(
+            self.entry_type,
             self.amount,
             self.principal_amount,
             self.interest_amount,
             self.escrow_amount,
             require_amount_if_no_breakdown=True,
         )
+        assert resolved_amt is not None
+        self.amount = resolved_amt
         self.principal_amount = p
         self.interest_amount = i
         self.escrow_amount = e

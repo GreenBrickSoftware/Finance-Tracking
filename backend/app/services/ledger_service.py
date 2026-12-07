@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import AssetAccount, CashflowLedger, DebtAccount, DebtPayment, utcnow
-from app.schemas.common import CashflowType, quantize_money
+from app.schemas.common import CashflowType, DebtEntryType, quantize_money
 from app.services.debt_service import (
     apply_debt_payment,
     delete_debt_payment,
@@ -68,6 +68,7 @@ def find_linked_debt_payment(
             .where(
                 DebtPayment.user_id == user_id,
                 DebtPayment.debt_account_id == debt.id,
+                DebtPayment.entry_type == DebtEntryType.payment.value,
                 DebtPayment.amount == to_money(entry.amount),
                 DebtPayment.payment_date == entry.posted_date,
             )
