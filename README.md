@@ -22,6 +22,7 @@ A self-hosted, privacy-first personal finance web application for tracking debt 
 - **Goal-Date Debt Payoff Planner & Plan-vs-Actual Analytics**: Dedicated **Payoff Plan** workspace comparing **Avalanche** (highest APR first) vs. **Snowball** (lowest balance first) payoff strategies, solving for the monthly payment required to hit a target debt-free date, saving an active plan snapshot, and comparing actual payment progress against the saved plan over time.
 - **Banking & Split Cashflow Scheduling**: Manage checking, savings, investment, and property accounts alongside a split schedule manager separating **Deposits / Expenses** (income & bills) from **Transfers** (account-to-account transfers and transfers directly toward debt/mortgage accounts) across `one_time`, `weekly`, `bi_weekly`, `semi_monthly`, `monthly`, `quarterly`, and `annually` schedules.
 - **Confirm-Before-Post Modal & Ledger Lifecycle**: Review and adjust the title, amount, posted date, or source/destination accounts in a confirmation modal before posting a scheduled transaction (automatically advancing its next scheduled date). Recorded ledger entries support **Edit**, **Reverse** (audit-safe offsetting entry), and **Delete**, with automatic asset balance and linked debt payment reconciliation.
+- **Per-Account Email Notifications & SMTP Relay**: Configure an isolated SMTP relay (`STARTTLS`, `SSL/TLS`, or unencrypted local relay) per user account with Fernet-encrypted credentials at rest. Receive deduplicated email digests for upcoming scheduled cashflows & debt due dates (configurable 1/3/7-day horizons), projected low-balance warnings (configurable 7/14/21/30-day horizons and dollar threshold), and missed/overdue recorded items—complete with test-email delivery, dry-run preview, and delivery history logs in **Settings**.
 - **Security & Account Controls**: Multi-user support with strict per-user tenant isolation, Argon2id password hashing, signed HTTP-only JWT session cookies, configurable registration gating (`ALLOW_REGISTRATION`), sliding-window login rate limiting, password rotation, JSON/CSV export, and cascading account deletion.
 
 ## Quick Start (Docker Compose)
@@ -65,6 +66,9 @@ A self-hosted, privacy-first personal finance web application for tracking debt 
    | `COOKIE_NAME` | `finance_session` | Name of the HTTP-only session cookie. |
    | `LOGIN_RATE_LIMIT_ATTEMPTS` | `10` | Maximum failed/attempted logins per IP per rate-limit window. |
    | `LOGIN_RATE_LIMIT_WINDOW_SECONDS` | `60` | Sliding window duration (seconds) for login brute-force protection. |
+   | `EMAIL_SCHEDULER_ENABLED` | `true` | Enables the background asyncio scheduler that evaluates per-user SMTP alert rules. |
+   | `EMAIL_SCHEDULER_INTERVAL_MINUTES` | `60` | Interval (in minutes) between background email notification evaluation passes. |
+   | `SMTP_TIMEOUT_SECONDS` | `15` | Socket timeout (in seconds) enforced on outbound SMTP relay connections. |
 
 3. **Build and start the container**
 

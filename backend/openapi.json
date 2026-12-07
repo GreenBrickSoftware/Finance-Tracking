@@ -2258,6 +2258,170 @@
         }
       }
     },
+    "/api/notifications/settings": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Get Notification Settings",
+        "description": "Return the authenticated user's SMTP & notification preferences plus recent delivery logs.",
+        "operationId": "get_notification_settings_api_notifications_settings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailNotificationSettingsResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Upsert Notification Settings",
+        "description": "Save or update the authenticated user's SMTP relay and alert preferences.",
+        "operationId": "upsert_notification_settings_api_notifications_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailNotificationSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailNotificationSettingsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Reset Notification Settings",
+        "description": "Remove/reset the authenticated user's SMTP relay configuration.",
+        "operationId": "reset_notification_settings_api_notifications_settings_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/test": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Send Test Notification Email",
+        "description": "Send a test email using saved SMTP settings (or optional unsaved overrides) and log the outcome.",
+        "operationId": "send_test_notification_email_api_notifications_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailNotificationTestRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailNotificationTestResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/run-now": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Run Notifications Now",
+        "description": "Evaluate alerts for the current user; dry_run=true previews without sending.",
+        "operationId": "run_notifications_now_api_notifications_run_now_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailNotificationRunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailNotificationRunResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -3686,6 +3850,606 @@
         ],
         "title": "DebtSummaryResponse"
       },
+      "EmailNotificationLogResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "notification_type": {
+            "$ref": "#/components/schemas/NotificationType"
+          },
+          "dedupe_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dedupe Key"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "recipient": {
+            "type": "string",
+            "title": "Recipient"
+          },
+          "status": {
+            "$ref": "#/components/schemas/NotificationDeliveryStatus"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sent At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "notification_type",
+          "subject",
+          "recipient",
+          "status",
+          "sent_at"
+        ],
+        "title": "EmailNotificationLogResponse"
+      },
+      "EmailNotificationRunRequest": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false
+          },
+          "as_of_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          }
+        },
+        "type": "object",
+        "title": "EmailNotificationRunRequest"
+      },
+      "EmailNotificationRunResponse": {
+        "properties": {
+          "as_of_date": {
+            "type": "string",
+            "format": "date",
+            "title": "As Of Date"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "recipient": {
+            "type": "string",
+            "title": "Recipient"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "notification_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NotificationType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "upcoming_items": {
+            "items": {
+              "$ref": "#/components/schemas/UpcomingAlertItem"
+            },
+            "type": "array",
+            "title": "Upcoming Items"
+          },
+          "low_balance_alerts": {
+            "items": {
+              "$ref": "#/components/schemas/LowBalanceAlertItem"
+            },
+            "type": "array",
+            "title": "Low Balance Alerts"
+          },
+          "missed_items": {
+            "items": {
+              "$ref": "#/components/schemas/MissedAlertItem"
+            },
+            "type": "array",
+            "title": "Missed Items"
+          },
+          "total_alerts": {
+            "type": "integer",
+            "title": "Total Alerts",
+            "default": 0
+          },
+          "would_send": {
+            "type": "boolean",
+            "title": "Would Send",
+            "default": false
+          },
+          "sent": {
+            "type": "boolean",
+            "title": "Sent",
+            "default": false
+          },
+          "skipped_as_duplicate": {
+            "type": "boolean",
+            "title": "Skipped As Duplicate",
+            "default": false
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "log": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailNotificationLogResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of_date",
+          "dry_run",
+          "recipient",
+          "detail"
+        ],
+        "title": "EmailNotificationRunResponse"
+      },
+      "EmailNotificationSettingsResponse": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "smtp_host": {
+            "type": "string",
+            "title": "Smtp Host",
+            "default": ""
+          },
+          "smtp_port": {
+            "type": "integer",
+            "title": "Smtp Port",
+            "default": 587
+          },
+          "smtp_security": {
+            "$ref": "#/components/schemas/SmtpSecurity",
+            "default": "starttls"
+          },
+          "smtp_username": {
+            "type": "string",
+            "title": "Smtp Username",
+            "default": ""
+          },
+          "has_smtp_password": {
+            "type": "boolean",
+            "title": "Has Smtp Password",
+            "default": false
+          },
+          "from_email": {
+            "type": "string",
+            "title": "From Email",
+            "default": ""
+          },
+          "from_name": {
+            "type": "string",
+            "title": "From Name",
+            "default": "Debt & Cashflow Tracker"
+          },
+          "to_email": {
+            "type": "string",
+            "title": "To Email",
+            "default": ""
+          },
+          "effective_to_email": {
+            "type": "string",
+            "title": "Effective To Email",
+            "default": ""
+          },
+          "upcoming_enabled": {
+            "type": "boolean",
+            "title": "Upcoming Enabled",
+            "default": true
+          },
+          "upcoming_days": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Upcoming Days"
+          },
+          "low_balance_enabled": {
+            "type": "boolean",
+            "title": "Low Balance Enabled",
+            "default": true
+          },
+          "low_balance_days": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Low Balance Days"
+          },
+          "low_balance_threshold": {
+            "type": "number",
+            "title": "Low Balance Threshold",
+            "default": 0.0
+          },
+          "missed_items_enabled": {
+            "type": "boolean",
+            "title": "Missed Items Enabled",
+            "default": true
+          },
+          "digest_hour_utc": {
+            "type": "integer",
+            "title": "Digest Hour Utc",
+            "default": 13
+          },
+          "last_evaluated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Evaluated At"
+          },
+          "last_sent_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sent At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured",
+            "default": false
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "recent_logs": {
+            "items": {
+              "$ref": "#/components/schemas/EmailNotificationLogResponse"
+            },
+            "type": "array",
+            "title": "Recent Logs"
+          }
+        },
+        "type": "object",
+        "title": "EmailNotificationSettingsResponse"
+      },
+      "EmailNotificationSettingsUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "smtp_host": {
+            "type": "string",
+            "maxLength": 255,
+            "title": "Smtp Host",
+            "default": ""
+          },
+          "smtp_port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Smtp Port",
+            "default": 587
+          },
+          "smtp_security": {
+            "$ref": "#/components/schemas/SmtpSecurity",
+            "default": "starttls"
+          },
+          "smtp_username": {
+            "type": "string",
+            "maxLength": 255,
+            "title": "Smtp Username",
+            "default": ""
+          },
+          "smtp_password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Smtp Password"
+          },
+          "clear_smtp_password": {
+            "type": "boolean",
+            "title": "Clear Smtp Password",
+            "default": false
+          },
+          "from_email": {
+            "type": "string",
+            "maxLength": 255,
+            "title": "From Email",
+            "default": ""
+          },
+          "from_name": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "From Name",
+            "default": "Debt & Cashflow Tracker"
+          },
+          "to_email": {
+            "type": "string",
+            "maxLength": 255,
+            "title": "To Email",
+            "default": ""
+          },
+          "upcoming_enabled": {
+            "type": "boolean",
+            "title": "Upcoming Enabled",
+            "default": true
+          },
+          "upcoming_days": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Upcoming Days"
+          },
+          "low_balance_enabled": {
+            "type": "boolean",
+            "title": "Low Balance Enabled",
+            "default": true
+          },
+          "low_balance_days": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Low Balance Days"
+          },
+          "low_balance_threshold": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 999999999.99,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Low Balance Threshold",
+            "default": "0.00"
+          },
+          "missed_items_enabled": {
+            "type": "boolean",
+            "title": "Missed Items Enabled",
+            "default": true
+          },
+          "digest_hour_utc": {
+            "type": "integer",
+            "maximum": 23.0,
+            "minimum": 0.0,
+            "title": "Digest Hour Utc",
+            "default": 13
+          }
+        },
+        "type": "object",
+        "title": "EmailNotificationSettingsUpdate"
+      },
+      "EmailNotificationTestRequest": {
+        "properties": {
+          "smtp_host": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Smtp Host"
+          },
+          "smtp_port": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 65535.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Smtp Port"
+          },
+          "smtp_security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SmtpSecurity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "smtp_username": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Smtp Username"
+          },
+          "smtp_password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Smtp Password"
+          },
+          "from_email": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Email"
+          },
+          "from_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Name"
+          },
+          "to_email": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Email"
+          }
+        },
+        "type": "object",
+        "title": "EmailNotificationTestRequest"
+      },
+      "EmailNotificationTestResponse": {
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "title": "Success"
+          },
+          "recipient": {
+            "type": "string",
+            "title": "Recipient"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "log": {
+            "$ref": "#/components/schemas/EmailNotificationLogResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "success",
+          "recipient",
+          "subject",
+          "detail",
+          "log"
+        ],
+        "title": "EmailNotificationTestResponse"
+      },
       "GoalDateSolution": {
         "properties": {
           "strategy": {
@@ -3798,6 +4562,53 @@
         "type": "object",
         "title": "HealthResponse"
       },
+      "LowBalanceAlertItem": {
+        "properties": {
+          "horizon_days": {
+            "type": "integer",
+            "title": "Horizon Days"
+          },
+          "first_breach_date": {
+            "type": "string",
+            "format": "date",
+            "title": "First Breach Date"
+          },
+          "lowest_balance": {
+            "type": "number",
+            "title": "Lowest Balance"
+          },
+          "lowest_balance_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Lowest Balance Date"
+          },
+          "threshold": {
+            "type": "number",
+            "title": "Threshold"
+          },
+          "trigger_events": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Trigger Events"
+          },
+          "dedupe_key": {
+            "type": "string",
+            "title": "Dedupe Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "horizon_days",
+          "first_breach_date",
+          "lowest_balance",
+          "lowest_balance_date",
+          "threshold",
+          "dedupe_key"
+        ],
+        "title": "LowBalanceAlertItem"
+      },
       "MessageResponse": {
         "properties": {
           "detail": {
@@ -3810,6 +4621,77 @@
           "detail"
         ],
         "title": "MessageResponse"
+      },
+      "MissedAlertItem": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "scheduled_cashflow",
+              "debt_due_date"
+            ],
+            "title": "Source"
+          },
+          "item_id": {
+            "type": "integer",
+            "title": "Item Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Due Date"
+          },
+          "days_overdue": {
+            "type": "integer",
+            "title": "Days Overdue"
+          },
+          "amount": {
+            "type": "number",
+            "title": "Amount"
+          },
+          "flow_type": {
+            "$ref": "#/components/schemas/CashflowType"
+          },
+          "dedupe_key": {
+            "type": "string",
+            "title": "Dedupe Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "item_id",
+          "title",
+          "due_date",
+          "days_overdue",
+          "amount",
+          "flow_type",
+          "dedupe_key"
+        ],
+        "title": "MissedAlertItem"
+      },
+      "NotificationDeliveryStatus": {
+        "type": "string",
+        "enum": [
+          "sent",
+          "failed"
+        ],
+        "title": "NotificationDeliveryStatus"
+      },
+      "NotificationType": {
+        "type": "string",
+        "enum": [
+          "test",
+          "digest",
+          "upcoming",
+          "low_balance",
+          "missed"
+        ],
+        "title": "NotificationType"
       },
       "PasswordChangeRequest": {
         "properties": {
@@ -4894,6 +5776,72 @@
         "type": "object",
         "title": "ScheduledCashflowUpdate"
       },
+      "SmtpSecurity": {
+        "type": "string",
+        "enum": [
+          "starttls",
+          "ssl",
+          "none"
+        ],
+        "title": "SmtpSecurity"
+      },
+      "UpcomingAlertItem": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "scheduled_cashflow",
+              "debt_due_date"
+            ],
+            "title": "Source"
+          },
+          "item_id": {
+            "type": "integer",
+            "title": "Item Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Due Date"
+          },
+          "days_until": {
+            "type": "integer",
+            "title": "Days Until"
+          },
+          "horizon_days": {
+            "type": "integer",
+            "title": "Horizon Days"
+          },
+          "amount": {
+            "type": "number",
+            "title": "Amount"
+          },
+          "flow_type": {
+            "$ref": "#/components/schemas/CashflowType"
+          },
+          "dedupe_key": {
+            "type": "string",
+            "title": "Dedupe Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "item_id",
+          "title",
+          "due_date",
+          "days_until",
+          "horizon_days",
+          "amount",
+          "flow_type",
+          "dedupe_key"
+        ],
+        "title": "UpcomingAlertItem"
+      },
       "UserLoginRequest": {
         "properties": {
           "username": {
@@ -5016,6 +5964,138 @@
         ],
         "title": "ValidationError"
       },
+      "EmailNotificationSettingsSummary": {
+        "properties": {
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "smtp_host": {
+            "default": "",
+            "title": "Smtp Host",
+            "type": "string"
+          },
+          "smtp_port": {
+            "default": 587,
+            "title": "Smtp Port",
+            "type": "integer"
+          },
+          "smtp_security": {
+            "$ref": "#/components/schemas/SmtpSecurity",
+            "default": "starttls"
+          },
+          "smtp_username": {
+            "default": "",
+            "title": "Smtp Username",
+            "type": "string"
+          },
+          "has_smtp_password": {
+            "default": false,
+            "title": "Has Smtp Password",
+            "type": "boolean"
+          },
+          "from_email": {
+            "default": "",
+            "title": "From Email",
+            "type": "string"
+          },
+          "from_name": {
+            "default": "Debt & Cashflow Tracker",
+            "title": "From Name",
+            "type": "string"
+          },
+          "to_email": {
+            "default": "",
+            "title": "To Email",
+            "type": "string"
+          },
+          "effective_to_email": {
+            "default": "",
+            "title": "Effective To Email",
+            "type": "string"
+          },
+          "upcoming_enabled": {
+            "default": true,
+            "title": "Upcoming Enabled",
+            "type": "boolean"
+          },
+          "upcoming_days": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Upcoming Days",
+            "type": "array"
+          },
+          "low_balance_enabled": {
+            "default": true,
+            "title": "Low Balance Enabled",
+            "type": "boolean"
+          },
+          "low_balance_days": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Low Balance Days",
+            "type": "array"
+          },
+          "low_balance_threshold": {
+            "default": 0.0,
+            "title": "Low Balance Threshold",
+            "type": "number"
+          },
+          "missed_items_enabled": {
+            "default": true,
+            "title": "Missed Items Enabled",
+            "type": "boolean"
+          },
+          "digest_hour_utc": {
+            "default": 13,
+            "title": "Digest Hour Utc",
+            "type": "integer"
+          },
+          "last_evaluated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Evaluated At"
+          },
+          "last_sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Sent At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Error"
+          }
+        },
+        "title": "EmailNotificationSettingsSummary",
+        "type": "object"
+      },
       "UserDataExport": {
         "properties": {
           "exported_at": {
@@ -5060,6 +6140,17 @@
             },
             "title": "Cashflow Ledger",
             "type": "array"
+          },
+          "email_notification_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailNotificationSettingsSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [

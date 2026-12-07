@@ -95,6 +95,42 @@ EXPECTED_TABLES = {
         "created_at",
         "updated_at",
     },
+    "email_notification_settings": {
+        "id",
+        "user_id",
+        "enabled",
+        "smtp_host",
+        "smtp_port",
+        "smtp_security",
+        "smtp_username",
+        "smtp_password_encrypted",
+        "from_email",
+        "from_name",
+        "to_email",
+        "upcoming_enabled",
+        "upcoming_days",
+        "low_balance_enabled",
+        "low_balance_days",
+        "low_balance_threshold",
+        "missed_items_enabled",
+        "digest_hour_utc",
+        "last_evaluated_at",
+        "last_sent_at",
+        "last_error",
+        "created_at",
+        "updated_at",
+    },
+    "email_notification_logs": {
+        "id",
+        "user_id",
+        "notification_type",
+        "dedupe_key",
+        "subject",
+        "recipient",
+        "status",
+        "error_message",
+        "sent_at",
+    },
 }
 
 
@@ -488,6 +524,18 @@ def test_idempotent_sqlite_migration_upgrades_legacy_database(tmp_path: Path) ->
                     "VALUES (1, 30, 32, NULL, NULL, 'Savings Transfer', 'transfer', 250.00, '2026-02-01')"
                 )
             )
+            conn.execute(
+                text(
+                    "INSERT INTO email_notification_settings (user_id, enabled, smtp_host, smtp_port, smtp_security, smtp_username, from_email, from_name, to_email, upcoming_enabled, upcoming_days, low_balance_enabled, low_balance_days, low_balance_threshold, missed_items_enabled, digest_hour_utc, created_at, updated_at) "
+                    "VALUES (1, 1, 'smtp.example.com', 587, 'starttls', 'u', 'alerts@example.com', 'Tracker', '', 1, '[1, 3, 7]', 1, '[7, 14, 21, 30]', 100.00, 1, 13, '2026-02-01 00:00:00', '2026-02-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO email_notification_logs (user_id, notification_type, dedupe_key, subject, recipient, status, error_message, sent_at) "
+                    "VALUES (1, 'test', NULL, 'Test', 'legacy@example.com', 'sent', NULL, '2026-02-01 00:00:00')"
+                )
+            )
 
             # Verify foreign key cascade still works after table rebuilds
             conn.execute(text("DELETE FROM users WHERE id = 1"))
@@ -496,6 +544,8 @@ def test_idempotent_sqlite_migration_upgrades_legacy_database(tmp_path: Path) ->
             assert conn.execute(text("SELECT COUNT(*) FROM asset_accounts")).scalar() == 0
             assert conn.execute(text("SELECT COUNT(*) FROM scheduled_cashflows")).scalar() == 0
             assert conn.execute(text("SELECT COUNT(*) FROM cashflow_ledger")).scalar() == 0
+            assert conn.execute(text("SELECT COUNT(*) FROM email_notification_settings")).scalar() == 0
+            assert conn.execute(text("SELECT COUNT(*) FROM email_notification_logs")).scalar() == 0
     finally:
         legacy_engine.dispose()
 
@@ -546,5 +596,16 @@ def test_openapi_file_matches_live_schema(client: TestClient) -> None:
         "PayoffPlanComparisonResponse",
         "CashflowForecastResponse",
         "DashboardSummaryResponse",
+        "EmailNotificationLogResponse",
+        "EmailNotificationSettingsSummary",
+        "EmailNotificationSettingsResponse",
+        "EmailNotificationSettingsUpdate",
+        "EmailNotificationTestRequest",
+        "EmailNotificationTestResponse",
+        "UpcomingAlertItem",
+        "LowBalanceAlertItem",
+        "MissedAlertItem",
+        "EmailNotificationRunRequest",
+        "EmailNotificationRunResponse",
     }
     assert required_contract_schemas.issubset(set(component_schemas.keys()))

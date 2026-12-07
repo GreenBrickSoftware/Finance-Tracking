@@ -22,9 +22,11 @@ from app.models import (
     CashflowLedger,
     DebtAccount,
     DebtPayment,
+    EmailNotificationSettings,
     ScheduledCashflow,
     User,
 )
+from app.services.notification_service import settings_model_to_summary
 from app.schemas import (
     AssetAccountResponse,
     CashflowLedgerResponse,
@@ -138,6 +140,9 @@ def export_user_data(
             .order_by(CashflowLedger.id)
         )
     )
+    notification_settings = db.scalar(
+        select(EmailNotificationSettings).where(EmailNotificationSettings.user_id == uid)
+    )
 
     if format == "json":
         export_payload = UserDataExport(
@@ -152,6 +157,11 @@ def export_user_data(
             cashflow_ledger=[
                 CashflowLedgerResponse.model_validate(entry) for entry in cashflow_ledger
             ],
+            email_notification_settings=(
+                settings_model_to_summary(current_user, notification_settings)
+                if notification_settings is not None
+                else None
+            ),
         )
         return Response(
             content=export_payload.model_dump_json(indent=2),

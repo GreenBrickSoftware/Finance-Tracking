@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
+import { EmailNotificationsSection } from "../components/EmailNotificationsSection";
 import type { UserResponse } from "../types/api";
 import { formatDate } from "../utils/format";
 
@@ -101,7 +102,8 @@ export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
           Account Settings
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Manage your password, export your manual ledger, or permanently delete your account.
+          Manage your password, SMTP email alerts, export your manual ledger, or permanently delete
+          your account.
         </p>
       </div>
 
@@ -146,6 +148,9 @@ export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
           </div>
         </dl>
       </section>
+
+      {/* Email Notifications & SMTP Relay */}
+      <EmailNotificationsSection user={user} />
 
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Change Password */}
@@ -334,8 +339,8 @@ export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
               </h2>
               <p className="mt-1 text-sm text-rose-700 dark:text-rose-300/90">
                 Permanently deletes your user profile and cascade-deletes all debt accounts, payment
-                history, asset accounts, scheduled cashflows, and cashflow ledger entries. This
-                action cannot be undone.
+                history, asset accounts, scheduled cashflows, cashflow ledger entries, and email
+                notification settings. This action cannot be undone.
               </p>
             </div>
           </div>

@@ -88,6 +88,43 @@ def _table_needs_migration(
             or "is_reversed" not in existing_columns
             or "reversed_entry_id" not in existing_columns
         )
+    if table_name == "email_notification_settings":
+        required = {
+            "enabled",
+            "smtp_host",
+            "smtp_port",
+            "smtp_security",
+            "smtp_username",
+            "smtp_password_encrypted",
+            "from_email",
+            "from_name",
+            "to_email",
+            "upcoming_enabled",
+            "upcoming_days",
+            "low_balance_enabled",
+            "low_balance_days",
+            "low_balance_threshold",
+            "missed_items_enabled",
+            "digest_hour_utc",
+            "last_evaluated_at",
+            "last_sent_at",
+            "last_error",
+            "created_at",
+            "updated_at",
+        }
+        return not required.issubset(existing_columns)
+    if table_name == "email_notification_logs":
+        required = {
+            "user_id",
+            "notification_type",
+            "dedupe_key",
+            "subject",
+            "recipient",
+            "status",
+            "error_message",
+            "sent_at",
+        }
+        return not required.issubset(existing_columns)
     return False
 
 
@@ -101,6 +138,8 @@ def _migrate_sqlite_schema_if_needed(active_engine: Engine) -> None:
         "asset_accounts",
         "scheduled_cashflows",
         "cashflow_ledger",
+        "email_notification_settings",
+        "email_notification_logs",
     )
 
     with active_engine.connect() as conn:

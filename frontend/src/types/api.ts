@@ -271,6 +271,7 @@ export interface UserDataExport {
   asset_accounts: AssetAccountResponse[];
   scheduled_cashflows: ScheduledCashflowResponse[];
   cashflow_ledger: CashflowLedgerResponse[];
+  email_notification_settings?: EmailNotificationSettingsSummary | null;
 }
 
 // Analytics & Payoff Simulation (Milestone 2, 3, & Goal-Date Planner contract)
@@ -495,4 +496,146 @@ export interface DashboardSummaryResponse {
   upcoming_14d_obligations_amount?: number;
   estimated_debt_free_date: string | null;
   upcoming_obligations?: UpcomingObligationItem[];
+}
+
+// Email Notifications & SMTP Relay (GRE-22)
+export type SmtpSecurity = "starttls" | "ssl" | "none";
+
+export type NotificationType = "test" | "digest" | "upcoming" | "low_balance" | "missed";
+
+export type NotificationDeliveryStatus = "sent" | "failed";
+
+export interface EmailNotificationLogResponse {
+  id: number;
+  notification_type: NotificationType;
+  dedupe_key: string | null;
+  subject: string;
+  recipient: string;
+  status: NotificationDeliveryStatus;
+  error_message: string | null;
+  sent_at: string;
+}
+
+export interface EmailNotificationSettingsSummary {
+  enabled: boolean;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_security: SmtpSecurity;
+  smtp_username: string;
+  has_smtp_password: boolean;
+  from_email: string;
+  from_name: string;
+  to_email: string;
+  effective_to_email: string;
+  upcoming_enabled: boolean;
+  upcoming_days: number[];
+  low_balance_enabled: boolean;
+  low_balance_days: number[];
+  low_balance_threshold: number;
+  missed_items_enabled: boolean;
+  digest_hour_utc: number;
+  last_evaluated_at: string | null;
+  last_sent_at: string | null;
+  last_error: string | null;
+}
+
+export interface EmailNotificationSettingsResponse extends EmailNotificationSettingsSummary {
+  configured: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+  recent_logs: EmailNotificationLogResponse[];
+}
+
+export interface EmailNotificationSettingsUpdate {
+  enabled: boolean;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_security: SmtpSecurity;
+  smtp_username: string;
+  smtp_password?: string | null;
+  clear_smtp_password?: boolean;
+  from_email: string;
+  from_name: string;
+  to_email: string;
+  upcoming_enabled: boolean;
+  upcoming_days: number[];
+  low_balance_enabled: boolean;
+  low_balance_days: number[];
+  low_balance_threshold: number;
+  missed_items_enabled: boolean;
+  digest_hour_utc: number;
+}
+
+export interface EmailNotificationTestRequest {
+  smtp_host?: string | null;
+  smtp_port?: number | null;
+  smtp_security?: SmtpSecurity | null;
+  smtp_username?: string | null;
+  smtp_password?: string | null;
+  from_email?: string | null;
+  from_name?: string | null;
+  to_email?: string | null;
+}
+
+export interface EmailNotificationTestResponse {
+  success: boolean;
+  recipient: string;
+  subject: string;
+  detail: string;
+  log: EmailNotificationLogResponse;
+}
+
+export interface UpcomingAlertItem {
+  source: "scheduled_cashflow" | "debt_due_date";
+  item_id: number;
+  title: string;
+  due_date: string;
+  days_until: number;
+  horizon_days: number;
+  amount: number;
+  flow_type: CashflowType;
+  dedupe_key: string;
+}
+
+export interface LowBalanceAlertItem {
+  horizon_days: number;
+  first_breach_date: string;
+  lowest_balance: number;
+  lowest_balance_date: string;
+  threshold: number;
+  trigger_events: string[];
+  dedupe_key: string;
+}
+
+export interface MissedAlertItem {
+  source: "scheduled_cashflow" | "debt_due_date";
+  item_id: number;
+  title: string;
+  due_date: string;
+  days_overdue: number;
+  amount: number;
+  flow_type: CashflowType;
+  dedupe_key: string;
+}
+
+export interface EmailNotificationRunRequest {
+  dry_run?: boolean;
+  as_of_date?: string | null;
+}
+
+export interface EmailNotificationRunResponse {
+  as_of_date: string;
+  dry_run: boolean;
+  recipient: string;
+  subject: string | null;
+  notification_type: NotificationType | null;
+  upcoming_items: UpcomingAlertItem[];
+  low_balance_alerts: LowBalanceAlertItem[];
+  missed_items: MissedAlertItem[];
+  total_alerts: number;
+  would_send: boolean;
+  sent: boolean;
+  skipped_as_duplicate: boolean;
+  detail: string;
+  log: EmailNotificationLogResponse | null;
 }
