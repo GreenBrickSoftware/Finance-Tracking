@@ -39,6 +39,21 @@ export function formatPercent(value: number, decimals = 2): string {
   return `${safe.toFixed(decimals)}%`;
 }
 
+export const ACCOUNT_LAST4_REGEX = /^[0-9]{4}$/;
+
+export function formatAccountLast4(last4: string | null | undefined): string | null {
+  const cleaned = last4?.trim();
+  return cleaned ? `•••• ${cleaned}` : null;
+}
+
+export function formatAccountLabel(account: {
+  name: string;
+  account_last4?: string | null;
+}): string {
+  const last4 = formatAccountLast4(account.account_last4);
+  return last4 ? `${account.name} ${last4}` : account.name;
+}
+
 export function toIsoDate(date: Date = new Date()): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -221,7 +236,7 @@ export function buildUpcomingObligations(
       items.push({
         id: `debt-${debt.id}`,
         source: "debt_due_date",
-        title: `${debt.name} (Min Payment)`,
+        title: `${formatAccountLabel(debt)} (Min Payment)`,
         due_date: dueDate,
         amount: Math.min(debt.min_payment, debt.balance),
         flow_type: "debit",

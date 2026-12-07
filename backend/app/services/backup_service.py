@@ -389,6 +389,8 @@ def _insert_remapped_backup(
             name=asset_item.name,
             account_type=asset_item.account_type.value,
             subtype=asset_item.subtype.value if asset_item.subtype is not None else None,
+            account_last4=asset_item.account_last4,
+            notes=asset_item.notes,
             balance=asset_item.balance,
             updated_at=asset_item.updated_at or now,
         )
@@ -404,6 +406,8 @@ def _insert_remapped_backup(
             user_id=user_id,
             name=debt_item.name,
             category=debt_item.category.value,
+            account_last4=debt_item.account_last4,
+            notes=debt_item.notes,
             balance=debt_item.balance,
             apr=debt_item.apr,
             min_payment=debt_item.min_payment,

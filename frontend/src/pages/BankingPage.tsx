@@ -22,11 +22,14 @@ import type {
   ScheduledCashflowResponse,
 } from "../types/api";
 import {
+  ACCOUNT_LAST4_REGEX,
   ASSET_SUBTYPE_LABELS,
   ASSET_TYPE_LABELS,
   INVESTMENT_SUBTYPES,
   PROPERTY_SUBTYPES,
   computeAssetTotals,
+  formatAccountLabel,
+  formatAccountLast4,
   formatCurrency,
   formatDate,
 } from "../utils/format";
@@ -35,6 +38,8 @@ interface AssetFormState {
   name: string;
   account_type: AssetAccountType;
   subtype: AssetSubtype | "";
+  account_last4: string;
+  notes: string;
   balance: string;
 }
 
@@ -42,6 +47,8 @@ const EMPTY_ASSET_FORM: AssetFormState = {
   name: "",
   account_type: "checking",
   subtype: "",
+  account_last4: "",
+  notes: "",
   balance: "0.00",
 };
 
@@ -156,7 +163,7 @@ export function BankingPage() {
       setAssets((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
       setInlineEditId(null);
       setStatusMsg(
-        `Updated ${updated.name} ${updated.account_type === "property" ? "value" : "balance"} to ${formatCurrency(updated.balance)}.`
+        `Updated ${formatAccountLabel(updated)} ${updated.account_type === "property" ? "value" : "balance"} to ${formatCurrency(updated.balance)}.`
       );
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to update balance.");
@@ -176,6 +183,8 @@ export function BankingPage() {
           : defaultType === "property"
             ? "primary_home"
             : "",
+      account_last4: "",
+      notes: "",
       balance: "0.00",
     });
     setAssetModalOpen(true);
@@ -187,6 +196,8 @@ export function BankingPage() {
       name: account.name,
       account_type: account.account_type,
       subtype: account.subtype ?? "",
+      account_last4: account.account_last4 ?? "",
+      notes: account.notes ?? "",
       balance: account.balance.toFixed(2),
     });
     setAssetModalOpen(true);
@@ -203,6 +214,13 @@ export function BankingPage() {
       return;
     }
 
+    const cleanedLast4 = assetForm.account_last4.trim();
+    const cleanedNotes = assetForm.notes.trim();
+    if (cleanedLast4 && !ACCOUNT_LAST4_REGEX.test(cleanedLast4)) {
+      setErrorMsg("Last 4 digits must be exactly 4 numeric digits (0-9).");
+      return;
+    }
+
     const subtypeValue: AssetSubtype | null =
       (assetForm.account_type === "investment" || assetForm.account_type === "property") &&
       assetForm.subtype
@@ -213,17 +231,20 @@ export function BankingPage() {
       name: assetForm.name.trim(),
       account_type: assetForm.account_type,
       subtype: subtypeValue,
+      account_last4: cleanedLast4 || null,
+      notes: cleanedNotes || null,
       balance: Number(balance.toFixed(2)),
     };
 
     setSavingAsset(true);
     try {
+      const label = formatAccountLabel(payload);
       if (editingAsset) {
         await api.updateAsset(editingAsset.id, payload);
-        setStatusMsg(`Updated "${payload.name}".`);
+        setStatusMsg(`Updated "${label}".`);
       } else {
         await api.createAsset(payload);
-        setStatusMsg(`Added "${payload.name}".`);
+        setStatusMsg(`Added "${label}".`);
       }
       setAssetModalOpen(false);
       await loadAll();
@@ -235,9 +256,10 @@ export function BankingPage() {
   }
 
   async function handleDeleteAsset(account: AssetAccountResponse) {
+    const label = formatAccountLabel(account);
     if (
       !window.confirm(
-        `Delete "${account.name}"? Any scheduled cashflows and ledger entries tied to this account will also be deleted.`
+        `Delete "${label}"? Any scheduled cashflows and ledger entries tied to this account will also be deleted.`
       )
     ) {
       return;
@@ -246,7 +268,7 @@ export function BankingPage() {
     setStatusMsg(null);
     try {
       await api.deleteAsset(account.id);
-      setStatusMsg(`Deleted "${account.name}".`);
+      setStatusMsg(`Deleted "${label}".`);
       await loadAll();
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete asset account.");
@@ -426,16 +448,23 @@ export function BankingPage() {
                                   </span>
                                 )}
                               </div>
-                              <h3 className="mt-1.5 truncate text-base font-semibold text-slate-900 dark:text-white">
-                                {acc.name}
-                              </h3>
+                              <div className="mt-1.5 flex items-baseline gap-2">
+                                <h3 className="truncate text-base font-semibold text-slate-900 dark:text-white">
+                                  {acc.name}
+                                </h3>
+                                {formatAccountLast4(acc.account_last4) && (
+                                  <span className="shrink-0 font-mono text-xs font-medium text-slate-500 dark:text-slate-400">
+                                    {formatAccountLast4(acc.account_last4)}
+                                  </span>
+                                )}
+                              </div>
                             </div>
 
                             <div className="flex shrink-0 items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => openEditAssetModal(acc)}
-                                aria-label={`Edit ${acc.name}`}
+                                aria-label={`Edit ${formatAccountLabel(acc)}`}
                                 title="Edit account details"
                                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                               >
@@ -444,7 +473,7 @@ export function BankingPage() {
                               <button
                                 type="button"
                                 onClick={() => void handleDeleteAsset(acc)}
-                                aria-label={`Delete ${acc.name}`}
+                                aria-label={`Delete ${formatAccountLabel(acc)}`}
                                 title="Delete account"
                                 className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
                               >
@@ -471,7 +500,7 @@ export function BankingPage() {
                                     type="number"
                                     step="0.01"
                                     autoFocus
-                                    aria-label={`Balance for ${acc.name}`}
+                                    aria-label={`Balance for ${formatAccountLabel(acc)}`}
                                     value={inlineBalance}
                                     onChange={(e) => setInlineBalance(e.target.value)}
                                     onKeyDown={(e) => {
@@ -528,6 +557,15 @@ export function BankingPage() {
                             )}
                           </div>
 
+                          {acc.notes && (
+                            <p
+                              title={acc.notes}
+                              className="mt-3 line-clamp-2 break-words rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300"
+                            >
+                              {acc.notes}
+                            </p>
+                          )}
+
                           <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
                             Updated {formatDate(acc.updated_at)}
                           </p>
@@ -566,7 +604,7 @@ export function BankingPage() {
           aria-modal="true"
           aria-labelledby="asset-modal-title"
         >
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
             <div className="mb-5 flex items-center justify-between">
               <h2
                 id="asset-modal-title"
@@ -585,23 +623,55 @@ export function BankingPage() {
             </div>
 
             <form onSubmit={handleSaveAsset} className="space-y-4">
-              <div>
-                <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Account Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={150}
-                  placeholder={
-                    assetForm.account_type === "property"
-                      ? "e.g., Primary Residence, Rental Duplex"
-                      : "e.g., Main Checking, Ally HYSA, Fidelity Roth IRA"
-                  }
-                  value={assetForm.name}
-                  onChange={(e) => setAssetForm({ ...assetForm, name: e.target.value })}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                />
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="asset-name"
+                    className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                  >
+                    Account Name
+                  </label>
+                  <input
+                    id="asset-name"
+                    type="text"
+                    required
+                    maxLength={150}
+                    placeholder={
+                      assetForm.account_type === "property"
+                        ? "e.g., Primary Residence, Rental Duplex"
+                        : "e.g., Main Checking, Ally HYSA, Fidelity Roth IRA"
+                    }
+                    value={assetForm.name}
+                    onChange={(e) => setAssetForm({ ...assetForm, name: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="asset-last4"
+                    className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                  >
+                    Last 4 Digits
+                  </label>
+                  <input
+                    id="asset-last4"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    pattern="[0-9]{4}"
+                    title="Enter exactly 4 numeric digits (0-9)"
+                    placeholder="1234"
+                    value={assetForm.account_last4}
+                    onChange={(e) =>
+                      setAssetForm({
+                        ...assetForm,
+                        account_last4: e.target.value.replace(/\D/g, "").slice(0, 4),
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
               </div>
 
               <div>
@@ -698,6 +768,35 @@ export function BankingPage() {
                   required
                   value={assetForm.balance}
                   onChange={(e) => setAssetForm({ ...assetForm, balance: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label
+                    htmlFor="asset-notes"
+                    className="block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                  >
+                    Notes (Optional)
+                  </label>
+                  {assetForm.notes.length > 0 && (
+                    <span className="text-[11px] text-slate-400 tabular-nums">
+                      {assetForm.notes.length}/1000
+                    </span>
+                  )}
+                </div>
+                <textarea
+                  id="asset-notes"
+                  rows={2}
+                  maxLength={1000}
+                  placeholder={
+                    assetForm.account_type === "property"
+                      ? "e.g., Zillow estimate, property tax escrow details"
+                      : "e.g., Joint household account, 4.25% APY"
+                  }
+                  value={assetForm.notes}
+                  onChange={(e) => setAssetForm({ ...assetForm, notes: e.target.value })}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                 />
               </div>

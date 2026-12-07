@@ -1,7 +1,8 @@
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from enum import StrEnum
-from typing import Annotated, Literal
+import re
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
@@ -33,6 +34,38 @@ AprDecimal = Annotated[
     AfterValidator(quantize_apr),
     PlainSerializer(lambda v: float(v), return_type=float, when_used="json"),
 ]
+
+ACCOUNT_LAST4_PATTERN = r"^[0-9]{4}$"
+_ACCOUNT_LAST4_RE = re.compile(ACCOUNT_LAST4_PATTERN)
+ACCOUNT_NOTES_MAX_LENGTH = 1000
+
+
+def normalize_account_last4(value: Any) -> str | None:
+    """Validate optional 4 ASCII digits (0-9); normalize blank/whitespace to None."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("account_last4 must be a 4-digit string (0-9)")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if not _ACCOUNT_LAST4_RE.fullmatch(cleaned):
+        raise ValueError("account_last4 must be exactly 4 digits (0-9)")
+    return cleaned
+
+
+def normalize_account_notes(value: Any) -> str | None:
+    """Trim optional account notes; normalize blank/whitespace to None and enforce max length."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("notes must be a string")
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > ACCOUNT_NOTES_MAX_LENGTH:
+        raise ValueError(f"notes must be at most {ACCOUNT_NOTES_MAX_LENGTH} characters")
+    return cleaned
 
 
 # ---------------------------------------------------------------------------
