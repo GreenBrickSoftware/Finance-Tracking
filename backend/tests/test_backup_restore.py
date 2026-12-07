@@ -934,3 +934,144 @@ def test_account_last4_and_notes_json_csv_export_and_restore_round_trip(
     )
     assert exec_bad.status_code == 422
     assert client.get("/api/debts").json()[0]["name"] == "Legacy Card"
+
+
+def test_mortgage_original_balance_and_payment_breakdown_export_and_restore_round_trip(
+    client: TestClient,
+) -> None:
+    _register_and_login(client, "mtg_backup_user", "mtg_backup@example.com")
+
+    mortgage = client.post(
+        "/api/debts",
+        json={
+            "name": "Primary Residence Mortgage",
+            "category": "mortgage",
+            "balance": 340000.00,
+            "original_balance": 400000.00,
+            "apr": 6.125,
+            "min_payment": 2400.00,
+            "due_day": 1,
+        },
+    ).json()
+    payment = client.post(
+        f"/api/debts/{mortgage['id']}/payments",
+        json={
+            "amount": 2400.00,
+            "principal_amount": 750.00,
+            "interest_amount": 1250.00,
+            "escrow_amount": 400.00,
+            "payment_date": "2026-11-01",
+            "note": "Nov P+I+E payment",
+        },
+    ).json()
+    assert payment["principal_amount"] == 750.00
+
+    # Verify JSON export includes original_balance and P/I/E breakdown
+    exported_json = client.get("/api/users/export?format=json").json()
+    assert exported_json["debt_accounts"][0]["original_balance"] == 400000.00
+    assert exported_json["debt_accounts"][0]["balance"] == 339250.00
+    assert exported_json["debt_payments"][0]["amount"] == 2400.00
+    assert exported_json["debt_payments"][0]["principal_amount"] == 750.00
+    assert exported_json["debt_payments"][0]["interest_amount"] == 1250.00
+    assert exported_json["debt_payments"][0]["escrow_amount"] == 400.00
+
+    # Verify CSV export includes original_balance and P/I/E columns
+    csv_resp = client.get("/api/users/export?format=csv")
+    assert csv_resp.status_code == 200
+    rows = list(csv.DictReader(io.StringIO(csv_resp.text)))
+    by_type = {r["record_type"]: r for r in rows}
+    assert by_type["debt_account"]["original_balance"] == "400000.00"
+    assert by_type["debt_payment"]["amount_or_balance"] == "2400.00"
+    assert by_type["debt_payment"]["principal_amount"] == "750.00"
+    assert by_type["debt_payment"]["interest_amount"] == "1250.00"
+    assert by_type["debt_payment"]["escrow_amount"] == "400.00"
+
+    # Mutate live account and delete payment, then restore from JSON export
+    client.patch(f"/api/debts/{mortgage['id']}", json={"original_balance": None})
+    client.delete(f"/api/payments/{payment['id']}")
+
+    restore_resp = client.post(
+        "/api/users/me/restore",
+        json={"backup": exported_json, "dry_run": False, "confirm": True},
+    )
+    assert restore_resp.status_code == 200, restore_resp.text
+
+    restored_debts = client.get("/api/debts").json()
+    assert len(restored_debts) == 1
+    assert restored_debts[0]["original_balance"] == 400000.00
+    assert restored_debts[0]["balance"] == 339250.00
+
+    restored_payments = client.get(f"/api/debts/{restored_debts[0]['id']}/payments").json()
+    assert len(restored_payments) == 1
+    assert restored_payments[0]["amount"] == 2400.00
+    assert restored_payments[0]["principal_amount"] == 750.00
+    assert restored_payments[0]["interest_amount"] == 1250.00
+    assert restored_payments[0]["escrow_amount"] == 400.00
+
+    # Backwards-compatible restore when legacy JSON omits original_balance & P/I/E fields
+    legacy_backup = {
+        "schema_version": 1,
+        "asset_accounts": [],
+        "debt_accounts": [
+            {
+                "id": 10,
+                "name": "Legacy Mortgage",
+                "category": "mortgage",
+                "balance": 250000.00,
+                "apr": 5.5,
+                "min_payment": 1800.00,
+                "due_day": 1,
+            }
+        ],
+        "debt_payments": [
+            {
+                "id": 20,
+                "debt_account_id": 10,
+                "amount": 1800.00,
+                "payment_date": "2026-10-01",
+                "note": "Legacy unsplit payment",
+            }
+        ],
+        "scheduled_cashflows": [],
+        "cashflow_ledger": [],
+        "payoff_plans": [],
+        "email_notification_settings": None,
+    }
+    legacy_resp = client.post(
+        "/api/users/me/restore",
+        json={"backup": legacy_backup, "dry_run": False, "confirm": True},
+    )
+    assert legacy_resp.status_code == 200, legacy_resp.text
+    legacy_debt = client.get("/api/debts").json()[0]
+    assert legacy_debt["original_balance"] is None
+    legacy_pmt = client.get(f"/api/debts/{legacy_debt['id']}/payments").json()[0]
+    assert legacy_pmt["principal_amount"] is None
+    assert legacy_pmt["interest_amount"] is None
+    assert legacy_pmt["escrow_amount"] is None
+
+    # Corrupted backup with mismatched P+I+E != amount rejected in dry-run & execute with zero side effects
+    bad_backup = {
+        **legacy_backup,
+        "debt_payments": [
+            {
+                **legacy_backup["debt_payments"][0],
+                "principal_amount": 500.00,
+                "interest_amount": 500.00,
+                "escrow_amount": 500.00,
+            }
+        ],
+    }
+    dry_bad = client.post(
+        "/api/users/me/restore",
+        json={"backup": bad_backup, "dry_run": True},
+    )
+    assert dry_bad.status_code == 200
+    assert dry_bad.json()["valid"] is False
+    assert any("must equal amount" in err for err in dry_bad.json()["errors"])
+
+    exec_bad = client.post(
+        "/api/users/me/restore",
+        json={"backup": bad_backup, "dry_run": False, "confirm": True},
+    )
+    assert exec_bad.status_code == 422
+    assert client.get("/api/debts").json()[0]["name"] == "Legacy Mortgage"

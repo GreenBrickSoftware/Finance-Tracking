@@ -90,6 +90,9 @@ def apply_ledger_effect(
     dest_asset: AssetAccount | None = None,
     linked_debt: DebtAccount | None = None,
     note_prefix: str | None = None,
+    principal_amount: Decimal | None = None,
+    interest_amount: Decimal | None = None,
+    escrow_amount: Decimal | None = None,
 ) -> DebtPayment | None:
     """Stage balance updates (and optional DebtPayment) for a ledger entry on the active session."""
     amt = to_money(amount)
@@ -119,6 +122,9 @@ def apply_ledger_effect(
             amount=amt,
             payment_date=posted_date,
             note=_format_debt_payment_note(flow_type, source_asset.name, title, note_prefix),
+            principal_amount=principal_amount,
+            interest_amount=interest_amount,
+            escrow_amount=escrow_amount,
         )
         db.flush()
 
@@ -193,6 +199,12 @@ def update_ledger_entry_atomically(
     new_title: str,
     new_amount: Decimal,
     new_posted_date: date,
+    update_principal: bool = False,
+    new_principal_amount: Decimal | None = None,
+    update_interest: bool = False,
+    new_interest_amount: Decimal | None = None,
+    update_escrow: bool = False,
+    new_escrow_amount: Decimal | None = None,
 ) -> None:
     """Atomically roll back old ledger effects, update entry fields, and apply new effects."""
     amt = to_money(new_amount)
@@ -240,6 +252,12 @@ def update_ledger_entry_atomically(
             existing_debt,
             existing_payment,
             new_amount=amt,
+            update_principal=update_principal,
+            new_principal_amount=new_principal_amount,
+            update_interest=update_interest,
+            new_interest_amount=new_interest_amount,
+            update_escrow=update_escrow,
+            new_escrow_amount=new_escrow_amount,
             new_payment_date=new_posted_date,
             update_note=True,
             new_note=_format_debt_payment_note(
@@ -258,6 +276,9 @@ def update_ledger_entry_atomically(
             source_asset=new_source_asset,
             dest_asset=new_dest_asset,
             linked_debt=new_linked_debt,
+            principal_amount=new_principal_amount if update_principal else None,
+            interest_amount=new_interest_amount if update_interest else None,
+            escrow_amount=new_escrow_amount if update_escrow else None,
         )
         entry.linked_payment_id = new_payment.id if new_payment is not None else None
 

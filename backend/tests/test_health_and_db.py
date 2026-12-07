@@ -30,6 +30,7 @@ EXPECTED_TABLES = {
         "account_last4",
         "notes",
         "balance",
+        "original_balance",
         "apr",
         "min_payment",
         "due_day",
@@ -42,6 +43,9 @@ EXPECTED_TABLES = {
         "debt_account_id",
         "user_id",
         "amount",
+        "principal_amount",
+        "interest_amount",
+        "escrow_amount",
         "payment_date",
         "note",
         "created_at",
@@ -675,6 +679,138 @@ def test_idempotent_migration_adds_account_last4_and_notes_to_pre_gre23_db(
                 conn.execute(
                     text("UPDATE debt_accounts SET account_last4 = '12ab' WHERE id = 100")
                 )
+    finally:
+        pre_engine.dispose()
+
+
+def test_pre_gre24_sqlite_migration_adds_mortgage_original_balance_and_payment_breakdown(
+    tmp_path: Path,
+) -> None:
+    """Verify legacy DBs missing original_balance and P/I/E payment columns migrate losslessly."""
+    legacy_db = tmp_path / "pre_gre24_finance.db"
+    pre_engine = create_db_engine(str(legacy_db))
+    try:
+        with pre_engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE users (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        username VARCHAR(100) NOT NULL UNIQUE,
+                        email VARCHAR(255) NOT NULL UNIQUE,
+                        password_hash VARCHAR(255) NOT NULL,
+                        created_at DATETIME NOT NULL
+                    );
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE debt_accounts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        name VARCHAR(150) NOT NULL,
+                        category VARCHAR(32) NOT NULL CHECK (category IN ('credit_card', 'personal_loan', 'auto_loan', 'student_loan', 'line_of_credit', 'mortgage')),
+                        account_last4 VARCHAR(4),
+                        notes TEXT,
+                        balance NUMERIC(12, 2) NOT NULL CHECK (balance >= 0),
+                        apr NUMERIC(6, 3) NOT NULL CHECK (apr >= 0),
+                        min_payment NUMERIC(12, 2) NOT NULL CHECK (min_payment >= 0),
+                        due_day INTEGER NOT NULL CHECK (due_day >= 1 AND due_day <= 31),
+                        credit_limit NUMERIC(12, 2) CHECK (credit_limit IS NULL OR credit_limit >= 0),
+                        is_active BOOLEAN NOT NULL,
+                        updated_at DATETIME NOT NULL
+                    );
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE debt_payments (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        debt_account_id INTEGER NOT NULL REFERENCES debt_accounts(id) ON DELETE CASCADE,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
+                        payment_date DATE NOT NULL,
+                        note TEXT,
+                        created_at DATETIME NOT NULL
+                    );
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO users (id, username, email, password_hash, created_at) "
+                    "VALUES (1, 'pre24', 'pre24@example.com', 'hash', '2026-01-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO debt_accounts (id, user_id, name, category, account_last4, notes, balance, apr, min_payment, due_day, credit_limit, is_active, updated_at) "
+                    "VALUES (10, 1, 'Home Mortgage', 'mortgage', '4321', '30yr fixed', 310000.00, 6.250, 2150.00, 1, NULL, 1, '2026-01-01 00:00:00')"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO debt_payments (id, debt_account_id, user_id, amount, payment_date, note, created_at) "
+                    "VALUES (20, 10, 1, 2150.00, '2026-02-01', 'Legacy mortgage payment', '2026-02-01 12:00:00')"
+                )
+            )
+
+        # Idempotent migration runs cleanly twice
+        init_db(pre_engine)
+        init_db(pre_engine)
+
+        inspector = inspect(pre_engine)
+        debt_cols = {col["name"] for col in inspector.get_columns("debt_accounts")}
+        payment_cols = {col["name"] for col in inspector.get_columns("debt_payments")}
+        assert "original_balance" in debt_cols
+        assert {"principal_amount", "interest_amount", "escrow_amount"}.issubset(payment_cols)
+
+        with pre_engine.begin() as conn:
+            debt_row = conn.execute(
+                text("SELECT name, balance, original_balance FROM debt_accounts WHERE id = 10")
+            ).one()
+            assert debt_row[0] == "Home Mortgage"
+            assert Decimal(str(debt_row[1])) == Decimal("310000.00")
+            assert debt_row[2] is None
+
+            pmt_row = conn.execute(
+                text(
+                    "SELECT amount, principal_amount, interest_amount, escrow_amount, note "
+                    "FROM debt_payments WHERE id = 20"
+                )
+            ).one()
+            assert Decimal(str(pmt_row[0])) == Decimal("2150.00")
+            assert pmt_row[1] is None
+            assert pmt_row[2] is None
+            assert pmt_row[3] is None
+            assert pmt_row[4] == "Legacy mortgage payment"
+
+            conn.execute(
+                text("UPDATE debt_accounts SET original_balance = 350000.00 WHERE id = 10")
+            )
+            conn.execute(
+                text(
+                    "UPDATE debt_payments SET principal_amount = 550.00, interest_amount = 1200.00, escrow_amount = 400.00 "
+                    "WHERE id = 20"
+                )
+            )
+
+        # CHECK constraints reject negative original_balance and negative P/I/E components
+        with pytest.raises(IntegrityError):
+            with pre_engine.begin() as conn:
+                conn.execute(
+                    text("UPDATE debt_accounts SET original_balance = -1.00 WHERE id = 10")
+                )
+        for col_name in ("principal_amount", "interest_amount", "escrow_amount"):
+            with pytest.raises(IntegrityError):
+                with pre_engine.begin() as conn:
+                    conn.execute(
+                        text(f"UPDATE debt_payments SET {col_name} = -0.01 WHERE id = 20")
+                    )
     finally:
         pre_engine.dispose()
 

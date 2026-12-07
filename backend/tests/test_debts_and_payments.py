@@ -428,3 +428,262 @@ def test_debt_account_last4_and_notes_crud_and_validation(client: TestClient) ->
     bad_patch = client.patch(f"/api/debts/{debt_id}", json={"account_last4": "99"})
     assert bad_patch.status_code == 422
     assert client.get(f"/api/debts/{debt_id}").json()["account_last4"] is None
+
+
+def test_mortgage_original_balance_crud_and_validation(client: TestClient) -> None:
+    _register_and_login(client, "mortgage_orig", "mortgage_orig@example.com")
+
+    created = client.post(
+        "/api/debts",
+        json={
+            "name": "Primary Home Mortgage",
+            "category": "mortgage",
+            "balance": 325000.00,
+            "original_balance": 400000.00,
+            "apr": 6.125,
+            "min_payment": 2450.00,
+            "due_day": 1,
+        },
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    debt_id = body["id"]
+    assert body["category"] == "mortgage"
+    assert body["balance"] == 325000.00
+    assert body["original_balance"] == 400000.00
+
+    # Update original_balance
+    updated = client.patch(f"/api/debts/{debt_id}", json={"original_balance": 410000.00})
+    assert updated.status_code == 200
+    assert updated.json()["original_balance"] == 410000.00
+
+    # Reject negative original_balance with zero DB side effects
+    bad_create = client.post(
+        "/api/debts",
+        json={
+            "name": "Bad Mortgage",
+            "category": "mortgage",
+            "balance": 100000.00,
+            "original_balance": -5000.00,
+            "apr": 6.0,
+            "min_payment": 800.00,
+            "due_day": 1,
+        },
+    )
+    assert bad_create.status_code == 422
+    assert len(client.get("/api/debts").json()) == 1
+
+    bad_patch = client.patch(f"/api/debts/{debt_id}", json={"original_balance": -1.00})
+    assert bad_patch.status_code == 422
+    assert client.get(f"/api/debts/{debt_id}").json()["original_balance"] == 410000.00
+
+    # Clear original_balance to null
+    cleared = client.patch(f"/api/debts/{debt_id}", json={"original_balance": None})
+    assert cleared.status_code == 200
+    assert cleared.json()["original_balance"] is None
+
+
+def test_mortgage_payment_pie_breakdown_create_edit_delete_and_validation(
+    client: TestClient,
+) -> None:
+    _register_and_login(client, "mortgage_pie", "mortgage_pie@example.com")
+
+    mortgage = client.post(
+        "/api/debts",
+        json={
+            "name": "Main Home Mortgage",
+            "category": "mortgage",
+            "balance": 350000.00,
+            "original_balance": 400000.00,
+            "apr": 6.25,
+            "min_payment": 2200.00,
+            "due_day": 1,
+        },
+    ).json()
+    debt_id = mortgage["id"]
+
+    # 1. Log full P/I/E payment -> only principal reduces mortgage balance
+    p1 = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={
+            "amount": 2200.00,
+            "principal_amount": 650.00,
+            "interest_amount": 1150.00,
+            "escrow_amount": 400.00,
+            "payment_date": "2026-10-01",
+            "note": "October mortgage payment",
+        },
+    )
+    assert p1.status_code == 201, p1.text
+    p1_body = p1.json()
+    assert p1_body["amount"] == 2200.00
+    assert p1_body["principal_amount"] == 650.00
+    assert p1_body["interest_amount"] == 1150.00
+    assert p1_body["escrow_amount"] == 400.00
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 349350.00
+
+    # 2. Omit `amount` when P/I/E provided -> amount computed automatically; omitted escrow defaults to 0.00
+    p2 = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={
+            "principal_amount": 700.00,
+            "interest_amount": 1100.00,
+            "payment_date": "2026-11-01",
+        },
+    )
+    assert p2.status_code == 201, p2.text
+    p2_body = p2.json()
+    assert p2_body["amount"] == 1800.00
+    assert p2_body["principal_amount"] == 700.00
+    assert p2_body["interest_amount"] == 1100.00
+    assert p2_body["escrow_amount"] == 0.00
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 348650.00
+
+    # 3. $0.01 rounding tolerance is accepted; > $0.01 mismatch is rejected with zero DB side effects
+    p3 = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={
+            "amount": 2200.01,
+            "principal_amount": 650.00,
+            "interest_amount": 1150.00,
+            "escrow_amount": 400.00,
+            "payment_date": "2026-11-15",
+        },
+    )
+    assert p3.status_code == 201, p3.text
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 348000.00
+
+    bad_mismatch = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={
+            "amount": 2200.02,
+            "principal_amount": 650.00,
+            "interest_amount": 1150.00,
+            "escrow_amount": 400.00,
+            "payment_date": "2026-11-20",
+        },
+    )
+    assert bad_mismatch.status_code == 422
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 348000.00
+    assert len(client.get(f"/api/debts/{debt_id}/payments").json()) == 3
+
+    # Reject negative breakdown values or zero total
+    bad_neg = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={
+            "amount": 1000.00,
+            "principal_amount": -100.00,
+            "interest_amount": 1100.00,
+            "escrow_amount": 0.00,
+            "payment_date": "2026-11-21",
+        },
+    )
+    assert bad_neg.status_code == 422
+    bad_zero = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={
+            "principal_amount": 0.00,
+            "interest_amount": 0.00,
+            "escrow_amount": 0.00,
+            "payment_date": "2026-11-21",
+        },
+    )
+    assert bad_zero.status_code == 422
+    assert len(client.get(f"/api/debts/{debt_id}/payments").json()) == 3
+
+    # 4. Interest-only payment (principal=0) keeps mortgage balance unchanged
+    p_io = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={
+            "amount": 1500.00,
+            "principal_amount": 0.00,
+            "interest_amount": 1200.00,
+            "escrow_amount": 300.00,
+            "payment_date": "2026-11-25",
+        },
+    )
+    assert p_io.status_code == 201
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 348000.00
+
+    # 5. Edit payment P/I/E -> only principal delta adjusts balance (650 -> 800 = -150 balance)
+    edit_ok = client.patch(
+        f"/api/payments/{p1_body['id']}",
+        json={
+            "amount": 2200.00,
+            "principal_amount": 800.00,
+            "interest_amount": 1000.00,
+            "escrow_amount": 400.00,
+        },
+    )
+    assert edit_ok.status_code == 200, edit_ok.text
+    assert edit_ok.json()["principal_amount"] == 800.00
+    assert edit_ok.json()["interest_amount"] == 1000.00
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 347850.00
+
+    # 6. Edit rejecting mismatched P+I+E != amount produces zero DB side effects
+    edit_bad = client.patch(
+        f"/api/payments/{p1_body['id']}",
+        json={"amount": 2500.00},
+    )
+    assert edit_bad.status_code == 422
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 347850.00
+    assert client.get(f"/api/payments/{p1_body['id']}").json()["amount"] == 2200.00
+
+    # 7. Delete payment with breakdown -> restores principal_amount (800) only, NOT full amount (2200)
+    del_resp = client.delete(f"/api/payments/{p1_body['id']}")
+    assert del_resp.status_code == 200
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 348650.00
+
+    # 8. Legacy/unsplit mortgage payment still deducts full amount, and adding breakdown later reconciles balance
+    p_unsplit = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={"amount": 2000.00, "payment_date": "2026-12-01"},
+    )
+    assert p_unsplit.status_code == 201
+    assert p_unsplit.json()["principal_amount"] is None
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 346650.00
+
+    # Splitting that legacy payment into P=600, I=1000, E=400 restores the $1400 non-principal portion
+    split_resp = client.patch(
+        f"/api/payments/{p_unsplit.json()['id']}",
+        json={
+            "principal_amount": 600.00,
+            "interest_amount": 1000.00,
+            "escrow_amount": 400.00,
+        },
+    )
+    assert split_resp.status_code == 200
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 348050.00
+
+    # 9. Payoff via principal deactivates mortgage; deleting restores balance & reactivates
+    payoff_mortgage = client.post(
+        "/api/debts",
+        json={
+            "name": "Final Payment Mortgage",
+            "category": "mortgage",
+            "balance": 1000.00,
+            "original_balance": 200000.00,
+            "apr": 5.5,
+            "min_payment": 1500.00,
+            "due_day": 1,
+        },
+    ).json()
+    final_pmt = client.post(
+        f"/api/debts/{payoff_mortgage['id']}/payments",
+        json={
+            "amount": 1350.00,
+            "principal_amount": 1000.00,
+            "interest_amount": 150.00,
+            "escrow_amount": 200.00,
+            "payment_date": "2026-12-01",
+        },
+    )
+    assert final_pmt.status_code == 201
+    after_payoff = client.get(f"/api/debts/{payoff_mortgage['id']}").json()
+    assert after_payoff["balance"] == 0.00
+    assert after_payoff["is_active"] is False
+
+    assert client.delete(f"/api/payments/{final_pmt.json()['id']}").status_code == 200
+    restored = client.get(f"/api/debts/{payoff_mortgage['id']}").json()
+    assert restored["balance"] == 1000.00
+    assert restored["is_active"] is True
