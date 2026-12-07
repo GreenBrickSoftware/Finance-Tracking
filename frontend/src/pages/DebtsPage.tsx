@@ -23,8 +23,11 @@ import type {
   DebtSummaryResponse,
 } from "../types/api";
 import {
+  ACCOUNT_LAST4_REGEX,
   DEBT_CATEGORIES,
   DEBT_CATEGORY_LABELS,
+  formatAccountLabel,
+  formatAccountLast4,
   formatCurrency,
   formatDate,
   formatPercent,
@@ -38,6 +41,8 @@ interface DebtsPageProps {
 interface DebtFormState {
   name: string;
   category: DebtCategory;
+  account_last4: string;
+  notes: string;
   balance: string;
   apr: string;
   min_payment: string;
@@ -49,6 +54,8 @@ interface DebtFormState {
 const EMPTY_DEBT_FORM: DebtFormState = {
   name: "",
   category: "credit_card",
+  account_last4: "",
+  notes: "",
   balance: "",
   apr: "",
   min_payment: "",
@@ -148,6 +155,8 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     setDebtForm({
       name: debt.name,
       category: debt.category,
+      account_last4: debt.account_last4 ?? "",
+      notes: debt.notes ?? "",
       balance: debt.balance.toFixed(2),
       apr: String(debt.apr),
       min_payment: debt.min_payment.toFixed(2),
@@ -171,6 +180,14 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     const creditLimit = debtForm.credit_limit.trim()
       ? Number.parseFloat(debtForm.credit_limit)
       : null;
+    const cleanedLast4 = debtForm.account_last4.trim();
+    const cleanedNotes = debtForm.notes.trim();
+
+    if (cleanedLast4 && !ACCOUNT_LAST4_REGEX.test(cleanedLast4)) {
+      setErrorMsg("Last 4 digits must be exactly 4 numeric digits (0-9).");
+      setSavingDebt(false);
+      return;
+    }
 
     if (
       !Number.isFinite(balance) ||
@@ -191,6 +208,8 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     const payload: DebtAccountCreate = {
       name: debtForm.name.trim(),
       category: debtForm.category,
+      account_last4: cleanedLast4 || null,
+      notes: cleanedNotes || null,
       balance: Number(balance.toFixed(2)),
       apr: Number(apr.toFixed(3)),
       min_payment: Number(minPayment.toFixed(2)),
@@ -203,12 +222,13 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     };
 
     try {
+      const label = formatAccountLabel(payload);
       if (editingDebt) {
         await api.updateDebt(editingDebt.id, payload);
-        setStatusMsg(`Updated "${payload.name}".`);
+        setStatusMsg(`Updated "${label}".`);
       } else {
         await api.createDebt(payload);
-        setStatusMsg(`Added "${payload.name}".`);
+        setStatusMsg(`Added "${label}".`);
       }
       setDebtModalOpen(false);
       await loadDebts();
@@ -222,10 +242,11 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   async function handleToggleActive(debt: DebtAccountResponse) {
     setErrorMsg(null);
     setStatusMsg(null);
+    const label = formatAccountLabel(debt);
     try {
       await api.updateDebt(debt.id, { is_active: !debt.is_active });
       setStatusMsg(
-        debt.is_active ? `Deactivated "${debt.name}".` : `Reactivated "${debt.name}".`
+        debt.is_active ? `Deactivated "${label}".` : `Reactivated "${label}".`
       );
       await loadDebts();
     } catch (err) {
@@ -234,9 +255,10 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   }
 
   async function handleDeleteDebt(debt: DebtAccountResponse) {
+    const label = formatAccountLabel(debt);
     if (
       !window.confirm(
-        `Permanently delete "${debt.name}" and its payment history? This cannot be undone.`
+        `Permanently delete "${label}" and its payment history? This cannot be undone.`
       )
     ) {
       return;
@@ -245,7 +267,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     setStatusMsg(null);
     try {
       await api.deleteDebt(debt.id);
-      setStatusMsg(`Deleted "${debt.name}".`);
+      setStatusMsg(`Deleted "${label}".`);
       await loadDebts();
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete debt account.");
@@ -529,9 +551,16 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                               </span>
                             )}
                           </div>
-                          <h3 className="mt-1.5 truncate text-base font-semibold text-slate-900 dark:text-white">
-                            {debt.name}
-                          </h3>
+                          <div className="mt-1.5 flex items-baseline gap-2">
+                            <h3 className="truncate text-base font-semibold text-slate-900 dark:text-white">
+                              {debt.name}
+                            </h3>
+                            {formatAccountLast4(debt.account_last4) && (
+                              <span className="shrink-0 font-mono text-xs font-medium text-slate-500 dark:text-slate-400">
+                                {formatAccountLast4(debt.account_last4)}
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
@@ -574,6 +603,15 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                           </div>
                         </div>
                       )}
+
+                      {debt.notes && (
+                        <p
+                          title={debt.notes}
+                          className="mt-3 line-clamp-2 break-words rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300"
+                        >
+                          {debt.notes}
+                        </p>
+                      )}
                     </div>
 
                     <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
@@ -600,7 +638,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                       <button
                         type="button"
                         onClick={() => openEditModal(debt)}
-                        aria-label={`Edit ${debt.name}`}
+                        aria-label={`Edit ${formatAccountLabel(debt)}`}
                         title="Edit debt"
                         className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                       >
@@ -610,7 +648,11 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                       <button
                         type="button"
                         onClick={() => void handleToggleActive(debt)}
-                        aria-label={debt.is_active ? `Deactivate ${debt.name}` : `Reactivate ${debt.name}`}
+                        aria-label={
+                          debt.is_active
+                            ? `Deactivate ${formatAccountLabel(debt)}`
+                            : `Reactivate ${formatAccountLabel(debt)}`
+                        }
                         title={debt.is_active ? "Deactivate" : "Reactivate"}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                       >
@@ -620,7 +662,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                       <button
                         type="button"
                         onClick={() => void handleDeleteDebt(debt)}
-                        aria-label={`Delete ${debt.name}`}
+                        aria-label={`Delete ${formatAccountLabel(debt)}`}
                         title="Delete debt"
                         className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/80"
                       >
@@ -662,19 +704,51 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
 
             <form onSubmit={handleSaveDebt} className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                    Account Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={150}
-                    placeholder="e.g., Chase Sapphire Preferred or Primary Mortgage"
-                    value={debtForm.name}
-                    onChange={(e) => setDebtForm({ ...debtForm, name: e.target.value })}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                  />
+                <div className="grid gap-4 sm:col-span-2 sm:grid-cols-3">
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="debt-name"
+                      className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                    >
+                      Account Name
+                    </label>
+                    <input
+                      id="debt-name"
+                      type="text"
+                      required
+                      maxLength={150}
+                      placeholder="e.g., Chase Sapphire Preferred or Primary Mortgage"
+                      value={debtForm.name}
+                      onChange={(e) => setDebtForm({ ...debtForm, name: e.target.value })}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="debt-last4"
+                      className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                    >
+                      Last 4 Digits
+                    </label>
+                    <input
+                      id="debt-last4"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={4}
+                      pattern="[0-9]{4}"
+                      title="Enter exactly 4 numeric digits (0-9)"
+                      placeholder="1234"
+                      value={debtForm.account_last4}
+                      onChange={(e) =>
+                        setDebtForm({
+                          ...debtForm,
+                          account_last4: e.target.value.replace(/\D/g, "").slice(0, 4),
+                        })
+                      }
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -772,6 +846,31 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                     className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   />
                 </div>
+
+                <div className="sm:col-span-2">
+                  <div className="mb-1 flex items-center justify-between">
+                    <label
+                      htmlFor="debt-notes"
+                      className="block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                    >
+                      Notes (Optional)
+                    </label>
+                    {debtForm.notes.length > 0 && (
+                      <span className="text-[11px] text-slate-400 tabular-nums">
+                        {debtForm.notes.length}/1000
+                      </span>
+                    )}
+                  </div>
+                  <textarea
+                    id="debt-notes"
+                    rows={2}
+                    maxLength={1000}
+                    placeholder="e.g., 0% promo APR ends Nov 2026, autopay enabled"
+                    value={debtForm.notes}
+                    onChange={(e) => setDebtForm({ ...debtForm, notes: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
               </div>
 
               {editingDebt && (
@@ -814,7 +913,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
           onClose={() => setLogPaymentDebt(null)}
           onSuccess={(payment) => {
             setStatusMsg(
-              `Logged ${formatCurrency(payment.amount)} payment toward ${logPaymentDebt.name}.`
+              `Logged ${formatCurrency(payment.amount)} payment toward ${formatAccountLabel(logPaymentDebt)}.`
             );
             setLogPaymentDebt(null);
             void loadDebts();
@@ -837,7 +936,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                   id="payment-history-title"
                   className="text-lg font-semibold text-slate-900 dark:text-white"
                 >
-                  Payment History — {historyDebt.name}
+                  Payment History — {formatAccountLabel(historyDebt)}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Edit or delete past manual payments; balance adjusts automatically

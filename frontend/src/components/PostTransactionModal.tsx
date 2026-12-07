@@ -19,6 +19,7 @@ import {
   ASSET_TYPE_LABELS,
   CASHFLOW_TYPE_LABELS,
   DEBT_CATEGORY_LABELS,
+  formatAccountLabel,
   formatCurrency,
   formatShortDate,
   toIsoDate,
@@ -279,7 +280,7 @@ export function PostTransactionModal({
           <div className="mb-4 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-slate-600 dark:text-slate-300">
-                {sourceAsset.name}
+                {formatAccountLabel(sourceAsset)}
               </span>
               <span className="inline-flex items-center gap-1.5 font-semibold tabular-nums text-slate-900 dark:text-white">
                 <span className="text-slate-500 dark:text-slate-400">
@@ -303,7 +304,7 @@ export function PostTransactionModal({
             {destAsset && projectedDestAssetBalance !== null && (
               <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-2 dark:border-slate-800">
                 <span className="font-medium text-slate-600 dark:text-slate-300">
-                  {destAsset.name}
+                  {formatAccountLabel(destAsset)}
                 </span>
                 <span className="inline-flex items-center gap-1.5 font-semibold tabular-nums">
                   <span className="text-slate-500 dark:text-slate-400">
@@ -320,7 +321,7 @@ export function PostTransactionModal({
             {destDebt && projectedDebtBalance !== null && (
               <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-2 dark:border-slate-800">
                 <span className="font-medium text-slate-600 dark:text-slate-300">
-                  {destDebt.name} (Debt)
+                  {formatAccountLabel(destDebt)} (Debt)
                 </span>
                 <span className="inline-flex items-center gap-1.5 font-semibold tabular-nums">
                   <span className="text-slate-500 dark:text-slate-400">
@@ -438,7 +439,7 @@ export function PostTransactionModal({
               >
                 {assets.map((acc) => (
                   <option key={acc.id} value={acc.id}>
-                    {acc.name} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
+                    {formatAccountLabel(acc)} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
                     {formatCurrency(acc.balance)})
                   </option>
                 ))}
@@ -465,7 +466,7 @@ export function PostTransactionModal({
                     <optgroup label="Asset Accounts">
                       {destinationAssets.map((acc) => (
                         <option key={`asset-${acc.id}`} value={`asset:${acc.id}`}>
-                          {acc.name} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
+                          {formatAccountLabel(acc)} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
                           {formatCurrency(acc.balance)})
                         </option>
                       ))}
@@ -475,7 +476,7 @@ export function PostTransactionModal({
                     <optgroup label="Debts & Mortgages">
                       {selectableDebts.map((debt) => (
                         <option key={`debt-${debt.id}`} value={`debt:${debt.id}`}>
-                          {debt.name} ({DEBT_CATEGORY_LABELS[debt.category]} •{" "}
+                          {formatAccountLabel(debt)} ({DEBT_CATEGORY_LABELS[debt.category]} •{" "}
                           {formatCurrency(debt.balance)} bal)
                         </option>
                       ))}
@@ -500,7 +501,7 @@ export function PostTransactionModal({
                   <option value="">None (Standard Expense)</option>
                   {selectableDebts.map((debt) => (
                     <option key={debt.id} value={debt.id}>
-                      {debt.name} ({formatCurrency(debt.balance)} bal)
+                      {formatAccountLabel(debt)} ({formatCurrency(debt.balance)} bal)
                     </option>
                   ))}
                 </select>

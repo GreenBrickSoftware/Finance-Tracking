@@ -11,6 +11,8 @@ from app.schemas.analytics import (
 )
 from app.schemas.cashflow import validate_asset_subtype
 from app.schemas.common import (
+    ACCOUNT_LAST4_PATTERN,
+    ACCOUNT_NOTES_MAX_LENGTH,
     AprDecimal,
     AssetAccountType,
     AssetSubtype,
@@ -18,6 +20,8 @@ from app.schemas.common import (
     CashflowType,
     DebtCategory,
     MoneyDecimal,
+    normalize_account_last4,
+    normalize_account_notes,
 )
 from app.schemas.notification import (
     ALLOWED_LOW_BALANCE_DAYS,
@@ -39,6 +43,13 @@ class BackupAssetAccountItem(BaseModel):
     name: str = Field(..., min_length=1, max_length=150)
     account_type: AssetAccountType
     subtype: AssetSubtype | None = None
+    account_last4: str | None = Field(
+        default=None,
+        min_length=4,
+        max_length=4,
+        pattern=ACCOUNT_LAST4_PATTERN,
+    )
+    notes: str | None = Field(default=None, max_length=ACCOUNT_NOTES_MAX_LENGTH)
     balance: MoneyDecimal = Field(default=Decimal("0.00"))
     updated_at: datetime | None = None
 
@@ -49,6 +60,16 @@ class BackupAssetAccountItem(BaseModel):
         if not cleaned:
             raise ValueError("Name cannot be blank")
         return cleaned
+
+    @field_validator("account_last4", mode="before")
+    @classmethod
+    def validate_account_last4(cls, v: Any) -> str | None:
+        return normalize_account_last4(v)
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def validate_notes(cls, v: Any) -> str | None:
+        return normalize_account_notes(v)
 
     @model_validator(mode="after")
     def validate_subtype(self) -> "BackupAssetAccountItem":
@@ -63,6 +84,13 @@ class BackupDebtAccountItem(BaseModel):
     user_id: int | None = None
     name: str = Field(..., min_length=1, max_length=150)
     category: DebtCategory
+    account_last4: str | None = Field(
+        default=None,
+        min_length=4,
+        max_length=4,
+        pattern=ACCOUNT_LAST4_PATTERN,
+    )
+    notes: str | None = Field(default=None, max_length=ACCOUNT_NOTES_MAX_LENGTH)
     balance: MoneyDecimal = Field(..., ge=Decimal("0.00"))
     apr: AprDecimal = Field(..., ge=Decimal("0.000"), le=Decimal("999.999"))
     min_payment: MoneyDecimal = Field(..., ge=Decimal("0.00"))
@@ -78,6 +106,16 @@ class BackupDebtAccountItem(BaseModel):
         if not cleaned:
             raise ValueError("Name cannot be blank")
         return cleaned
+
+    @field_validator("account_last4", mode="before")
+    @classmethod
+    def validate_account_last4(cls, v: Any) -> str | None:
+        return normalize_account_last4(v)
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def validate_notes(cls, v: Any) -> str | None:
+        return normalize_account_notes(v)
 
 
 class BackupDebtPaymentItem(BaseModel):

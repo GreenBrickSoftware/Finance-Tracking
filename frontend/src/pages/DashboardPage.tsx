@@ -28,6 +28,7 @@ import type {
 import {
   buildUpcomingObligations,
   computeAssetTotals,
+  formatAccountLabel,
   formatCurrency,
   formatMonthYear,
   formatPercent,
@@ -385,7 +386,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
           debt={paymentModalDebt}
           onClose={() => setPaymentModalDebt(null)}
           onSuccess={(payment) => {
-            const debtName = paymentModalDebt.name;
+            const debtName = formatAccountLabel(paymentModalDebt);
             setPaymentModalDebt(null);
             setStatusMsg(
               `Logged ${formatCurrency(payment.amount)} payment for ${debtName}.`

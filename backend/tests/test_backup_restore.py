@@ -1,5 +1,7 @@
+import csv
 from datetime import date
 from decimal import Decimal
+import io
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -812,3 +814,123 @@ def test_reversal_entry_before_original_entry_remaps_cleanly(client: TestClient)
     assert ledger["Coffee"]["is_reversed"] is True
     assert ledger["Reversal: Coffee"]["reversed_entry_id"] == ledger["Coffee"]["id"]
     assert ledger["Reversal: Coffee"]["reversed_entry_id"] != 201
+
+
+def test_account_last4_and_notes_json_csv_export_and_restore_round_trip(
+    client: TestClient,
+) -> None:
+    _register_and_login(client, "info_backup_user", "info_backup@example.com")
+
+    asset = client.post(
+        "/api/assets",
+        json={
+            "name": "Chase Checking",
+            "account_type": "checking",
+            "account_last4": "0429",
+            "notes": "Household operating account",
+            "balance": 3250.00,
+        },
+    ).json()
+    debt = client.post(
+        "/api/debts",
+        json={
+            "name": "Chase Sapphire",
+            "category": "credit_card",
+            "account_last4": "8814",
+            "notes": "Travel rewards card",
+            "balance": 1450.00,
+            "apr": 22.99,
+            "min_payment": 45.00,
+            "due_day": 12,
+            "credit_limit": 10000.00,
+        },
+    ).json()
+
+    # Verify JSON export includes account_last4 & notes
+    exported_json = client.get("/api/users/export?format=json").json()
+    assert exported_json["asset_accounts"][0]["account_last4"] == "0429"
+    assert exported_json["asset_accounts"][0]["notes"] == "Household operating account"
+    assert exported_json["debt_accounts"][0]["account_last4"] == "8814"
+    assert exported_json["debt_accounts"][0]["notes"] == "Travel rewards card"
+
+    # Verify CSV export includes account_last4 column and account notes
+    csv_resp = client.get("/api/users/export?format=csv")
+    assert csv_resp.status_code == 200
+    rows = list(csv.DictReader(io.StringIO(csv_resp.text)))
+    by_type = {r["record_type"]: r for r in rows}
+    assert by_type["asset_account"]["account_last4"] == "0429"
+    assert by_type["asset_account"]["note"] == "Household operating account"
+    assert by_type["debt_account"]["account_last4"] == "8814"
+    assert by_type["debt_account"]["note"] == "Travel rewards card"
+
+    # Mutate live accounts, then restore from JSON export and verify lossless round-trip
+    client.patch(f"/api/assets/{asset['id']}", json={"account_last4": None, "notes": None})
+    client.patch(f"/api/debts/{debt['id']}", json={"account_last4": None, "notes": None})
+
+    restore_resp = client.post(
+        "/api/users/me/restore",
+        json={"backup": exported_json, "dry_run": False, "confirm": True},
+    )
+    assert restore_resp.status_code == 200, restore_resp.text
+
+    restored_assets = client.get("/api/assets").json()
+    restored_debts = client.get("/api/debts").json()
+    assert len(restored_assets) == 1
+    assert restored_assets[0]["account_last4"] == "0429"
+    assert restored_assets[0]["notes"] == "Household operating account"
+    assert len(restored_debts) == 1
+    assert restored_debts[0]["account_last4"] == "8814"
+    assert restored_debts[0]["notes"] == "Travel rewards card"
+
+    # Backwards-compatible restore when legacy JSON omits account_last4 & notes
+    legacy_backup = {
+        "schema_version": 1,
+        "asset_accounts": [
+            {"id": 1, "name": "Legacy Checking", "account_type": "checking", "balance": 1000.00}
+        ],
+        "debt_accounts": [
+            {
+                "id": 2,
+                "name": "Legacy Card",
+                "category": "credit_card",
+                "balance": 500.00,
+                "apr": 18.0,
+                "min_payment": 25.00,
+                "due_day": 5,
+            }
+        ],
+        "debt_payments": [],
+        "scheduled_cashflows": [],
+        "cashflow_ledger": [],
+        "payoff_plans": [],
+        "email_notification_settings": None,
+    }
+    legacy_resp = client.post(
+        "/api/users/me/restore",
+        json={"backup": legacy_backup, "dry_run": False, "confirm": True},
+    )
+    assert legacy_resp.status_code == 200, legacy_resp.text
+    assert client.get("/api/assets").json()[0]["account_last4"] is None
+    assert client.get("/api/assets").json()[0]["notes"] is None
+    assert client.get("/api/debts").json()[0]["account_last4"] is None
+    assert client.get("/api/debts").json()[0]["notes"] is None
+
+    # Invalid account_last4 in backup is rejected during dry-run & restore with zero DB side effects
+    bad_backup = {
+        **legacy_backup,
+        "debt_accounts": [{**legacy_backup["debt_accounts"][0], "account_last4": "12ab"}],
+    }
+    dry_bad = client.post(
+        "/api/users/me/restore",
+        json={"backup": bad_backup, "dry_run": True},
+    )
+    assert dry_bad.status_code == 200
+    assert dry_bad.json()["valid"] is False
+    assert any("account_last4" in err for err in dry_bad.json()["errors"])
+
+    exec_bad = client.post(
+        "/api/users/me/restore",
+        json={"backup": bad_backup, "dry_run": False, "confirm": True},
+    )
+    assert exec_bad.status_code == 422
+    assert client.get("/api/debts").json()[0]["name"] == "Legacy Card"

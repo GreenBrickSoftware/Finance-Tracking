@@ -104,6 +104,112 @@ def test_asset_crud_subtypes_and_inline_balance_update(client: TestClient) -> No
     assert client.get(f"/api/assets/{savings['id']}").status_code == 404
 
 
+def test_asset_account_last4_and_notes_crud_and_validation(client: TestClient) -> None:
+    _register(client, "asset_info_user", "asset_info@example.com")
+
+    # Create with leading-zero last4 and notes
+    created = client.post(
+        "/api/assets",
+        json={
+            "name": "Chase Checking",
+            "account_type": "checking",
+            "account_last4": " 0429 ",
+            "notes": "  Joint household operating account  ",
+            "balance": 3500.00,
+        },
+    )
+    assert created.status_code == 201
+    acc = created.json()
+    assert acc["account_last4"] == "0429"
+    assert acc["notes"] == "Joint household operating account"
+
+    # Second account with identical name differentiated by different last4, plus blank normalization
+    second = client.post(
+        "/api/assets",
+        json={
+            "name": "Chase Checking",
+            "account_type": "checking",
+            "account_last4": "",
+            "notes": "   ",
+            "balance": 800.00,
+        },
+    )
+    assert second.status_code == 201
+    assert second.json()["account_last4"] is None
+    assert second.json()["notes"] is None
+
+    # Invalid account_last4 & overly long notes rejected with 422 and zero DB side effects
+    for bad_last4 in ("12", "abcd", "12345", "12-4", "٠٤٢٩", 429):
+        resp = client.post(
+            "/api/assets",
+            json={
+                "name": "Invalid Asset",
+                "account_type": "savings",
+                "account_last4": bad_last4,
+                "balance": 100.00,
+            },
+        )
+        assert resp.status_code == 422, f"Expected 422 for account_last4={bad_last4!r}"
+
+    too_long = client.post(
+        "/api/assets",
+        json={
+            "name": "Long Note Asset",
+            "account_type": "property",
+            "subtype": "primary_home",
+            "notes": "n" * 1001,
+            "balance": 450000.00,
+        },
+    )
+    assert too_long.status_code == 422
+    assert len(client.get("/api/assets").json()) == 2
+
+    # Omitting account_last4 & notes on PATCH preserves existing values
+    acc_id = acc["id"]
+    bal_upd = client.patch(f"/api/assets/{acc_id}", json={"balance": 3600.00})
+    assert bal_upd.status_code == 200
+    assert bal_upd.json()["account_last4"] == "0429"
+    assert bal_upd.json()["notes"] == "Joint household operating account"
+
+    # Update & clear via PATCH and PUT
+    upd = client.patch(
+        f"/api/assets/{acc_id}",
+        json={"account_last4": "7741", "notes": "Direct deposit account"},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["account_last4"] == "7741"
+    assert upd.json()["notes"] == "Direct deposit account"
+
+    cleared_empty = client.put(
+        f"/api/assets/{acc_id}",
+        json={"account_last4": "", "notes": ""},
+    )
+    assert cleared_empty.status_code == 200
+    assert cleared_empty.json()["account_last4"] is None
+    assert cleared_empty.json()["notes"] is None
+
+    re_set = client.patch(
+        f"/api/assets/{acc_id}",
+        json={"account_last4": "0010", "notes": "Restored note"},
+    )
+    assert re_set.status_code == 200
+    assert re_set.json()["account_last4"] == "0010"
+    assert re_set.json()["notes"] == "Restored note"
+
+    cleared_none = client.patch(
+        f"/api/assets/{acc_id}",
+        json={"account_last4": None, "notes": None},
+    )
+    assert cleared_none.status_code == 200
+    assert cleared_none.json()["account_last4"] is None
+    assert cleared_none.json()["notes"] is None
+
+    # Rejected PATCH produces zero DB side effects
+    bad_patch = client.patch(f"/api/assets/{acc_id}", json={"account_last4": "abcd"})
+    assert bad_patch.status_code == 422
+    assert client.get(f"/api/assets/{acc_id}").json()["account_last4"] is None
+
+
 def test_scheduled_cashflow_crud_execute_now_deactivation_and_linked_debt(
     client: TestClient,
 ) -> None:
