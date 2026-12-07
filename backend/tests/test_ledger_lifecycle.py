@@ -758,3 +758,123 @@ def test_scheduled_mortgage_transfer_execute_edit_reverse_and_delete_pie_account
     assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 10000.00
     assert client.get(f"/api/debts/{mortgage['id']}").json()["balance"] == 300000.00
     assert client.get(f"/api/debts/{mortgage['id']}/payments").json() == []
+
+
+def test_non_mortgage_debt_transfer_execute_edit_reverse_and_delete_pi_split(
+    client: TestClient,
+) -> None:
+    """GRE-28: Debt-linked transfer with P/I split debits full amount from checking & principal only from debt."""
+    _register(client, "cc_pi_ledger", "cc_pi_ledger@example.com")
+
+    checking = _create_asset(client, "Main Checking", "checking", 5000.00)
+    card = client.post(
+        "/api/debts",
+        json={
+            "name": "Sapphire Visa",
+            "category": "credit_card",
+            "balance": 3000.00,
+            "apr": 24.000,
+            "min_payment": 100.00,
+            "due_day": 15,
+            "credit_limit": 10000.00,
+        },
+    ).json()
+
+    sched = client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "linked_debt_id": card["id"],
+            "title": "Monthly Card Payment",
+            "flow_type": "transfer",
+            "amount": 500.00,
+            "frequency": "monthly",
+            "next_date": "2026-12-15",
+        },
+    ).json()
+
+    # 1. Execute scheduled transfer with P/I split (P=440, I=60, total=500)
+    exec1 = client.post(
+        f"/api/cashflows/{sched['id']}/execute",
+        json={
+            "posted_date": "2026-12-15",
+            "amount": 500.00,
+            "principal_amount": 440.00,
+            "interest_amount": 60.00,
+        },
+    )
+    assert exec1.status_code == 200, exec1.text
+    body1 = exec1.json()
+    ledger_id = body1["ledger_entry"]["id"]
+
+    # Checking debited by FULL $500 -> 4500.00; Card reduced by PRINCIPAL ONLY $440 -> 2560.00
+    assert body1["asset_account"]["balance"] == 4500.00
+    assert body1["debt_account"]["balance"] == 2560.00
+    assert body1["debt_payment"]["entry_type"] == "payment"
+    assert body1["debt_payment"]["amount"] == 500.00
+    assert body1["debt_payment"]["principal_amount"] == 440.00
+    assert body1["debt_payment"]["interest_amount"] == 60.00
+
+    # 2. Edit ledger entry amount & P/I split (550: P=480, I=70)
+    edit_resp = client.patch(
+        f"/api/cashflows/ledger/{ledger_id}",
+        json={
+            "amount": 550.00,
+            "principal_amount": 480.00,
+            "interest_amount": 70.00,
+        },
+    )
+    assert edit_resp.status_code == 200, edit_resp.text
+    assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 4450.00
+    assert client.get(f"/api/debts/{card['id']}").json()["balance"] == 2520.00
+
+    # 3. Clear P/I split via ledger edit -> full $550 reduces card (-$70 more => 2450.00)
+    clear_resp = client.patch(
+        f"/api/cashflows/ledger/{ledger_id}",
+        json={
+            "principal_amount": None,
+            "interest_amount": None,
+            "escrow_amount": None,
+        },
+    )
+    assert clear_resp.status_code == 200, clear_resp.text
+    assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 4450.00
+    assert client.get(f"/api/debts/{card['id']}").json()["balance"] == 2450.00
+
+    # 4. Re-apply P/I split (P=480, I=70 -> card 2520.00), then REVERSE -> checking 5000.00, card 3000.00
+    assert (
+        client.patch(
+            f"/api/cashflows/ledger/{ledger_id}",
+            json={"principal_amount": 480.00, "interest_amount": 70.00},
+        ).status_code
+        == 200
+    )
+    assert client.get(f"/api/debts/{card['id']}").json()["balance"] == 2520.00
+
+    rev = client.post(
+        f"/api/cashflows/ledger/{ledger_id}/reverse",
+        json={"posted_date": "2026-12-16"},
+    )
+    assert rev.status_code == 200, rev.text
+    assert rev.json()["asset_account"]["balance"] == 5000.00
+    assert rev.json()["debt_account"]["balance"] == 3000.00
+    assert client.get(f"/api/debts/{card['id']}/payments").json() == []
+
+    # 5. Execute next cycle with P/I split, then DELETE ledger entry -> restores checking +500, card +450
+    exec2 = client.post(
+        f"/api/cashflows/{sched['id']}/execute",
+        json={
+            "posted_date": "2027-01-15",
+            "amount": 500.00,
+            "principal_amount": 450.00,
+            "interest_amount": 50.00,
+        },
+    )
+    assert exec2.status_code == 200, exec2.text
+    assert exec2.json()["asset_account"]["balance"] == 4500.00
+    assert exec2.json()["debt_account"]["balance"] == 2550.00
+
+    assert client.delete(f"/api/cashflows/ledger/{exec2.json()['ledger_entry']['id']}").status_code == 200
+    assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 5000.00
+    assert client.get(f"/api/debts/{card['id']}").json()["balance"] == 3000.00
+    assert client.get(f"/api/debts/{card['id']}/payments").json() == []

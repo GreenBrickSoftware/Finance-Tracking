@@ -8,6 +8,8 @@ export type DebtCategory =
   | "line_of_credit"
   | "mortgage";
 
+export type DebtEntryType = "payment" | "interest_charge" | "fee" | "adjustment";
+
 export type AssetAccountType = "checking" | "savings" | "investment" | "property";
 
 export type AssetSubtype =
@@ -117,6 +119,7 @@ export interface DebtAccountResponse {
 }
 
 export interface DebtPaymentCreate {
+  entry_type?: DebtEntryType;
   amount?: number | null;
   principal_amount?: number | null;
   interest_amount?: number | null;
@@ -126,6 +129,7 @@ export interface DebtPaymentCreate {
 }
 
 export interface DebtPaymentUpdate {
+  entry_type?: DebtEntryType | null;
   amount?: number | null;
   principal_amount?: number | null;
   interest_amount?: number | null;
@@ -138,6 +142,7 @@ export interface DebtPaymentResponse {
   id: number;
   debt_account_id: number;
   user_id: number;
+  entry_type: DebtEntryType;
   amount: number;
   principal_amount: number | null;
   interest_amount: number | null;

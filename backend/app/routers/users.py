@@ -230,7 +230,7 @@ def export_user_data(
                 "record_type": "debt_payment",
                 "id": payment.id,
                 "name_or_title": "",
-                "category_or_type": "payment",
+                "category_or_type": payment.entry_type,
                 "subtype": "",
                 "account_last4": "",
                 "amount_or_balance": f"{payment.amount:.2f}",
