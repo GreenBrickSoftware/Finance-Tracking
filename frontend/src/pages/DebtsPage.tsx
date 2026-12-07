@@ -79,6 +79,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [debtModalOpen, setDebtModalOpen] = useState(false);
   const [editingDebt, setEditingDebt] = useState<DebtAccountResponse | null>(null);
   const [debtForm, setDebtForm] = useState<DebtFormState>(EMPTY_DEBT_FORM);
+  const [debtModalError, setDebtModalError] = useState<string | null>(null);
   const [savingDebt, setSavingDebt] = useState(false);
 
   // Log Payment modal state
@@ -152,12 +153,14 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
 
   function openCreateModal() {
     setEditingDebt(null);
+    setDebtModalError(null);
     setDebtForm(EMPTY_DEBT_FORM);
     setDebtModalOpen(true);
   }
 
   function openEditModal(debt: DebtAccountResponse) {
     setEditingDebt(debt);
+    setDebtModalError(null);
     setDebtForm({
       name: debt.name,
       category: debt.category,
@@ -179,6 +182,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     event.preventDefault();
     setSavingDebt(true);
     setErrorMsg(null);
+    setDebtModalError(null);
     setStatusMsg(null);
 
     const balance = Number.parseFloat(debtForm.balance);
@@ -197,7 +201,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     const cleanedNotes = debtForm.notes.trim();
 
     if (cleanedLast4 && !ACCOUNT_LAST4_REGEX.test(cleanedLast4)) {
-      setErrorMsg("Last 4 digits must be exactly 4 numeric digits (0-9).");
+      setDebtModalError("Last 4 digits must be exactly 4 numeric digits (0-9).");
       setSavingDebt(false);
       return;
     }
@@ -206,7 +210,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       originalBalance !== null &&
       (!Number.isFinite(originalBalance) || originalBalance < 0)
     ) {
-      setErrorMsg("Original balance must be a valid non-negative number.");
+      setDebtModalError("Original balance must be a valid non-negative number.");
       setSavingDebt(false);
       return;
     }
@@ -222,7 +226,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       dueDay < 1 ||
       dueDay > 31
     ) {
-      setErrorMsg("Please enter valid non-negative numbers and a due day between 1 and 31.");
+      setDebtModalError("Please enter valid non-negative numbers and a due day between 1 and 31.");
       setSavingDebt(false);
       return;
     }
@@ -248,18 +252,23 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     };
 
     try {
-      const label = formatAccountLabel(payload);
-      if (editingDebt) {
-        await api.updateDebt(editingDebt.id, payload);
-        setStatusMsg(`Updated "${label}".`);
-      } else {
-        await api.createDebt(payload);
-        setStatusMsg(`Added "${label}".`);
-      }
+      const saved = editingDebt
+        ? await api.updateDebt(editingDebt.id, payload)
+        : await api.createDebt(payload);
+      const label = formatAccountLabel(saved);
+      setDebts((prev) => {
+        if (!includeInactive && !saved.is_active) {
+          return prev.filter((d) => d.id !== saved.id);
+        }
+        const exists = prev.some((d) => d.id === saved.id);
+        return exists ? prev.map((d) => (d.id === saved.id ? saved : d)) : [...prev, saved];
+      });
+      setStatusMsg(editingDebt ? `Updated "${label}".` : `Added "${label}".`);
+      setEditingDebt(null);
       setDebtModalOpen(false);
       await loadDebts();
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to save debt account.");
+      setDebtModalError(err instanceof ApiError ? err.message : "Failed to save debt account.");
     } finally {
       setSavingDebt(false);
     }
@@ -733,7 +742,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                       {debt.notes && (
                         <p
                           title={debt.notes}
-                          className="mt-3 line-clamp-2 break-words rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300"
+                          className="mt-3 line-clamp-2 whitespace-pre-wrap break-words rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300"
                         >
                           {debt.notes}
                         </p>
@@ -827,6 +836,12 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {debtModalError && (
+              <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+                {debtModalError}
+              </div>
+            )}
 
             <form onSubmit={handleSaveDebt} className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">

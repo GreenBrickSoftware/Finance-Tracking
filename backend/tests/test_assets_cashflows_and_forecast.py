@@ -210,6 +210,78 @@ def test_asset_account_last4_and_notes_crud_and_validation(client: TestClient) -
     assert client.get(f"/api/assets/{acc_id}").json()["account_last4"] is None
 
 
+def test_asset_account_note_edit_roundtrip_list_get_update_clear_and_no_store(
+    client: TestClient,
+) -> None:
+    """Regression test: saving, fetching, updating, and clearing notes on an asset account."""
+    _register(client, "asset_note_rt", "asset_note_rt@example.com")
+
+    created = client.post(
+        "/api/assets",
+        json={
+            "name": "Ally High-Yield Savings",
+            "account_type": "savings",
+            "subtype": None,
+            "account_last4": None,
+            "notes": None,
+            "balance": 12500.00,
+        },
+    )
+    assert created.status_code == 201
+    asset = created.json()
+    asset_id = asset["id"]
+    assert asset["notes"] is None
+
+    # Simulate Edit modal saving a note via full PATCH payload
+    patched = client.patch(
+        f"/api/assets/{asset_id}",
+        json={
+            "name": "Ally High-Yield Savings",
+            "account_type": "savings",
+            "subtype": None,
+            "account_last4": "0194",
+            "notes": "Emergency fund\n4.20% APY",
+            "balance": 12500.00,
+        },
+    )
+    assert patched.status_code == 200
+    assert patched.headers.get("cache-control") == "no-store"
+    assert patched.json()["account_last4"] == "0194"
+    assert patched.json()["notes"] == "Emergency fund\n4.20% APY"
+
+    # Fetch back via both list and detail endpoints (simulating reopening Edit & page reload)
+    listed = client.get("/api/assets")
+    assert listed.status_code == 200
+    assert listed.headers.get("cache-control") == "no-store"
+    matched = [item for item in listed.json() if item["id"] == asset_id]
+    assert len(matched) == 1
+    assert matched[0]["account_last4"] == "0194"
+    assert matched[0]["notes"] == "Emergency fund\n4.20% APY"
+
+    fetched = client.get(f"/api/assets/{asset_id}")
+    assert fetched.status_code == 200
+    assert fetched.headers.get("cache-control") == "no-store"
+    assert fetched.json()["notes"] == "Emergency fund\n4.20% APY"
+
+    # Inline balance update must preserve saved notes & account_last4
+    bal_updated = client.patch(f"/api/assets/{asset_id}", json={"balance": 13000.00})
+    assert bal_updated.status_code == 200
+    assert bal_updated.json()["notes"] == "Emergency fund\n4.20% APY"
+    assert bal_updated.json()["account_last4"] == "0194"
+
+    # Update note, then clear it via empty string and verify persistence on list & detail endpoints
+    updated = client.patch(f"/api/assets/{asset_id}", json={"notes": "6-month reserve target"})
+    assert updated.status_code == 200
+    assert updated.json()["notes"] == "6-month reserve target"
+    assert client.get(f"/api/assets/{asset_id}").json()["notes"] == "6-month reserve target"
+
+    cleared = client.patch(f"/api/assets/{asset_id}", json={"notes": ""})
+    assert cleared.status_code == 200
+    assert cleared.json()["notes"] is None
+    assert client.get("/api/assets").json()[0]["notes"] is None
+    assert client.get(f"/api/assets/{asset_id}").json()["notes"] is None
+
+
 def test_scheduled_cashflow_crud_execute_now_deactivation_and_linked_debt(
     client: TestClient,
 ) -> None:
