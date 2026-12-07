@@ -23,5 +23,6 @@
 
 - All authenticated endpoints depend on `get_current_user` and filter every query by `user_id == current_user.id`.
 - `PUT /api/users/password` requires verifying the current password before updating and rotates the session cookie.
-- `GET /api/users/export?format=json|csv` exports only the authenticated user's records across all financial tables.
-- `DELETE /api/users/me` permanently deletes the authenticated user and cascades deletion across all owned tables, clearing the session cookie.
+- `GET /api/users/export?format=json|csv` exports only the authenticated user's records across all financial tables; SMTP passwords (`smtp_password_encrypted`) are never exported or returned by any endpoint (`has_smtp_password: bool` is exposed instead).
+- Per-account SMTP relay passwords are encrypted at rest with authenticated Fernet encryption (`cryptography.fernet.Fernet`) using a key derived from `SECRET_KEY`, and SMTP error logs sanitize credentials before persistence or display.
+- `DELETE /api/users/me` permanently deletes the authenticated user and cascades deletion across all owned tables (including email notification settings and delivery logs), clearing the session cookie.

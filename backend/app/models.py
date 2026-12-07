@@ -64,6 +64,17 @@ class User(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    email_notification_settings: Mapped["EmailNotificationSettings | None"] = relationship(
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    email_notification_logs: Mapped[list["EmailNotificationLog"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
 
 class DebtAccount(Base):
@@ -358,3 +369,110 @@ class PayoffPlan(Base):
     )
 
     user: Mapped["User"] = relationship(back_populates="payoff_plans")
+
+
+class EmailNotificationSettings(Base):
+    __tablename__ = "email_notification_settings"
+    __table_args__ = (
+        CheckConstraint(
+            "smtp_port >= 1 AND smtp_port <= 65535",
+            name="ck_email_notification_settings_smtp_port",
+        ),
+        CheckConstraint(
+            "smtp_security IN ('starttls', 'ssl', 'none')",
+            name="ck_email_notification_settings_smtp_security",
+        ),
+        CheckConstraint(
+            "low_balance_threshold >= 0",
+            name="ck_email_notification_settings_low_balance_threshold",
+        ),
+        CheckConstraint(
+            "digest_hour_utc >= 0 AND digest_hour_utc <= 23",
+            name="ck_email_notification_settings_digest_hour_utc",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0")
+    )
+    smtp_host: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    smtp_port: Mapped[int] = mapped_column(Integer, nullable=False, default=587)
+    smtp_security: Mapped[str] = mapped_column(String(16), nullable=False, default="starttls")
+    smtp_username: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    smtp_password_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    from_email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    from_name: Mapped[str] = mapped_column(
+        String(150), nullable=False, default="Debt & Cashflow Tracker"
+    )
+    to_email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    upcoming_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("1")
+    )
+    upcoming_days: Mapped[str] = mapped_column(String(64), nullable=False, default="[1, 3, 7]")
+    low_balance_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("1")
+    )
+    low_balance_days: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="[7, 14, 21, 30]"
+    )
+    low_balance_threshold: Mapped[Decimal] = mapped_column(
+        Numeric(12, 2), nullable=False, default=Decimal("0.00")
+    )
+    missed_items_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("1")
+    )
+    digest_hour_utc: Mapped[int] = mapped_column(Integer, nullable=False, default=13)
+    last_evaluated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    user: Mapped["User"] = relationship(back_populates="email_notification_settings")
+
+
+class EmailNotificationLog(Base):
+    __tablename__ = "email_notification_logs"
+    __table_args__ = (
+        CheckConstraint(
+            "notification_type IN ('test', 'digest', 'upcoming', 'low_balance', 'missed')",
+            name="ck_email_notification_logs_type",
+        ),
+        CheckConstraint(
+            "status IN ('sent', 'failed')",
+            name="ck_email_notification_logs_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    notification_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    dedupe_key: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    recipient: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, index=True
+    )
+
+    user: Mapped["User"] = relationship(back_populates="email_notification_logs")

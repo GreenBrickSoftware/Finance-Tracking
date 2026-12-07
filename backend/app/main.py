@@ -1,5 +1,6 @@
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -17,8 +18,10 @@ from app.routers.assets import router as assets_router
 from app.routers.auth import router as auth_router
 from app.routers.cashflows import router as cashflows_router
 from app.routers.debts import router as debts_router
+from app.routers.notifications import router as notifications_router
 from app.routers.users import router as users_router
 from app.schemas import CANONICAL_OPENAPI_SCHEMAS, HealthResponse
+from app.services.notification_service import email_notification_scheduler_loop
 
 RESERVED_BACKEND_PREFIXES = frozenset({"api", "health", "openapi.json", "docs", "redoc"})
 
@@ -39,10 +42,23 @@ def _is_reserved_backend_path(normalized_path: str) -> bool:
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Initialize SQLite schema idempotently on application startup."""
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    """Initialize SQLite schema idempotently and run the optional email scheduler."""
     init_db()
-    yield
+    settings_provider = application.dependency_overrides.get(get_settings, get_settings)
+    active_settings = settings_provider()
+
+    scheduler_task: asyncio.Task[None] | None = None
+    if active_settings.EMAIL_SCHEDULER_ENABLED:
+        scheduler_task = asyncio.create_task(email_notification_scheduler_loop(active_settings))
+
+    try:
+        yield
+    finally:
+        if scheduler_task is not None:
+            scheduler_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await scheduler_task
 
 
 def create_app(static_dir: Path | str | None = None) -> FastAPI:
@@ -83,6 +99,7 @@ def create_app(static_dir: Path | str | None = None) -> FastAPI:
     application.include_router(assets_router)
     application.include_router(cashflows_router)
     application.include_router(analytics_router)
+    application.include_router(notifications_router)
 
     @application.get("/health", response_model=HealthResponse, tags=["system"])
     def health_check(db: Session = Depends(get_db)) -> HealthResponse:
