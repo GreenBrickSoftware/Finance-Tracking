@@ -3,6 +3,8 @@ import type {
   AssetAccountResponse,
   AssetAccountUpdate,
   AuthConfigResponse,
+  BackupRestoreRequest,
+  BackupRestoreResponse,
   CashflowExecuteRequest,
   CashflowExecuteResponse,
   CashflowForecastResponse,
@@ -156,6 +158,11 @@ export const api = {
   deleteAccount: () =>
     requestJson<MessageResponse>("/api/users/me", {
       method: "DELETE",
+    }),
+  restoreBackup: (payload: BackupRestoreRequest) =>
+    requestJson<BackupRestoreResponse>("/api/users/me/restore", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   getExportUrl: (format: "json" | "csv") => `/api/users/export?format=${format}`,
   downloadExport: async (format: "json" | "csv"): Promise<void> => {

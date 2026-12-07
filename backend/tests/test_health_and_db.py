@@ -607,5 +607,9 @@ def test_openapi_file_matches_live_schema(client: TestClient) -> None:
         "MissedAlertItem",
         "EmailNotificationRunRequest",
         "EmailNotificationRunResponse",
+        "BackupPayload",
+        "BackupRestoreCounts",
+        "BackupRestoreRequest",
+        "BackupRestoreResponse",
     }
     assert required_contract_schemas.issubset(set(component_schemas.keys()))

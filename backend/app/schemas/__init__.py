@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.analytics import (
     CashflowForecastResponse,
@@ -83,9 +83,24 @@ from app.schemas.notification import (
     SmtpSecurity,
     UpcomingAlertItem,
 )
+from app.schemas.backup import (
+    BACKUP_SCHEMA_VERSION,
+    BackupAssetAccountItem,
+    BackupCashflowLedgerItem,
+    BackupDebtAccountItem,
+    BackupDebtPaymentItem,
+    BackupEmailNotificationSettingsItem,
+    BackupPayload,
+    BackupPayoffPlanItem,
+    BackupRestoreCounts,
+    BackupRestoreRequest,
+    BackupRestoreResponse,
+    BackupScheduledCashflowItem,
+)
 
 
 class UserDataExport(BaseModel):
+    schema_version: int = BACKUP_SCHEMA_VERSION
     exported_at: datetime
     user: UserResponse
     debt_accounts: list[DebtAccountResponse]
@@ -93,6 +108,7 @@ class UserDataExport(BaseModel):
     asset_accounts: list[AssetAccountResponse]
     scheduled_cashflows: list[ScheduledCashflowResponse]
     cashflow_ledger: list[CashflowLedgerResponse]
+    payoff_plans: list[PayoffPlanResponse] = Field(default_factory=list)
     email_notification_settings: EmailNotificationSettingsSummary | None = None
 
 
@@ -147,6 +163,10 @@ CANONICAL_OPENAPI_SCHEMAS: tuple[tuple[type[BaseModel], Literal["validation", "s
     (MissedAlertItem, "serialization"),
     (EmailNotificationRunRequest, "validation"),
     (EmailNotificationRunResponse, "serialization"),
+    (BackupPayload, "validation"),
+    (BackupRestoreCounts, "serialization"),
+    (BackupRestoreRequest, "validation"),
+    (BackupRestoreResponse, "serialization"),
 )
 
 __all__ = [
@@ -159,6 +179,18 @@ __all__ = [
     "AssetBalanceUpdate",
     "AssetSubtype",
     "AuthConfigResponse",
+    "BACKUP_SCHEMA_VERSION",
+    "BackupAssetAccountItem",
+    "BackupCashflowLedgerItem",
+    "BackupDebtAccountItem",
+    "BackupDebtPaymentItem",
+    "BackupEmailNotificationSettingsItem",
+    "BackupPayload",
+    "BackupPayoffPlanItem",
+    "BackupRestoreCounts",
+    "BackupRestoreRequest",
+    "BackupRestoreResponse",
+    "BackupScheduledCashflowItem",
     "CANONICAL_OPENAPI_SCHEMAS",
     "CashflowExecuteRequest",
     "CashflowExecuteResponse",

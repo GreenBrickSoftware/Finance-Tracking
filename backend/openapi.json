@@ -245,6 +245,48 @@
         }
       }
     },
+    "/api/users/me/restore": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Restore Account Backup",
+        "description": "Validate (dry_run=true) or atomically restore a JSON backup for the authenticated user.",
+        "operationId": "restore_account_backup_api_users_me_restore_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupRestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupRestoreResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/users/me": {
       "delete": {
         "tags": [
@@ -2646,6 +2688,155 @@
           "allow_registration"
         ],
         "title": "AuthConfigResponse"
+      },
+      "BackupRestoreCounts": {
+        "properties": {
+          "asset_accounts": {
+            "type": "integer",
+            "title": "Asset Accounts",
+            "default": 0
+          },
+          "debt_accounts": {
+            "type": "integer",
+            "title": "Debt Accounts",
+            "default": 0
+          },
+          "debt_payments": {
+            "type": "integer",
+            "title": "Debt Payments",
+            "default": 0
+          },
+          "scheduled_cashflows": {
+            "type": "integer",
+            "title": "Scheduled Cashflows",
+            "default": 0
+          },
+          "cashflow_ledger": {
+            "type": "integer",
+            "title": "Cashflow Ledger",
+            "default": 0
+          },
+          "payoff_plans": {
+            "type": "integer",
+            "title": "Payoff Plans",
+            "default": 0
+          },
+          "email_notification_settings": {
+            "type": "integer",
+            "title": "Email Notification Settings",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "BackupRestoreCounts"
+      },
+      "BackupRestoreRequest": {
+        "properties": {
+          "backup": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Backup"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false
+          },
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "backup"
+        ],
+        "title": "BackupRestoreRequest"
+      },
+      "BackupRestoreResponse": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "restored": {
+            "type": "boolean",
+            "title": "Restored"
+          },
+          "valid": {
+            "type": "boolean",
+            "title": "Valid"
+          },
+          "schema_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Version"
+          },
+          "source_exported_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Exported At"
+          },
+          "source_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Username"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/BackupRestoreCounts"
+          },
+          "existing_counts": {
+            "$ref": "#/components/schemas/BackupRestoreCounts"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Errors"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dry_run",
+          "restored",
+          "valid",
+          "counts",
+          "existing_counts",
+          "detail"
+        ],
+        "title": "BackupRestoreResponse"
       },
       "CashflowExecuteRequest": {
         "properties": {
@@ -5964,6 +6155,978 @@
         ],
         "title": "ValidationError"
       },
+      "BackupAssetAccountItem": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "User Id"
+          },
+          "name": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "account_type": {
+            "$ref": "#/components/schemas/AssetAccountType"
+          },
+          "subtype": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetSubtype"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0.00",
+            "title": "Balance"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "name",
+          "account_type"
+        ],
+        "title": "BackupAssetAccountItem",
+        "type": "object"
+      },
+      "BackupCashflowLedgerItem": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "User Id"
+          },
+          "asset_account_id": {
+            "title": "Asset Account Id",
+            "type": "integer"
+          },
+          "to_asset_account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "To Asset Account Id"
+          },
+          "linked_debt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Linked Debt Id"
+          },
+          "linked_payment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Linked Payment Id"
+          },
+          "scheduled_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scheduled Id"
+          },
+          "title": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "flow_type": {
+            "$ref": "#/components/schemas/CashflowType"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "posted_date": {
+            "format": "date",
+            "title": "Posted Date",
+            "type": "string"
+          },
+          "is_reversed": {
+            "default": false,
+            "title": "Is Reversed",
+            "type": "boolean"
+          },
+          "reversed_entry_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reversed Entry Id"
+          }
+        },
+        "required": [
+          "asset_account_id",
+          "title",
+          "flow_type",
+          "amount",
+          "posted_date"
+        ],
+        "title": "BackupCashflowLedgerItem",
+        "type": "object"
+      },
+      "BackupDebtAccountItem": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "User Id"
+          },
+          "name": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/DebtCategory"
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Balance"
+          },
+          "apr": {
+            "anyOf": [
+              {
+                "maximum": 999.999,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Apr"
+          },
+          "min_payment": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Min Payment"
+          },
+          "due_day": {
+            "maximum": 31,
+            "minimum": 1,
+            "title": "Due Day",
+            "type": "integer"
+          },
+          "credit_limit": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "ge": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Credit Limit"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "name",
+          "category",
+          "balance",
+          "apr",
+          "min_payment",
+          "due_day"
+        ],
+        "title": "BackupDebtAccountItem",
+        "type": "object"
+      },
+      "BackupDebtPaymentItem": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "debt_account_id": {
+            "title": "Debt Account Id",
+            "type": "integer"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "User Id"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "payment_date": {
+            "format": "date",
+            "title": "Payment Date",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Note"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created At"
+          }
+        },
+        "required": [
+          "debt_account_id",
+          "amount",
+          "payment_date"
+        ],
+        "title": "BackupDebtPaymentItem",
+        "type": "object"
+      },
+      "BackupEmailNotificationSettingsItem": {
+        "properties": {
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "smtp_host": {
+            "default": "",
+            "maxLength": 255,
+            "title": "Smtp Host",
+            "type": "string"
+          },
+          "smtp_port": {
+            "default": 587,
+            "maximum": 65535,
+            "minimum": 1,
+            "title": "Smtp Port",
+            "type": "integer"
+          },
+          "smtp_security": {
+            "$ref": "#/components/schemas/SmtpSecurity",
+            "default": "starttls"
+          },
+          "smtp_username": {
+            "default": "",
+            "maxLength": 255,
+            "title": "Smtp Username",
+            "type": "string"
+          },
+          "has_smtp_password": {
+            "default": false,
+            "title": "Has Smtp Password",
+            "type": "boolean"
+          },
+          "from_email": {
+            "default": "",
+            "maxLength": 255,
+            "title": "From Email",
+            "type": "string"
+          },
+          "from_name": {
+            "default": "Debt & Cashflow Tracker",
+            "maxLength": 150,
+            "title": "From Name",
+            "type": "string"
+          },
+          "to_email": {
+            "default": "",
+            "maxLength": 255,
+            "title": "To Email",
+            "type": "string"
+          },
+          "effective_to_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Effective To Email"
+          },
+          "upcoming_enabled": {
+            "default": true,
+            "title": "Upcoming Enabled",
+            "type": "boolean"
+          },
+          "upcoming_days": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Upcoming Days",
+            "type": "array"
+          },
+          "low_balance_enabled": {
+            "default": true,
+            "title": "Low Balance Enabled",
+            "type": "boolean"
+          },
+          "low_balance_days": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Low Balance Days",
+            "type": "array"
+          },
+          "low_balance_threshold": {
+            "anyOf": [
+              {
+                "maximum": 999999999.99,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0.00",
+            "title": "Low Balance Threshold"
+          },
+          "missed_items_enabled": {
+            "default": true,
+            "title": "Missed Items Enabled",
+            "type": "boolean"
+          },
+          "digest_hour_utc": {
+            "default": 13,
+            "maximum": 23,
+            "minimum": 0,
+            "title": "Digest Hour Utc",
+            "type": "integer"
+          },
+          "last_evaluated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Evaluated At"
+          },
+          "last_sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Sent At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Error"
+          }
+        },
+        "title": "BackupEmailNotificationSettingsItem",
+        "type": "object"
+      },
+      "BackupPayload": {
+        "properties": {
+          "schema_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Schema Version"
+          },
+          "exported_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Exported At"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "User"
+          },
+          "asset_accounts": {
+            "items": {
+              "$ref": "#/components/schemas/BackupAssetAccountItem"
+            },
+            "title": "Asset Accounts",
+            "type": "array"
+          },
+          "debt_accounts": {
+            "items": {
+              "$ref": "#/components/schemas/BackupDebtAccountItem"
+            },
+            "title": "Debt Accounts",
+            "type": "array"
+          },
+          "debt_payments": {
+            "items": {
+              "$ref": "#/components/schemas/BackupDebtPaymentItem"
+            },
+            "title": "Debt Payments",
+            "type": "array"
+          },
+          "scheduled_cashflows": {
+            "items": {
+              "$ref": "#/components/schemas/BackupScheduledCashflowItem"
+            },
+            "title": "Scheduled Cashflows",
+            "type": "array"
+          },
+          "cashflow_ledger": {
+            "items": {
+              "$ref": "#/components/schemas/BackupCashflowLedgerItem"
+            },
+            "title": "Cashflow Ledger",
+            "type": "array"
+          },
+          "payoff_plans": {
+            "items": {
+              "$ref": "#/components/schemas/BackupPayoffPlanItem"
+            },
+            "title": "Payoff Plans",
+            "type": "array"
+          },
+          "email_notification_settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BackupEmailNotificationSettingsItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "title": "BackupPayload",
+        "type": "object"
+      },
+      "BackupPayoffPlanItem": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "User Id"
+          },
+          "strategy": {
+            "enum": [
+              "avalanche",
+              "snowball"
+            ],
+            "title": "Strategy",
+            "type": "string"
+          },
+          "goal_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Goal Date"
+          },
+          "extra_monthly_payment": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0.00",
+            "title": "Extra Monthly Payment"
+          },
+          "target_monthly_payment": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0.00",
+            "title": "Target Monthly Payment"
+          },
+          "baseline_total_debt": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0.00",
+            "title": "Baseline Total Debt"
+          },
+          "plan_start_date": {
+            "format": "date",
+            "title": "Plan Start Date",
+            "type": "string"
+          },
+          "projected_debt_free_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Projected Debt Free Date"
+          },
+          "projected_months_to_debt_free": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Projected Months To Debt Free",
+            "type": "integer"
+          },
+          "projected_total_interest": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0.00",
+            "title": "Projected Total Interest"
+          },
+          "projected_total_paid": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0.00",
+            "title": "Projected Total Paid"
+          },
+          "payoff_order": {
+            "items": {
+              "$ref": "#/components/schemas/PayoffOrderStep-Input"
+            },
+            "title": "Payoff Order",
+            "type": "array"
+          },
+          "monthly_schedule": {
+            "items": {
+              "$ref": "#/components/schemas/PayoffPlanSchedulePoint-Input"
+            },
+            "title": "Monthly Schedule",
+            "type": "array"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "strategy",
+          "plan_start_date"
+        ],
+        "title": "BackupPayoffPlanItem",
+        "type": "object"
+      },
+      "BackupScheduledCashflowItem": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "User Id"
+          },
+          "asset_account_id": {
+            "title": "Asset Account Id",
+            "type": "integer"
+          },
+          "to_asset_account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "To Asset Account Id"
+          },
+          "linked_debt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Linked Debt Id"
+          },
+          "title": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "flow_type": {
+            "$ref": "#/components/schemas/CashflowType"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "frequency": {
+            "$ref": "#/components/schemas/CashflowFrequency"
+          },
+          "next_date": {
+            "format": "date",
+            "title": "Next Date",
+            "type": "string"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "End Date"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "asset_account_id",
+          "title",
+          "flow_type",
+          "amount",
+          "frequency",
+          "next_date"
+        ],
+        "title": "BackupScheduledCashflowItem",
+        "type": "object"
+      },
       "EmailNotificationSettingsSummary": {
         "properties": {
           "enabled": {
@@ -6096,8 +7259,357 @@
         "title": "EmailNotificationSettingsSummary",
         "type": "object"
       },
+      "PayoffOrderStep-Input": {
+        "properties": {
+          "priority": {
+            "title": "Priority",
+            "type": "integer"
+          },
+          "debt_account_id": {
+            "title": "Debt Account Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "initial_balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Initial Balance"
+          },
+          "apr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Apr"
+          },
+          "min_payment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Min Payment"
+          },
+          "target_payoff_month": {
+            "title": "Target Payoff Month",
+            "type": "integer"
+          },
+          "target_payoff_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Payoff Date"
+          },
+          "total_interest": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Total Interest"
+          },
+          "total_paid": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Total Paid"
+          },
+          "focus_start_month": {
+            "default": 1,
+            "title": "Focus Start Month",
+            "type": "integer"
+          },
+          "rollover_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0.00",
+            "title": "Rollover Amount"
+          },
+          "focused_monthly_payment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "default": "0.00",
+            "title": "Focused Monthly Payment"
+          }
+        },
+        "required": [
+          "priority",
+          "debt_account_id",
+          "name",
+          "initial_balance",
+          "apr",
+          "min_payment",
+          "target_payoff_month",
+          "total_interest",
+          "total_paid"
+        ],
+        "title": "PayoffOrderStep",
+        "type": "object"
+      },
+      "PayoffOrderStep-Output": {
+        "properties": {
+          "priority": {
+            "title": "Priority",
+            "type": "integer"
+          },
+          "debt_account_id": {
+            "title": "Debt Account Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "initial_balance": {
+            "title": "Initial Balance",
+            "type": "number"
+          },
+          "apr": {
+            "title": "Apr",
+            "type": "number"
+          },
+          "min_payment": {
+            "title": "Min Payment",
+            "type": "number"
+          },
+          "target_payoff_month": {
+            "title": "Target Payoff Month",
+            "type": "integer"
+          },
+          "target_payoff_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Payoff Date"
+          },
+          "total_interest": {
+            "title": "Total Interest",
+            "type": "number"
+          },
+          "total_paid": {
+            "title": "Total Paid",
+            "type": "number"
+          },
+          "focus_start_month": {
+            "default": 1,
+            "title": "Focus Start Month",
+            "type": "integer"
+          },
+          "rollover_amount": {
+            "default": 0.0,
+            "title": "Rollover Amount",
+            "type": "number"
+          },
+          "focused_monthly_payment": {
+            "default": 0.0,
+            "title": "Focused Monthly Payment",
+            "type": "number"
+          }
+        },
+        "required": [
+          "priority",
+          "debt_account_id",
+          "name",
+          "initial_balance",
+          "apr",
+          "min_payment",
+          "target_payoff_month",
+          "total_interest",
+          "total_paid"
+        ],
+        "title": "PayoffOrderStep",
+        "type": "object"
+      },
+      "PayoffPlanSchedulePoint-Input": {
+        "properties": {
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "month_index": {
+            "title": "Month Index",
+            "type": "integer"
+          },
+          "month_date": {
+            "format": "date",
+            "title": "Month Date",
+            "type": "string"
+          },
+          "planned_monthly_payment": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Planned Monthly Payment"
+          },
+          "planned_cumulative_paid": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Planned Cumulative Paid"
+          },
+          "planned_remaining_balance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Planned Remaining Balance"
+          },
+          "planned_cumulative_interest": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Planned Cumulative Interest"
+          },
+          "planned_cumulative_principal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Planned Cumulative Principal"
+          }
+        },
+        "required": [
+          "month",
+          "month_index",
+          "month_date",
+          "planned_monthly_payment",
+          "planned_cumulative_paid",
+          "planned_remaining_balance",
+          "planned_cumulative_interest",
+          "planned_cumulative_principal"
+        ],
+        "title": "PayoffPlanSchedulePoint",
+        "type": "object"
+      },
+      "PayoffPlanSchedulePoint-Output": {
+        "properties": {
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "month_index": {
+            "title": "Month Index",
+            "type": "integer"
+          },
+          "month_date": {
+            "format": "date",
+            "title": "Month Date",
+            "type": "string"
+          },
+          "planned_monthly_payment": {
+            "title": "Planned Monthly Payment",
+            "type": "number"
+          },
+          "planned_cumulative_paid": {
+            "title": "Planned Cumulative Paid",
+            "type": "number"
+          },
+          "planned_remaining_balance": {
+            "title": "Planned Remaining Balance",
+            "type": "number"
+          },
+          "planned_cumulative_interest": {
+            "title": "Planned Cumulative Interest",
+            "type": "number"
+          },
+          "planned_cumulative_principal": {
+            "title": "Planned Cumulative Principal",
+            "type": "number"
+          }
+        },
+        "required": [
+          "month",
+          "month_index",
+          "month_date",
+          "planned_monthly_payment",
+          "planned_cumulative_paid",
+          "planned_remaining_balance",
+          "planned_cumulative_interest",
+          "planned_cumulative_principal"
+        ],
+        "title": "PayoffPlanSchedulePoint",
+        "type": "object"
+      },
       "UserDataExport": {
         "properties": {
+          "schema_version": {
+            "default": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          },
           "exported_at": {
             "format": "date-time",
             "title": "Exported At",
@@ -6139,6 +7651,13 @@
               "$ref": "#/components/schemas/CashflowLedgerResponse"
             },
             "title": "Cashflow Ledger",
+            "type": "array"
+          },
+          "payoff_plans": {
+            "items": {
+              "$ref": "#/components/schemas/PayoffPlanResponse"
+            },
+            "title": "Payoff Plans",
             "type": "array"
           },
           "email_notification_settings": {

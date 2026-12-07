@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
+import { BackupRestoreSection } from "../components/BackupRestoreSection";
 import { EmailNotificationsSection } from "../components/EmailNotificationsSection";
 import type { UserResponse } from "../types/api";
 import { formatDate } from "../utils/format";
@@ -28,9 +29,10 @@ export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
-  // Export state
+  // Export & restore refresh state
   const [exporting, setExporting] = useState<"json" | "csv" | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [notificationsRefreshKey, setNotificationsRefreshKey] = useState(0);
 
   // Account deletion confirmation state
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -102,8 +104,8 @@ export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
           Account Settings
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Manage your password, SMTP email alerts, export your manual ledger, or permanently delete
-          your account.
+          Manage your password, SMTP email alerts, export or restore your manual ledger, or
+          permanently delete your account.
         </p>
       </div>
 
@@ -150,7 +152,7 @@ export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
       </section>
 
       {/* Email Notifications & SMTP Relay */}
-      <EmailNotificationsSection user={user} />
+      <EmailNotificationsSection key={notificationsRefreshKey} user={user} />
 
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Change Password */}
@@ -260,7 +262,8 @@ export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
                   Data Portability &amp; Backup
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Download all debts, payments, asset accounts, schedules, and ledger history
+                  Download or restore debts, payments, assets, payoff plan, schedules, ledger, and
+                  email settings
                 </p>
               </div>
             </div>
@@ -317,11 +320,17 @@ export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
                   {exporting === "csv" ? "Exporting..." : "CSV"}
                 </button>
               </div>
+
+              <BackupRestoreSection
+                user={user}
+                onRestored={() => setNotificationsRefreshKey((prev) => prev + 1)}
+              />
             </div>
           </div>
 
           <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">
-            Exports include only records owned by <span className="font-medium">{user.username}</span>.
+            Exports and restores apply strictly to records owned by{" "}
+            <span className="font-medium">{user.username}</span>.
           </p>
         </section>
       </div>
