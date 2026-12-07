@@ -11,7 +11,13 @@ import {
   YAxis,
 } from "recharts";
 import type { AssetAccountResponse, CashflowForecastResponse } from "../types/api";
-import { formatCompactCurrency, formatCurrency, formatDate, formatShortDate } from "../utils/format";
+import {
+  formatAccountLabel,
+  formatCompactCurrency,
+  formatCurrency,
+  formatDate,
+  formatShortDate,
+} from "../utils/format";
 
 interface CashflowChartProps {
   forecast: CashflowForecastResponse | null;
@@ -242,7 +248,7 @@ export function CashflowChart({
               <option value="">All Liquid Accounts</option>
               {liquidAccounts.map((acc) => (
                 <option key={acc.id} value={acc.id}>
-                  {acc.name} ({formatCurrency(acc.balance)})
+                  {formatAccountLabel(acc)} ({formatCurrency(acc.balance)})
                 </option>
               ))}
             </select>

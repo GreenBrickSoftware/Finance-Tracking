@@ -66,13 +66,19 @@ def _table_needs_migration(
 ) -> bool:
     """Return True if an existing SQLite table lacks required columns or updated CHECK constraints."""
     if table_name == "debt_accounts":
-        return "'mortgage'" not in create_sql
+        return (
+            "'mortgage'" not in create_sql
+            or "account_last4" not in existing_columns
+            or "notes" not in existing_columns
+        )
     if table_name == "asset_accounts":
         return (
             "'property'" not in create_sql
             or "'primary_home'" not in create_sql
             or "'rental_property'" not in create_sql
             or "'real_estate'" not in create_sql
+            or "account_last4" not in existing_columns
+            or "notes" not in existing_columns
         )
     if table_name == "scheduled_cashflows":
         return (

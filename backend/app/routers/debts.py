@@ -105,6 +105,8 @@ def create_debt(
         user_id=current_user.id,
         name=payload.name,
         category=payload.category.value,
+        account_last4=payload.account_last4,
+        notes=payload.notes,
         balance=payload.balance,
         apr=payload.apr,
         min_payment=payload.min_payment,

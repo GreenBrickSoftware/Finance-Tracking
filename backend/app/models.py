@@ -92,6 +92,10 @@ class DebtAccount(Base):
             "credit_limit IS NULL OR credit_limit >= 0",
             name="ck_debt_accounts_credit_limit_non_negative",
         ),
+        CheckConstraint(
+            "account_last4 IS NULL OR (length(account_last4) = 4 AND account_last4 GLOB '[0-9][0-9][0-9][0-9]')",
+            name="ck_debt_accounts_account_last4",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -100,6 +104,8 @@ class DebtAccount(Base):
     )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     category: Mapped[str] = mapped_column(String(32), nullable=False)
+    account_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     balance: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), nullable=False, default=Decimal("0.00")
     )
@@ -167,6 +173,10 @@ class AssetAccount(Base):
             "subtype IS NULL OR subtype IN ('401k', 'ira', 'roth_ira', 'brokerage', 'primary_home', 'rental_property', 'real_estate')",
             name="ck_asset_accounts_subtype",
         ),
+        CheckConstraint(
+            "account_last4 IS NULL OR (length(account_last4) = 4 AND account_last4 GLOB '[0-9][0-9][0-9][0-9]')",
+            name="ck_asset_accounts_account_last4",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -176,6 +186,8 @@ class AssetAccount(Base):
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     account_type: Mapped[str] = mapped_column(String(32), nullable=False)
     subtype: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    account_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     balance: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), nullable=False, default=Decimal("0.00")
     )

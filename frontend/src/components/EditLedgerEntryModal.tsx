@@ -17,6 +17,7 @@ import {
   ASSET_TYPE_LABELS,
   CASHFLOW_TYPE_LABELS,
   DEBT_CATEGORY_LABELS,
+  formatAccountLabel,
   formatCurrency,
 } from "../utils/format";
 
@@ -301,7 +302,7 @@ export function EditLedgerEntryModal({
               >
                 {assets.map((acc) => (
                   <option key={acc.id} value={acc.id}>
-                    {acc.name} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
+                    {formatAccountLabel(acc)} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
                     {formatCurrency(acc.balance)})
                   </option>
                 ))}
@@ -328,7 +329,7 @@ export function EditLedgerEntryModal({
                     <optgroup label="Asset Accounts">
                       {destinationAssets.map((acc) => (
                         <option key={`asset-${acc.id}`} value={`asset:${acc.id}`}>
-                          {acc.name} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
+                          {formatAccountLabel(acc)} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
                           {formatCurrency(acc.balance)})
                         </option>
                       ))}
@@ -338,7 +339,7 @@ export function EditLedgerEntryModal({
                     <optgroup label="Debts & Mortgages">
                       {selectableDebts.map((debt) => (
                         <option key={`debt-${debt.id}`} value={`debt:${debt.id}`}>
-                          {debt.name} ({DEBT_CATEGORY_LABELS[debt.category]} •{" "}
+                          {formatAccountLabel(debt)} ({DEBT_CATEGORY_LABELS[debt.category]} •{" "}
                           {formatCurrency(debt.balance)} bal)
                         </option>
                       ))}
@@ -363,7 +364,7 @@ export function EditLedgerEntryModal({
                   <option value="">None (Standard Expense)</option>
                   {selectableDebts.map((debt) => (
                     <option key={debt.id} value={debt.id}>
-                      {debt.name} ({formatCurrency(debt.balance)} bal)
+                      {formatAccountLabel(debt)} ({formatCurrency(debt.balance)} bal)
                     </option>
                   ))}
                 </select>

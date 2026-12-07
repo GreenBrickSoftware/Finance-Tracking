@@ -74,6 +74,8 @@ export interface PasswordChangeRequest {
 export interface DebtAccountCreate {
   name: string;
   category: DebtCategory;
+  account_last4?: string | null;
+  notes?: string | null;
   balance: number;
   apr: number;
   min_payment: number;
@@ -85,6 +87,8 @@ export interface DebtAccountCreate {
 export interface DebtAccountUpdate {
   name?: string | null;
   category?: DebtCategory | null;
+  account_last4?: string | null;
+  notes?: string | null;
   balance?: number | null;
   apr?: number | null;
   min_payment?: number | null;
@@ -98,6 +102,8 @@ export interface DebtAccountResponse {
   user_id: number;
   name: string;
   category: DebtCategory;
+  account_last4: string | null;
+  notes: string | null;
   balance: number;
   apr: number;
   min_payment: number;
@@ -134,6 +140,8 @@ export interface AssetAccountCreate {
   name: string;
   account_type: AssetAccountType;
   subtype?: AssetSubtype | null;
+  account_last4?: string | null;
+  notes?: string | null;
   balance?: number;
 }
 
@@ -141,6 +149,8 @@ export interface AssetAccountUpdate {
   name?: string | null;
   account_type?: AssetAccountType | null;
   subtype?: AssetSubtype | null;
+  account_last4?: string | null;
+  notes?: string | null;
   balance?: number | null;
 }
 
@@ -150,6 +160,8 @@ export interface AssetAccountResponse {
   name: string;
   account_type: AssetAccountType;
   subtype: AssetSubtype | null;
+  account_last4: string | null;
+  notes: string | null;
   balance: number;
   updated_at: string;
 }

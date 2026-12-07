@@ -31,6 +31,7 @@ import type {
   PayoffStrategy,
 } from "../types/api";
 import {
+  formatAccountLabel,
   formatCompactCurrency,
   formatCurrency,
   formatDate,
@@ -129,6 +130,11 @@ export function PayoffSimulator({
 
   const hasPayableDebt = useMemo(
     () => activeDebts.some((d) => d.is_active && d.balance > 0),
+    [activeDebts]
+  );
+
+  const activeDebtsById = useMemo(
+    () => new Map(activeDebts.map((d) => [d.id, d])),
     [activeDebts]
   );
 
@@ -890,7 +896,10 @@ export function PayoffSimulator({
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
                               <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
-                                {step.name}
+                                {formatAccountLabel({
+                                  name: step.name,
+                                  account_last4: activeDebtsById.get(step.debt_account_id)?.account_last4,
+                                })}
                               </h4>
                               <span className="rounded-md bg-rose-500/10 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
                                 {formatPercent(step.apr, 2)} APR
