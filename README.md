@@ -23,7 +23,7 @@ A self-hosted, privacy-first personal finance web application for tracking debt 
 - **Banking & Split Cashflow Scheduling**: Manage checking, savings, investment, and property accounts alongside a split schedule manager separating **Deposits / Expenses** (income & bills) from **Transfers** (account-to-account transfers and transfers directly toward debt/mortgage accounts) across `one_time`, `weekly`, `bi_weekly`, `semi_monthly`, `monthly`, `quarterly`, and `annually` schedules.
 - **Confirm-Before-Post Modal & Ledger Lifecycle**: Review and adjust the title, amount, posted date, or source/destination accounts in a confirmation modal before posting a scheduled transaction (automatically advancing its next scheduled date). Recorded ledger entries support **Edit**, **Reverse** (audit-safe offsetting entry), and **Delete**, with automatic asset balance and linked debt payment reconciliation.
 - **Per-Account Email Notifications & SMTP Relay**: Configure an isolated SMTP relay (`STARTTLS`, `SSL/TLS`, or unencrypted local relay) per user account with Fernet-encrypted credentials at rest. Receive deduplicated email digests for upcoming scheduled cashflows & debt due dates (configurable 1/3/7-day horizons), projected low-balance warnings (configurable 7/14/21/30-day horizons and dollar threshold), and missed/overdue recorded items—complete with test-email delivery, dry-run preview, and delivery history logs in **Settings**.
-- **Security & Account Controls**: Multi-user support with strict per-user tenant isolation, Argon2id password hashing, signed HTTP-only JWT session cookies, configurable registration gating (`ALLOW_REGISTRATION`), sliding-window login rate limiting, password rotation, JSON/CSV export, and cascading account deletion.
+- **Security & Account Controls**: Multi-user support with strict per-user tenant isolation, Argon2id password hashing, signed HTTP-only JWT session cookies, configurable registration gating (`ALLOW_REGISTRATION`), sliding-window login rate limiting, password rotation, JSON/CSV export, atomic JSON backup restore with dry-run preview, and cascading account deletion.
 
 ## Quick Start (Docker Compose)
 
@@ -106,7 +106,8 @@ The container is preconfigured for TLS-terminating reverse proxies (Cloudflare T
 
 - **SQLite WAL storage**: `docker-compose.yml` mounts `./data:/data`, persisting the database at `./data/finance.db` on the host. Every connection enforces `PRAGMA journal_mode=WAL;`, `PRAGMA foreign_keys=ON;`, and `PRAGMA busy_timeout=5000;`.
 - **File-level backups**: Because SQLite runs in WAL mode, temporary `-wal` and `-shm` sidecar files live alongside `finance.db`. For clean file-level backups, either stop the container (`docker compose stop`) before copying `./data/` or use SQLite's online backup command (e.g., `sqlite3 ./data/finance.db ".backup './finance-backup.db'"`).
-- **In-app JSON & CSV export**: Download your debts, payments, asset accounts, scheduled cashflows, and ledger history at any time from **Settings → Data Portability & Backup** (`GET /api/users/export?format=json|csv`).
+- **In-app JSON & CSV export**: Download your debts, payments, asset accounts, payoff plan, scheduled cashflows, ledger history, and email settings (with SMTP passwords redacted) at any time from **Settings → Data Portability & Backup** (`GET /api/users/export?format=json|csv`).
+- **In-app JSON backup restore**: Upload a previously exported `.json` backup in **Settings → Data Portability & Backup** (`POST /api/users/me/restore`) to run an automatic dry-run preview of record counts and warnings, confirm replacement, and atomically restore all financial data with safe ID remapping and strict per-user isolation.
 
 ## Tech Stack
 

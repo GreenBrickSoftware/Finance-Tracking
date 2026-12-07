@@ -23,12 +23,18 @@ from app.models import (
     DebtAccount,
     DebtPayment,
     EmailNotificationSettings,
+    PayoffPlan,
     ScheduledCashflow,
     User,
 )
+from app.services.backup_service import restore_user_backup
 from app.services.notification_service import settings_model_to_summary
+from app.services.payoff_engine import plan_model_to_response
 from app.schemas import (
+    BACKUP_SCHEMA_VERSION,
     AssetAccountResponse,
+    BackupRestoreRequest,
+    BackupRestoreResponse,
     CashflowLedgerResponse,
     DebtAccountResponse,
     DebtPaymentResponse,
@@ -140,12 +146,18 @@ def export_user_data(
             .order_by(CashflowLedger.id)
         )
     )
+    payoff_plans = list(
+        db.scalars(
+            select(PayoffPlan).where(PayoffPlan.user_id == uid).order_by(PayoffPlan.id)
+        )
+    )
     notification_settings = db.scalar(
         select(EmailNotificationSettings).where(EmailNotificationSettings.user_id == uid)
     )
 
     if format == "json":
         export_payload = UserDataExport(
+            schema_version=BACKUP_SCHEMA_VERSION,
             exported_at=datetime.now(timezone.utc),
             user=UserResponse.model_validate(current_user),
             debt_accounts=[DebtAccountResponse.model_validate(d) for d in debt_accounts],
@@ -157,6 +169,7 @@ def export_user_data(
             cashflow_ledger=[
                 CashflowLedgerResponse.model_validate(entry) for entry in cashflow_ledger
             ],
+            payoff_plans=[plan_model_to_response(p) for p in payoff_plans],
             email_notification_settings=(
                 settings_model_to_summary(current_user, notification_settings)
                 if notification_settings is not None
@@ -308,6 +321,22 @@ def export_user_data(
         content=buffer.getvalue(),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="finance-export.csv"'},
+    )
+
+
+@router.post("/me/restore", response_model=BackupRestoreResponse)
+def restore_account_backup(
+    payload: BackupRestoreRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BackupRestoreResponse:
+    """Validate (dry_run=true) or atomically restore a JSON backup for the authenticated user."""
+    return restore_user_backup(
+        db,
+        current_user,
+        payload.backup,
+        dry_run=payload.dry_run,
+        confirm=payload.confirm,
     )
 
 

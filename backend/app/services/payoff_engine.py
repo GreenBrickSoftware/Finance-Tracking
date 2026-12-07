@@ -741,16 +741,23 @@ def build_plan_monthly_schedule(
     return schedule
 
 
-def serialize_plan_snapshot(
-    sim: PayoffSimulationResponse,
-    monthly_schedule: list[PayoffPlanSchedulePoint],
+def serialize_plan_snapshot_fields(
+    *,
+    projected_debt_free_date: date | None,
+    projected_months_to_debt_free: int,
+    projected_total_interest: Decimal,
+    projected_total_paid: Decimal,
+    payoff_order: Sequence[PayoffOrderStep],
+    monthly_schedule: Sequence[PayoffPlanSchedulePoint],
 ) -> str:
-    """Serialize a payoff simulation snapshot into exact Decimal-safe JSON."""
+    """Serialize payoff snapshot fields into exact Decimal-safe JSON."""
     payload: dict[str, Any] = {
-        "projected_debt_free_date": sim.debt_free_date.isoformat() if sim.debt_free_date else None,
-        "projected_months_to_debt_free": sim.months_to_debt_free,
-        "projected_total_interest": f"{sim.total_interest:.2f}",
-        "projected_total_paid": f"{sim.total_paid:.2f}",
+        "projected_debt_free_date": (
+            projected_debt_free_date.isoformat() if projected_debt_free_date else None
+        ),
+        "projected_months_to_debt_free": int(projected_months_to_debt_free),
+        "projected_total_interest": f"{_to_money(projected_total_interest):.2f}",
+        "projected_total_paid": f"{_to_money(projected_total_paid):.2f}",
         "payoff_order": [
             {
                 "priority": step.priority,
@@ -769,7 +776,7 @@ def serialize_plan_snapshot(
                 "rollover_amount": f"{step.rollover_amount:.2f}",
                 "focused_monthly_payment": f"{step.focused_monthly_payment:.2f}",
             }
-            for step in sim.payoff_order
+            for step in payoff_order
         ],
         "monthly_schedule": [
             {
@@ -786,6 +793,21 @@ def serialize_plan_snapshot(
         ],
     }
     return json.dumps(payload)
+
+
+def serialize_plan_snapshot(
+    sim: PayoffSimulationResponse,
+    monthly_schedule: list[PayoffPlanSchedulePoint],
+) -> str:
+    """Serialize a payoff simulation snapshot into exact Decimal-safe JSON."""
+    return serialize_plan_snapshot_fields(
+        projected_debt_free_date=sim.debt_free_date,
+        projected_months_to_debt_free=sim.months_to_debt_free,
+        projected_total_interest=sim.total_interest,
+        projected_total_paid=sim.total_paid,
+        payoff_order=sim.payoff_order,
+        monthly_schedule=monthly_schedule,
+    )
 
 
 def parse_plan_snapshot(snapshot_json: str) -> dict[str, Any]:
