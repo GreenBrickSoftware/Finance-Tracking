@@ -67,6 +67,22 @@ from app.schemas.debt import (
     DebtPaymentResponse,
     DebtPaymentUpdate,
 )
+from app.schemas.notification import (
+    EmailNotificationLogResponse,
+    EmailNotificationRunRequest,
+    EmailNotificationRunResponse,
+    EmailNotificationSettingsResponse,
+    EmailNotificationSettingsSummary,
+    EmailNotificationSettingsUpdate,
+    EmailNotificationTestRequest,
+    EmailNotificationTestResponse,
+    LowBalanceAlertItem,
+    MissedAlertItem,
+    NotificationDeliveryStatus,
+    NotificationType,
+    SmtpSecurity,
+    UpcomingAlertItem,
+)
 
 
 class UserDataExport(BaseModel):
@@ -77,6 +93,7 @@ class UserDataExport(BaseModel):
     asset_accounts: list[AssetAccountResponse]
     scheduled_cashflows: list[ScheduledCashflowResponse]
     cashflow_ledger: list[CashflowLedgerResponse]
+    email_notification_settings: EmailNotificationSettingsSummary | None = None
 
 
 # Canonical Milestone 1, 2, & 3 schemas registered in OpenAPI components.schemas
@@ -119,6 +136,17 @@ CANONICAL_OPENAPI_SCHEMAS: tuple[tuple[type[BaseModel], Literal["validation", "s
     (CashflowProjectionPoint, "serialization"),
     (CashflowForecastResponse, "serialization"),
     (DashboardSummaryResponse, "serialization"),
+    (EmailNotificationLogResponse, "serialization"),
+    (EmailNotificationSettingsSummary, "serialization"),
+    (EmailNotificationSettingsResponse, "serialization"),
+    (EmailNotificationSettingsUpdate, "validation"),
+    (EmailNotificationTestRequest, "validation"),
+    (EmailNotificationTestResponse, "serialization"),
+    (UpcomingAlertItem, "serialization"),
+    (LowBalanceAlertItem, "serialization"),
+    (MissedAlertItem, "serialization"),
+    (EmailNotificationRunRequest, "validation"),
+    (EmailNotificationRunResponse, "serialization"),
 )
 
 __all__ = [
@@ -153,10 +181,22 @@ __all__ = [
     "DebtPaymentResponse",
     "DebtPaymentUpdate",
     "DebtSummaryResponse",
+    "EmailNotificationLogResponse",
+    "EmailNotificationRunRequest",
+    "EmailNotificationRunResponse",
+    "EmailNotificationSettingsResponse",
+    "EmailNotificationSettingsSummary",
+    "EmailNotificationSettingsUpdate",
+    "EmailNotificationTestRequest",
+    "EmailNotificationTestResponse",
     "GoalDateSolution",
     "HealthResponse",
+    "LowBalanceAlertItem",
     "MessageResponse",
+    "MissedAlertItem",
     "MoneyDecimal",
+    "NotificationDeliveryStatus",
+    "NotificationType",
     "PasswordChangeRequest",
     "PayoffAccountSummary",
     "PayoffComparisonResponse",
@@ -174,6 +214,8 @@ __all__ = [
     "ScheduledCashflowCreate",
     "ScheduledCashflowResponse",
     "ScheduledCashflowUpdate",
+    "SmtpSecurity",
+    "UpcomingAlertItem",
     "UserDataExport",
     "UserLoginRequest",
     "UserRegisterRequest",

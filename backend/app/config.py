@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     LOGIN_RATE_LIMIT_ATTEMPTS: int = 10
     LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 60
 
+    EMAIL_SCHEDULER_ENABLED: bool = True
+    EMAIL_SCHEDULER_INTERVAL_MINUTES: int = 60
+    SMTP_TIMEOUT_SECONDS: int = 15
+
     @property
     def cors_origins_list(self) -> list[str]:
         return [

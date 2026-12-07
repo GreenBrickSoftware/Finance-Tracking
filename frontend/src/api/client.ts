@@ -19,6 +19,12 @@ import type {
   DebtPaymentResponse,
   DebtPaymentUpdate,
   DebtSummaryResponse,
+  EmailNotificationRunRequest,
+  EmailNotificationRunResponse,
+  EmailNotificationSettingsResponse,
+  EmailNotificationSettingsUpdate,
+  EmailNotificationTestRequest,
+  EmailNotificationTestResponse,
   HealthResponse,
   MessageResponse,
   PasswordChangeRequest,
@@ -318,4 +324,27 @@ export const api = {
         asset_account_id: assetAccountId ?? undefined,
       })}`
     ),
+
+  // Email Notifications & SMTP Relay
+  getNotificationSettings: () =>
+    requestJson<EmailNotificationSettingsResponse>("/api/notifications/settings"),
+  saveNotificationSettings: (payload: EmailNotificationSettingsUpdate) =>
+    requestJson<EmailNotificationSettingsResponse>("/api/notifications/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  sendTestNotification: (payload?: EmailNotificationTestRequest) =>
+    requestJson<EmailNotificationTestResponse>("/api/notifications/test", {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    }),
+  runNotificationsNow: (payload?: EmailNotificationRunRequest) =>
+    requestJson<EmailNotificationRunResponse>("/api/notifications/run-now", {
+      method: "POST",
+      body: JSON.stringify(payload ?? { dry_run: false }),
+    }),
+  resetNotificationSettings: () =>
+    requestJson<MessageResponse>("/api/notifications/settings", {
+      method: "DELETE",
+    }),
 };
