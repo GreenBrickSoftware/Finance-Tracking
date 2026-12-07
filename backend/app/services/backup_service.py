@@ -428,6 +428,7 @@ def _insert_remapped_backup(
         row = DebtPayment(
             debt_account_id=debt_id_map[payment_item.debt_account_id],
             user_id=user_id,
+            entry_type=payment_item.entry_type.value,
             amount=payment_item.amount,
             principal_amount=payment_item.principal_amount,
             interest_amount=payment_item.interest_amount,

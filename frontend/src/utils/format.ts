@@ -6,6 +6,7 @@ import type {
   CashflowType,
   DebtAccountResponse,
   DebtCategory,
+  DebtEntryType,
   ScheduledCashflowResponse,
   UpcomingObligationItem,
 } from "../types/api";
@@ -134,6 +135,42 @@ export const DEBT_CATEGORIES: DebtCategory[] = [
   "line_of_credit",
   "mortgage",
 ];
+
+export const DEBT_ENTRY_TYPE_LABELS: Record<DebtEntryType, string> = {
+  payment: "Payment",
+  interest_charge: "Interest Charge",
+  fee: "Fee",
+  adjustment: "Adjustment",
+};
+
+export const DEBT_ENTRY_TYPES: DebtEntryType[] = [
+  "payment",
+  "interest_charge",
+  "fee",
+  "adjustment",
+];
+
+export function estimateMonthlyInterest(balance: number, apr: number): number {
+  if (!Number.isFinite(balance) || !Number.isFinite(apr) || balance <= 0 || apr <= 0) {
+    return 0;
+  }
+  return Math.round(((balance * (apr / 100)) / 12) * 100) / 100;
+}
+
+export function estimatePrincipalInterestSplit(
+  balance: number,
+  apr: number,
+  totalAmount: number,
+  escrowAmount = 0
+): { principal: number; interest: number } {
+  const safeTotal = Number.isFinite(totalAmount) && totalAmount > 0 ? totalAmount : 0;
+  const safeEscrow = Number.isFinite(escrowAmount) && escrowAmount > 0 ? escrowAmount : 0;
+  const availableForPI = Math.max(0, Math.round((safeTotal - safeEscrow) * 100) / 100);
+  const rawInterest = estimateMonthlyInterest(balance, apr);
+  const interest = Math.min(availableForPI, rawInterest);
+  const principal = Math.max(0, Math.round((availableForPI - interest) * 100) / 100);
+  return { principal, interest };
+}
 
 export const ASSET_TYPE_LABELS: Record<AssetAccountType, string> = {
   checking: "Checking",

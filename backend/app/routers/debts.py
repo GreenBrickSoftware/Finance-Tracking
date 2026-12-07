@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.auth import get_current_user
 from app.database import get_db
 from app.models import DebtAccount, DebtPayment, User, utcnow
-from app.schemas.common import DebtCategory, MessageResponse
+from app.schemas.common import DebtCategory, DebtEntryType, MessageResponse
 from app.schemas.debt import (
     DebtAccountCreate,
     DebtAccountResponse,
@@ -186,20 +186,20 @@ def delete_debt(
 @router.get("/api/debts/{debt_id}/payments", response_model=list[DebtPaymentResponse])
 def list_debt_payments(
     debt_id: int,
+    entry_type: DebtEntryType | None = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[DebtPaymentResponse]:
-    """List payments logged against a specific debt account."""
+    """List payments and balance entries logged against a specific debt account."""
     _get_owned_debt_or_404(db, debt_id, current_user.id)
+    stmt = select(DebtPayment).where(
+        DebtPayment.debt_account_id == debt_id,
+        DebtPayment.user_id == current_user.id,
+    )
+    if entry_type is not None:
+        stmt = stmt.where(DebtPayment.entry_type == entry_type.value)
     payments = list(
-        db.scalars(
-            select(DebtPayment)
-            .where(
-                DebtPayment.debt_account_id == debt_id,
-                DebtPayment.user_id == current_user.id,
-            )
-            .order_by(DebtPayment.payment_date.desc(), DebtPayment.id.desc())
-        )
+        db.scalars(stmt.order_by(DebtPayment.payment_date.desc(), DebtPayment.id.desc()))
     )
     return [DebtPaymentResponse.model_validate(p) for p in payments]
 
@@ -215,13 +215,14 @@ def log_debt_payment(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DebtPaymentResponse:
-    """Atomically deduct payment from debt balance (floor at 0.00, deactivate if 0.00) and record payment."""
+    """Atomically apply a payment, interest charge, fee, or adjustment to a debt account."""
     debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
     try:
         payment = apply_debt_payment(
             db,
             debt,
             user_id=current_user.id,
+            entry_type=payload.entry_type,
             amount=payload.amount,
             payment_date=payload.payment_date,
             note=payload.note,
@@ -246,13 +247,16 @@ def log_debt_payment(
 @router.get("/api/payments", response_model=list[DebtPaymentResponse])
 def list_all_payments(
     debt_account_id: int | None = Query(default=None),
+    entry_type: DebtEntryType | None = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[DebtPaymentResponse]:
-    """List all debt payments owned by the authenticated user."""
+    """List all debt payments and balance entries owned by the authenticated user."""
     stmt = select(DebtPayment).where(DebtPayment.user_id == current_user.id)
     if debt_account_id is not None:
         stmt = stmt.where(DebtPayment.debt_account_id == debt_account_id)
+    if entry_type is not None:
+        stmt = stmt.where(DebtPayment.entry_type == entry_type.value)
     stmt = stmt.order_by(DebtPayment.payment_date.desc(), DebtPayment.id.desc())
     payments = list(db.scalars(stmt))
     return [DebtPaymentResponse.model_validate(p) for p in payments]
@@ -282,7 +286,7 @@ def edit_payment(
     debt = _get_owned_debt_or_404(db, payment.debt_account_id, current_user.id)
     updates = payload.model_dump(exclude_unset=True)
 
-    for non_null_field in ("amount", "payment_date"):
+    for non_null_field in ("amount", "payment_date", "entry_type"):
         if non_null_field in updates and updates[non_null_field] is None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -294,6 +298,7 @@ def edit_payment(
             db,
             debt,
             payment,
+            new_entry_type=updates.get("entry_type"),
             new_amount=updates.get("amount"),
             update_principal="principal_amount" in updates,
             new_principal_amount=updates.get("principal_amount"),

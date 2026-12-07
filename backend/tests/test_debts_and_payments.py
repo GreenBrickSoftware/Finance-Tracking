@@ -764,3 +764,253 @@ def test_debt_account_note_edit_roundtrip_list_get_update_clear_and_no_store(
     assert cleared.json()["notes"] is None
     assert client.get("/api/debts?include_inactive=false").json()[0]["notes"] is None
     assert client.get(f"/api/debts/{debt_id}").json()["notes"] is None
+
+
+def test_non_mortgage_debt_payment_pi_split_create_edit_clear_and_delete(
+    client: TestClient,
+) -> None:
+    """GRE-28: Principal/Interest breakdown works on credit cards & loans (not only mortgages)."""
+    _register_and_login(client, "non_mtg_pi", "non_mtg_pi@example.com")
+
+    auto_loan = client.post(
+        "/api/debts",
+        json={
+            "name": "Civic Auto Loan",
+            "category": "auto_loan",
+            "balance": 12000.00,
+            "apr": 6.000,
+            "min_payment": 350.00,
+            "due_day": 15,
+        },
+    ).json()
+    debt_id = auto_loan["id"]
+
+    # 1. Log P/I split payment without escrow -> reduces balance by principal only ($290), not full $350
+    p1 = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={
+            "amount": 350.00,
+            "principal_amount": 290.00,
+            "interest_amount": 60.00,
+            "payment_date": "2026-10-15",
+            "note": "Oct auto payment with P/I split",
+        },
+    )
+    assert p1.status_code == 201, p1.text
+    p1_body = p1.json()
+    assert p1_body["entry_type"] == "payment"
+    assert p1_body["amount"] == 350.00
+    assert p1_body["principal_amount"] == 290.00
+    assert p1_body["interest_amount"] == 60.00
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 11710.00
+
+    # 2. Mismatched P + I != amount rejected with 422 and zero DB side effects
+    bad_split = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={
+            "amount": 350.00,
+            "principal_amount": 250.00,
+            "interest_amount": 50.00,
+            "payment_date": "2026-10-20",
+        },
+    )
+    assert bad_split.status_code == 422
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 11710.00
+    assert len(client.get(f"/api/debts/{debt_id}/payments").json()) == 1
+
+    # 3. Edit P/I split -> only principal delta adjusts balance (290 -> 300 = -10 balance)
+    edit_p1 = client.patch(
+        f"/api/payments/{p1_body['id']}",
+        json={
+            "amount": 350.00,
+            "principal_amount": 300.00,
+            "interest_amount": 50.00,
+        },
+    )
+    assert edit_p1.status_code == 200, edit_p1.text
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 11700.00
+
+    # 4. Clear breakdown -> full $350 now applies to principal (extra -$50 balance)
+    clear_p1 = client.patch(
+        f"/api/payments/{p1_body['id']}",
+        json={
+            "principal_amount": None,
+            "interest_amount": None,
+            "escrow_amount": None,
+        },
+    )
+    assert clear_p1.status_code == 200, clear_p1.text
+    assert clear_p1.json()["principal_amount"] is None
+    assert clear_p1.json()["interest_amount"] is None
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 11650.00
+
+    # 5. Re-apply split (P=310, I=40 -> balance +40 = 11690) then delete -> restores principal only (+310 = 12000)
+    resplit = client.patch(
+        f"/api/payments/{p1_body['id']}",
+        json={"principal_amount": 310.00, "interest_amount": 40.00},
+    )
+    assert resplit.status_code == 200
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 11690.00
+
+    assert client.delete(f"/api/payments/{p1_body['id']}").status_code == 200
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 12000.00
+
+
+def test_debt_interest_charge_fee_and_adjustment_lifecycle_and_validation(
+    client: TestClient,
+) -> None:
+    """GRE-28: Log, edit, filter, and delete interest_charge, fee, and adjustment entries."""
+    _register_and_login(client, "charge_user", "charge_user@example.com")
+
+    card = client.post(
+        "/api/debts",
+        json={
+            "name": "Rewards Card",
+            "category": "credit_card",
+            "balance": 1000.00,
+            "apr": 24.000,
+            "min_payment": 35.00,
+            "due_day": 10,
+            "credit_limit": 5000.00,
+        },
+    ).json()
+    debt_id = card["id"]
+
+    # 1. Log interest_charge -> increases balance (1000.00 -> 1020.00)
+    c_int = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={
+            "entry_type": "interest_charge",
+            "amount": 20.00,
+            "payment_date": "2026-10-01",
+            "note": "Monthly statement interest",
+        },
+    )
+    assert c_int.status_code == 201, c_int.text
+    c_int_body = c_int.json()
+    assert c_int_body["entry_type"] == "interest_charge"
+    assert c_int_body["amount"] == 20.00
+    assert c_int_body["principal_amount"] is None
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 1020.00
+
+    # 2. Log fee -> increases balance (1020.00 -> 1055.00)
+    c_fee = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={
+            "entry_type": "fee",
+            "amount": 35.00,
+            "payment_date": "2026-10-05",
+            "note": "Annual fee",
+        },
+    )
+    assert c_fee.status_code == 201, c_fee.text
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 1055.00
+
+    # 3. Log positive adjustment (+10.50 -> 1065.50) and negative adjustment (-15.50 -> 1050.00)
+    adj_pos = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={
+            "entry_type": "adjustment",
+            "amount": 10.50,
+            "payment_date": "2026-10-10",
+            "note": "Reconcile up",
+        },
+    )
+    assert adj_pos.status_code == 201, adj_pos.text
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 1065.50
+
+    adj_neg = client.post(
+        f"/api/debts/{debt_id}/payments",
+        json={
+            "entry_type": "adjustment",
+            "amount": -15.50,
+            "payment_date": "2026-10-12",
+            "note": "Statement credit",
+        },
+    )
+    assert adj_neg.status_code == 201, adj_neg.text
+    assert adj_neg.json()["amount"] == -15.50
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 1050.00
+
+    # 4. Filter by entry_type works on both /api/debts/{id}/payments and /api/payments
+    only_int = client.get(f"/api/debts/{debt_id}/payments?entry_type=interest_charge").json()
+    assert len(only_int) == 1
+    assert only_int[0]["id"] == c_int_body["id"]
+    assert len(client.get("/api/payments?entry_type=adjustment").json()) == 2
+
+    # 5. Refusal tests produce zero DB side effects
+    bad_entries = [
+        {"entry_type": "interest_charge", "amount": 0.0, "payment_date": "2026-10-15"},
+        {"entry_type": "interest_charge", "amount": -5.0, "payment_date": "2026-10-15"},
+        {"entry_type": "fee", "amount": -10.0, "payment_date": "2026-10-15"},
+        {"entry_type": "adjustment", "amount": 0.0, "payment_date": "2026-10-15"},
+        {
+            "entry_type": "interest_charge",
+            "amount": 20.0,
+            "principal_amount": 0.0,
+            "interest_amount": 20.0,
+            "payment_date": "2026-10-15",
+        },
+    ]
+    for bad in bad_entries:
+        assert client.post(f"/api/debts/{debt_id}/payments", json=bad).status_code == 422
+    assert client.patch(f"/api/payments/{c_int_body['id']}", json={"entry_type": None}).status_code == 422
+    assert client.patch(
+        f"/api/payments/{c_int_body['id']}",
+        json={"principal_amount": 10.0, "interest_amount": 10.0},
+    ).status_code == 422
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 1050.00
+    assert len(client.get(f"/api/debts/{debt_id}/payments").json()) == 4
+
+    # 6. Edit interest_charge upward (20 -> 30 => +10 => 1060.00) and downward (30 -> 12 => -18 => 1042.00)
+    assert client.patch(f"/api/payments/{c_int_body['id']}", json={"amount": 30.00}).status_code == 200
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 1060.00
+    assert client.patch(f"/api/payments/{c_int_body['id']}", json={"amount": 12.00}).status_code == 200
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 1042.00
+
+    # 7. Switch entry_type from fee (+35) to payment (-35) => net -70 => 972.00
+    switched = client.patch(
+        f"/api/payments/{c_fee.json()['id']}",
+        json={"entry_type": "payment", "amount": 35.00},
+    )
+    assert switched.status_code == 200
+    assert switched.json()["entry_type"] == "payment"
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 972.00
+
+    # 8. Delete interest_charge (+12 -> -12 = 960.00) and negative adjustment (-15.50 -> +15.50 = 975.50)
+    assert client.delete(f"/api/payments/{c_int_body['id']}").status_code == 200
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 960.00
+    assert client.delete(f"/api/payments/{adj_neg.json()['id']}").status_code == 200
+    assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 975.50
+
+    # 9. Logging interest_charge on an inactive $0.00 debt reactivates it; deleting deactivates it again
+    paid_off_card = client.post(
+        "/api/debts",
+        json={
+            "name": "Zero Card",
+            "category": "credit_card",
+            "balance": 0.00,
+            "apr": 19.99,
+            "min_payment": 25.00,
+            "due_day": 5,
+            "is_active": False,
+        },
+    ).json()
+    trailing_int = client.post(
+        f"/api/debts/{paid_off_card['id']}/payments",
+        json={
+            "entry_type": "interest_charge",
+            "amount": 14.25,
+            "payment_date": "2026-11-01",
+            "note": "Trailing interest",
+        },
+    )
+    assert trailing_int.status_code == 201
+    reactivated = client.get(f"/api/debts/{paid_off_card['id']}").json()
+    assert reactivated["balance"] == 14.25
+    assert reactivated["is_active"] is True
+
+    assert client.delete(f"/api/payments/{trailing_int.json()['id']}").status_code == 200
+    back_to_zero = client.get(f"/api/debts/{paid_off_card['id']}").json()
+    assert back_to_zero["balance"] == 0.00
+    assert back_to_zero["is_active"] is False

@@ -1075,3 +1075,174 @@ def test_mortgage_original_balance_and_payment_breakdown_export_and_restore_roun
     )
     assert exec_bad.status_code == 422
     assert client.get("/api/debts").json()[0]["name"] == "Legacy Mortgage"
+
+
+def test_debt_entry_types_export_csv_json_and_restore_round_trip_and_legacy_compat(
+    client: TestClient,
+) -> None:
+    """GRE-28: entry_type (payment, interest_charge, fee, adjustment) exports & restores cleanly."""
+    _register_and_login(client, "gre28_backup", "gre28_backup@example.com")
+
+    card = client.post(
+        "/api/debts",
+        json={
+            "name": "Everyday Visa",
+            "category": "credit_card",
+            "balance": 2000.00,
+            "apr": 22.5,
+            "min_payment": 60.00,
+            "due_day": 15,
+            "credit_limit": 8000.00,
+        },
+    ).json()
+
+    # Create all 4 entry types
+    client.post(
+        f"/api/debts/{card['id']}/payments",
+        json={
+            "entry_type": "payment",
+            "amount": 300.00,
+            "principal_amount": 262.50,
+            "interest_amount": 37.50,
+            "payment_date": "2026-10-15",
+            "note": "Split card payment",
+        },
+    )
+    client.post(
+        f"/api/debts/{card['id']}/payments",
+        json={
+            "entry_type": "interest_charge",
+            "amount": 32.58,
+            "payment_date": "2026-11-01",
+            "note": "Statement interest",
+        },
+    )
+    client.post(
+        f"/api/debts/{card['id']}/payments",
+        json={
+            "entry_type": "fee",
+            "amount": 29.00,
+            "payment_date": "2026-11-02",
+            "note": "Late fee",
+        },
+    )
+    client.post(
+        f"/api/debts/{card['id']}/payments",
+        json={
+            "entry_type": "adjustment",
+            "amount": -15.00,
+            "payment_date": "2026-11-03",
+            "note": "Statement credit",
+        },
+    )
+
+    # 1. Verify JSON export preserves all entry_types and fields
+    exported_json = client.get("/api/users/export?format=json").json()
+    exported_types = [p["entry_type"] for p in exported_json["debt_payments"]]
+    assert exported_types == ["payment", "interest_charge", "fee", "adjustment"]
+    assert exported_json["debt_payments"][0]["principal_amount"] == 262.50
+    assert exported_json["debt_payments"][3]["amount"] == -15.00
+
+    # 2. Verify CSV export records entry_type in category_or_type
+    csv_resp = client.get("/api/users/export?format=csv")
+    assert csv_resp.status_code == 200
+    rows = list(csv.DictReader(io.StringIO(csv_resp.text)))
+    pmt_rows = [r for r in rows if r["record_type"] == "debt_payment"]
+    assert [r["category_or_type"] for r in pmt_rows] == [
+        "payment",
+        "interest_charge",
+        "fee",
+        "adjustment",
+    ]
+    assert pmt_rows[0]["principal_amount"] == "262.50"
+    assert pmt_rows[3]["amount_or_balance"] == "-15.00"
+
+    # 3. Wipe live data & restore from JSON export
+    client.delete(f"/api/debts/{card['id']}")
+    assert client.get("/api/debts").json() == []
+
+    restored = client.post(
+        "/api/users/me/restore",
+        json={"backup": exported_json, "dry_run": False, "confirm": True},
+    )
+    assert restored.status_code == 200, restored.text
+
+    live_debts = client.get("/api/debts").json()
+    assert len(live_debts) == 1
+    live_entries = client.get(f"/api/debts/{live_debts[0]['id']}/payments").json()
+    assert len(live_entries) == 4
+    by_note = {e["note"]: e for e in live_entries}
+    assert by_note["Split card payment"]["entry_type"] == "payment"
+    assert by_note["Split card payment"]["principal_amount"] == 262.50
+    assert by_note["Statement interest"]["entry_type"] == "interest_charge"
+    assert by_note["Statement interest"]["amount"] == 32.58
+    assert by_note["Late fee"]["entry_type"] == "fee"
+    assert by_note["Statement credit"]["entry_type"] == "adjustment"
+    assert by_note["Statement credit"]["amount"] == -15.00
+
+    # 4. Legacy backup omitting entry_type restores cleanly with entry_type == 'payment'
+    legacy_backup = {
+        "schema_version": 1,
+        "asset_accounts": [],
+        "debt_accounts": [
+            {
+                "id": 1,
+                "name": "Legacy Visa",
+                "category": "credit_card",
+                "balance": 500.00,
+                "apr": 19.99,
+                "min_payment": 25.00,
+                "due_day": 10,
+            }
+        ],
+        "debt_payments": [
+            {
+                "id": 2,
+                "debt_account_id": 1,
+                "amount": 100.00,
+                "payment_date": "2026-09-10",
+                "note": "Old format payment",
+            }
+        ],
+        "scheduled_cashflows": [],
+        "cashflow_ledger": [],
+        "payoff_plans": [],
+        "email_notification_settings": None,
+    }
+    leg_resp = client.post(
+        "/api/users/me/restore",
+        json={"backup": legacy_backup, "dry_run": False, "confirm": True},
+    )
+    assert leg_resp.status_code == 200, leg_resp.text
+    restored_legacy_pmt = client.get("/api/payments").json()[0]
+    assert restored_legacy_pmt["entry_type"] == "payment"
+
+    # 5. Invalid backup (interest_charge with breakdown fields or negative amount) rejected with zero side effects
+    bad_charge_backup = {
+        **legacy_backup,
+        "debt_payments": [
+            {
+                "id": 2,
+                "debt_account_id": 1,
+                "entry_type": "interest_charge",
+                "amount": 25.00,
+                "principal_amount": 0.00,
+                "interest_amount": 25.00,
+                "payment_date": "2026-09-10",
+            }
+        ],
+    }
+    bad_dry = client.post(
+        "/api/users/me/restore",
+        json={"backup": bad_charge_backup, "dry_run": True},
+    )
+    assert bad_dry.status_code == 200
+    assert bad_dry.json()["valid"] is False
+    assert (
+        client.post(
+            "/api/users/me/restore",
+            json={"backup": bad_charge_backup, "dry_run": False, "confirm": True},
+        ).status_code
+        == 422
+    )
+    assert client.get("/api/debts").json()[0]["name"] == "Legacy Visa"
