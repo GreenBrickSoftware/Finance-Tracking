@@ -91,6 +91,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   };
 
   const response = await fetch(path, {
+    cache: "no-store",
     ...init,
     credentials: "include",
     headers,
@@ -169,6 +170,7 @@ export const api = {
     const response = await fetch(`/api/users/export?format=${format}`, {
       method: "GET",
       credentials: "include",
+      cache: "no-store",
     });
     if (!response.ok) {
       let message = `Export failed (${response.status})`;

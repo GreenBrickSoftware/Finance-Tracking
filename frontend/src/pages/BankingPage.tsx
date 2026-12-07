@@ -110,6 +110,7 @@ export function BankingPage() {
   const [assetModalOpen, setAssetModalOpen] = useState(false);
   const [editingAsset, setEditingAsset] = useState<AssetAccountResponse | null>(null);
   const [assetForm, setAssetForm] = useState<AssetFormState>(EMPTY_ASSET_FORM);
+  const [assetModalError, setAssetModalError] = useState<string | null>(null);
   const [savingAsset, setSavingAsset] = useState(false);
 
   const loadAll = useCallback(async () => {
@@ -174,6 +175,7 @@ export function BankingPage() {
 
   function openCreateAssetModal(defaultType: AssetAccountType = "checking") {
     setEditingAsset(null);
+    setAssetModalError(null);
     setAssetForm({
       name: "",
       account_type: defaultType,
@@ -192,6 +194,7 @@ export function BankingPage() {
 
   function openEditAssetModal(account: AssetAccountResponse) {
     setEditingAsset(account);
+    setAssetModalError(null);
     setAssetForm({
       name: account.name,
       account_type: account.account_type,
@@ -206,18 +209,19 @@ export function BankingPage() {
   async function handleSaveAsset(event: FormEvent) {
     event.preventDefault();
     setErrorMsg(null);
+    setAssetModalError(null);
     setStatusMsg(null);
 
     const balance = Number.parseFloat(assetForm.balance);
     if (!Number.isFinite(balance)) {
-      setErrorMsg("Please enter a valid numeric value.");
+      setAssetModalError("Please enter a valid numeric value.");
       return;
     }
 
     const cleanedLast4 = assetForm.account_last4.trim();
     const cleanedNotes = assetForm.notes.trim();
     if (cleanedLast4 && !ACCOUNT_LAST4_REGEX.test(cleanedLast4)) {
-      setErrorMsg("Last 4 digits must be exactly 4 numeric digits (0-9).");
+      setAssetModalError("Last 4 digits must be exactly 4 numeric digits (0-9).");
       return;
     }
 
@@ -238,18 +242,20 @@ export function BankingPage() {
 
     setSavingAsset(true);
     try {
-      const label = formatAccountLabel(payload);
-      if (editingAsset) {
-        await api.updateAsset(editingAsset.id, payload);
-        setStatusMsg(`Updated "${label}".`);
-      } else {
-        await api.createAsset(payload);
-        setStatusMsg(`Added "${label}".`);
-      }
+      const saved = editingAsset
+        ? await api.updateAsset(editingAsset.id, payload)
+        : await api.createAsset(payload);
+      const label = formatAccountLabel(saved);
+      setAssets((prev) => {
+        const exists = prev.some((a) => a.id === saved.id);
+        return exists ? prev.map((a) => (a.id === saved.id ? saved : a)) : [...prev, saved];
+      });
+      setStatusMsg(editingAsset ? `Updated "${label}".` : `Added "${label}".`);
+      setEditingAsset(null);
       setAssetModalOpen(false);
       await loadAll();
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to save asset account.");
+      setAssetModalError(err instanceof ApiError ? err.message : "Failed to save asset account.");
     } finally {
       setSavingAsset(false);
     }
@@ -560,7 +566,7 @@ export function BankingPage() {
                           {acc.notes && (
                             <p
                               title={acc.notes}
-                              className="mt-3 line-clamp-2 break-words rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300"
+                              className="mt-3 line-clamp-2 whitespace-pre-wrap break-words rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300"
                             >
                               {acc.notes}
                             </p>
@@ -621,6 +627,12 @@ export function BankingPage() {
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {assetModalError && (
+              <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+                {assetModalError}
+              </div>
+            )}
 
             <form onSubmit={handleSaveAsset} className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-3">

@@ -687,3 +687,80 @@ def test_mortgage_payment_pie_breakdown_create_edit_delete_and_validation(
     restored = client.get(f"/api/debts/{payoff_mortgage['id']}").json()
     assert restored["balance"] == 1000.00
     assert restored["is_active"] is True
+
+
+def test_debt_account_note_edit_roundtrip_list_get_update_clear_and_no_store(
+    client: TestClient,
+) -> None:
+    """Regression test: saving, fetching, updating, and clearing notes on a debt account."""
+    _register_and_login(client, "debt_note_rt", "debt_note_rt@example.com")
+
+    created = client.post(
+        "/api/debts",
+        json={
+            "name": "Primary Mortgage",
+            "category": "mortgage",
+            "account_last4": None,
+            "notes": None,
+            "balance": 250000.00,
+            "apr": 6.125,
+            "min_payment": 1850.00,
+            "due_day": 1,
+            "credit_limit": None,
+            "is_active": True,
+        },
+    )
+    assert created.status_code == 201
+    debt = created.json()
+    debt_id = debt["id"]
+    assert debt["notes"] is None
+
+    # Simulate Edit modal saving a note via full PATCH payload
+    patched = client.patch(
+        f"/api/debts/{debt_id}",
+        json={
+            "name": "Primary Mortgage",
+            "category": "mortgage",
+            "account_last4": "4821",
+            "notes": "Escrow includes taxes and insurance\nAutopay on the 1st",
+            "balance": 250000.00,
+            "apr": 6.125,
+            "min_payment": 1850.00,
+            "due_day": 1,
+            "credit_limit": None,
+            "is_active": True,
+        },
+    )
+    assert patched.status_code == 200
+    assert patched.headers.get("cache-control") == "no-store"
+    assert patched.json()["account_last4"] == "4821"
+    assert patched.json()["notes"] == "Escrow includes taxes and insurance\nAutopay on the 1st"
+
+    # Fetch back via both list and detail endpoints (simulating reopening Edit & page reload)
+    listed = client.get("/api/debts?include_inactive=false")
+    assert listed.status_code == 200
+    assert listed.headers.get("cache-control") == "no-store"
+    matched = [item for item in listed.json() if item["id"] == debt_id]
+    assert len(matched) == 1
+    assert matched[0]["account_last4"] == "4821"
+    assert matched[0]["notes"] == "Escrow includes taxes and insurance\nAutopay on the 1st"
+
+    fetched = client.get(f"/api/debts/{debt_id}")
+    assert fetched.status_code == 200
+    assert fetched.headers.get("cache-control") == "no-store"
+    assert fetched.json()["notes"] == "Escrow includes taxes and insurance\nAutopay on the 1st"
+
+    # Update note, then clear it and verify persistence on list & detail endpoints
+    updated = client.patch(
+        f"/api/debts/{debt_id}",
+        json={"notes": "Refinance review in Q3"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["notes"] == "Refinance review in Q3"
+    assert client.get(f"/api/debts/{debt_id}").json()["notes"] == "Refinance review in Q3"
+
+    cleared = client.patch(f"/api/debts/{debt_id}", json={"notes": None})
+    assert cleared.status_code == 200
+    assert cleared.json()["notes"] is None
+    assert client.get("/api/debts?include_inactive=false").json()[0]["notes"] is None
+    assert client.get(f"/api/debts/{debt_id}").json()["notes"] is None
