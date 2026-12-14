@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Calculator,
   Calendar,
   CalendarSync,
@@ -32,6 +35,16 @@ import type {
   DebtSummaryResponse,
   ScheduledCashflowResponse,
 } from "../types/api";
+import {
+  DEBT_SORT_DEFAULT_DIRECTIONS,
+  DEBT_TABLE_SORT_STORAGE_KEY,
+  DEFAULT_DEBT_TABLE_SORT,
+  getNextDebtSort,
+  parseStoredDebtSort,
+  sortDebts,
+  type DebtSortKey,
+  type DebtSortState,
+} from "../utils/debtSort";
 import {
   ACCOUNT_LAST4_REGEX,
   CASHFLOW_FREQUENCY_LABELS,
@@ -69,6 +82,56 @@ function getInitialDebtsViewMode(): DebtsViewMode {
   }
 }
 
+function getInitialDebtTableSort(): DebtSortState {
+  if (typeof window === "undefined") {
+    return DEFAULT_DEBT_TABLE_SORT;
+  }
+  try {
+    return parseStoredDebtSort(window.localStorage.getItem(DEBT_TABLE_SORT_STORAGE_KEY));
+  } catch {
+    return DEFAULT_DEBT_TABLE_SORT;
+  }
+}
+
+const DEBT_TABLE_COLUMNS: ReadonlyArray<{
+  key: DebtSortKey;
+  label: string;
+  align: "left" | "right";
+  thClassName: string;
+}> = [
+  { key: "account", label: "Account", align: "left", thClassName: "px-5 py-3" },
+  {
+    key: "category",
+    label: "Category",
+    align: "left",
+    thClassName: "whitespace-nowrap px-4 py-3",
+  },
+  {
+    key: "balance",
+    label: "Balance",
+    align: "right",
+    thClassName: "whitespace-nowrap px-4 py-3 text-right",
+  },
+  {
+    key: "apr",
+    label: "APR",
+    align: "right",
+    thClassName: "whitespace-nowrap px-4 py-3 text-right",
+  },
+  {
+    key: "min_payment",
+    label: "Min Payment",
+    align: "right",
+    thClassName: "whitespace-nowrap px-4 py-3 text-right",
+  },
+  {
+    key: "due_day",
+    label: "Due",
+    align: "left",
+    thClassName: "whitespace-nowrap px-4 py-3",
+  },
+];
+
 interface DebtFormState {
   name: string;
   category: DebtCategory;
@@ -104,6 +167,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [includeInactive, setIncludeInactive] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<DebtCategory | "all">("all");
   const [viewMode, setViewMode] = useState<DebtsViewMode>(getInitialDebtsViewMode);
+  const [tableSort, setTableSort] = useState<DebtSortState>(getInitialDebtTableSort);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -190,6 +254,11 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     return debts.filter((d) => d.category === categoryFilter);
   }, [debts, categoryFilter]);
 
+  const sortedTableDebts = useMemo(
+    () => sortDebts(filteredDebts, tableSort),
+    [filteredDebts, tableSort]
+  );
+
   const computedStats = useMemo(() => {
     const totalBalance = activeDebts.reduce((s, d) => s + d.balance, 0);
     const totalMinPayment = activeDebts.reduce((s, d) => s + d.min_payment, 0);
@@ -223,6 +292,20 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     } catch {
       // Ignore storage access or quota errors.
     }
+  }
+
+  function handleSortTable(clickedKey: DebtSortKey) {
+    setTableSort((prev) => {
+      const nextSort = getNextDebtSort(prev, clickedKey);
+      try {
+        if (typeof window !== "undefined") {
+          window.localStorage.setItem(DEBT_TABLE_SORT_STORAGE_KEY, JSON.stringify(nextSort));
+        }
+      } catch {
+        // Ignore storage access or quota errors.
+      }
+      return nextSort;
+    });
   }
 
   function openCreateModal() {
@@ -1015,31 +1098,70 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                 <table className="w-full border-collapse text-left text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-400">
-                      <th scope="col" className="px-5 py-3">
-                        Account
-                      </th>
-                      <th scope="col" className="whitespace-nowrap px-4 py-3">
-                        Category
-                      </th>
-                      <th scope="col" className="whitespace-nowrap px-4 py-3 text-right">
-                        Balance
-                      </th>
-                      <th scope="col" className="whitespace-nowrap px-4 py-3 text-right">
-                        APR
-                      </th>
-                      <th scope="col" className="whitespace-nowrap px-4 py-3 text-right">
-                        Min Payment
-                      </th>
-                      <th scope="col" className="whitespace-nowrap px-4 py-3">
-                        Due
-                      </th>
+                      {DEBT_TABLE_COLUMNS.map((col) => {
+                        const isSorted = tableSort.key === col.key;
+                        const ariaSort = isSorted
+                          ? tableSort.direction === "asc"
+                            ? "ascending"
+                            : "descending"
+                          : "none";
+                        const nextDirectionLabel = isSorted
+                          ? tableSort.direction === "asc"
+                            ? "descending"
+                            : "ascending"
+                          : DEBT_SORT_DEFAULT_DIRECTIONS[col.key] === "asc"
+                            ? "ascending"
+                            : "descending";
+
+                        return (
+                          <th
+                            key={col.key}
+                            scope="col"
+                            aria-sort={ariaSort}
+                            className={col.thClassName}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleSortTable(col.key)}
+                              aria-label={`Sort by ${col.label} (${nextDirectionLabel})`}
+                              className={`group -mx-1 inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 uppercase tracking-wide transition hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:hover:text-white ${
+                                col.align === "right" ? "ml-auto justify-end" : ""
+                              } ${
+                                isSorted
+                                  ? "text-slate-900 dark:text-white"
+                                  : "text-slate-500 dark:text-slate-400"
+                              }`}
+                            >
+                              <span>{col.label}</span>
+                              {isSorted ? (
+                                tableSort.direction === "asc" ? (
+                                  <ArrowUp
+                                    aria-hidden="true"
+                                    className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                                  />
+                                ) : (
+                                  <ArrowDown
+                                    aria-hidden="true"
+                                    className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                                  />
+                                )
+                              ) : (
+                                <ArrowUpDown
+                                  aria-hidden="true"
+                                  className="h-3.5 w-3.5 shrink-0 opacity-50 transition-opacity group-hover:opacity-100"
+                                />
+                              )}
+                            </button>
+                          </th>
+                        );
+                      })}
                       <th scope="col" className="whitespace-nowrap px-5 py-3 text-right">
                         Actions
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                    {filteredDebts.map((debt) => {
+                    {sortedTableDebts.map((debt) => {
                       const hasLimit = debt.credit_limit != null && debt.credit_limit > 0;
                       const utilPct = hasLimit ? (debt.balance / debt.credit_limit!) * 100 : null;
                       const hasMortgageOrigin =
