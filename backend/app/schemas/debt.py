@@ -189,6 +189,7 @@ class DebtAccountResponse(DebtAccountBase):
 
     id: int
     user_id: int
+    has_scheduled_payment: bool = False
     updated_at: datetime
 
 

@@ -1,7 +1,8 @@
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models import AssetAccount, CashflowLedger, DebtAccount, DebtPayment, utcnow
@@ -353,9 +354,73 @@ def derive_account_transaction_direction(
     return BankTransactionType.debit, quantize_money(-amt)
 
 
+def load_account_ledger_entries_desc(
+    db: Session,
+    user_id: int,
+    asset_account_id: int,
+) -> list[CashflowLedger]:
+    """Load all CashflowLedger rows affecting `asset_account_id` in newest-first order."""
+    stmt = (
+        select(CashflowLedger)
+        .where(
+            CashflowLedger.user_id == user_id,
+            or_(
+                CashflowLedger.asset_account_id == asset_account_id,
+                CashflowLedger.to_asset_account_id == asset_account_id,
+            ),
+        )
+        .order_by(CashflowLedger.posted_date.desc(), CashflowLedger.id.desc())
+    )
+    return list(db.scalars(stmt))
+
+
+def compute_account_running_balances(
+    entries_desc: Sequence[CashflowLedger],
+    asset_account_id: int,
+    current_balance: Decimal,
+) -> dict[int, Decimal]:
+    """Compute the ending account balance after each transaction took effect.
+
+    `entries_desc` must contain all CashflowLedger rows affecting `asset_account_id`
+    ordered newest-first (`posted_date DESC, id DESC`). Walking backwards from
+    `current_balance` guarantees accurate ending balances across non-zero opening
+    balances, manual reconciliations, transfers, reversals, and backdated entries.
+    """
+    entry_ids = {entry.id for entry in entries_desc}
+    reversal_targets = {
+        entry.reversed_entry_id
+        for entry in entries_desc
+        if entry.reversed_entry_id is not None
+    }
+
+    running_by_id: dict[int, Decimal] = {}
+    cursor = to_money(current_balance)
+
+    for entry in entries_desc:
+        running_by_id[entry.id] = cursor
+
+        is_orphaned_reversed = bool(entry.is_reversed) and entry.id not in reversal_targets
+        is_orphaned_reversal = (
+            entry.reversed_entry_id is not None
+            and entry.reversed_entry_id not in entry_ids
+        )
+        if is_orphaned_reversed or is_orphaned_reversal:
+            effective_delta = Decimal("0.00")
+        else:
+            _, effective_delta = derive_account_transaction_direction(
+                entry, asset_account_id
+            )
+
+        cursor = quantize_money(cursor - effective_delta)
+
+    return running_by_id
+
+
 def ledger_entry_to_bank_transaction(
     entry: CashflowLedger,
     asset_account_id: int,
+    *,
+    running_balance: Decimal,
 ) -> BankAccountTransactionResponse:
     """Serialize a CashflowLedger row from the perspective of a specific asset account."""
     tx_type, signed_amt = derive_account_transaction_direction(entry, asset_account_id)
@@ -373,6 +438,7 @@ def ledger_entry_to_bank_transaction(
         flow_type=CashflowType(entry.flow_type),
         amount=to_money(entry.amount),
         signed_amount=signed_amt,
+        running_balance=to_money(running_balance),
         posted_date=entry.posted_date,
         is_recurring=bool(entry.is_recurring),
         is_reversed=bool(entry.is_reversed),

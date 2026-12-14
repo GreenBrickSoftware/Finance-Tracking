@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import and_, or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
@@ -25,7 +25,10 @@ from app.schemas.common import (
 from app.services.debt_service import to_money
 from app.services.ledger_service import (
     apply_ledger_effect,
+    compute_account_running_balances,
+    derive_account_transaction_direction,
     ledger_entry_to_bank_transaction,
+    load_account_ledger_entries_desc,
 )
 
 router = APIRouter(prefix="/api/assets", tags=["assets"])
@@ -201,47 +204,30 @@ def list_asset_transactions(
     db: Session = Depends(get_db),
 ) -> list[BankAccountTransactionResponse]:
     """List transaction history for a specific bank/asset account in reverse-chronological order."""
-    _get_owned_asset_or_404(db, asset_id, current_user.id)
+    asset = _get_owned_asset_or_404(db, asset_id, current_user.id)
 
-    stmt = select(CashflowLedger).where(
-        CashflowLedger.user_id == current_user.id,
-        or_(
-            CashflowLedger.asset_account_id == asset_id,
-            CashflowLedger.to_asset_account_id == asset_id,
-        ),
-    )
+    all_entries = load_account_ledger_entries_desc(db, current_user.id, asset_id)
+    running_by_id = compute_account_running_balances(all_entries, asset_id, asset.balance)
 
-    if is_recurring is not None:
-        stmt = stmt.where(CashflowLedger.is_recurring == is_recurring)
+    filtered: list[CashflowLedger] = []
+    for entry in all_entries:
+        if is_recurring is not None and bool(entry.is_recurring) != is_recurring:
+            continue
+        if transaction_type is not None:
+            tx_type, _ = derive_account_transaction_direction(entry, asset_id)
+            if tx_type != transaction_type:
+                continue
+        filtered.append(entry)
 
-    if transaction_type == BankTransactionType.credit:
-        stmt = stmt.where(
-            or_(
-                and_(
-                    CashflowLedger.asset_account_id == asset_id,
-                    CashflowLedger.flow_type == CashflowType.deposit.value,
-                ),
-                and_(
-                    CashflowLedger.to_asset_account_id == asset_id,
-                    CashflowLedger.flow_type == CashflowType.transfer.value,
-                ),
-            )
+    page = filtered[offset : offset + limit]
+    return [
+        ledger_entry_to_bank_transaction(
+            entry,
+            asset_id,
+            running_balance=running_by_id[entry.id],
         )
-    elif transaction_type == BankTransactionType.debit:
-        stmt = stmt.where(
-            and_(
-                CashflowLedger.asset_account_id == asset_id,
-                CashflowLedger.flow_type.in_(
-                    (CashflowType.debit.value, CashflowType.transfer.value)
-                ),
-            )
-        )
-
-    stmt = stmt.order_by(CashflowLedger.posted_date.desc(), CashflowLedger.id.desc())
-    stmt = stmt.offset(offset).limit(limit)
-
-    entries = list(db.scalars(stmt))
-    return [ledger_entry_to_bank_transaction(entry, asset_id) for entry in entries]
+        for entry in page
+    ]
 
 
 @router.post(
@@ -298,7 +284,14 @@ def create_asset_transaction(
         db.rollback()
         raise
 
+    all_entries = load_account_ledger_entries_desc(db, current_user.id, asset.id)
+    running_by_id = compute_account_running_balances(all_entries, asset.id, asset.balance)
+
     return BankAccountTransactionCreateResponse(
-        transaction=ledger_entry_to_bank_transaction(entry, asset.id),
+        transaction=ledger_entry_to_bank_transaction(
+            entry,
+            asset.id,
+            running_balance=running_by_id[entry.id],
+        ),
         asset_account=AssetAccountResponse.model_validate(asset),
     )

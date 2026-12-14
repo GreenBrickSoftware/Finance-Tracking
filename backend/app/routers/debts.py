@@ -1,11 +1,13 @@
+from collections.abc import Sequence
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
 from app.database import get_db
-from app.models import DebtAccount, DebtPayment, User, utcnow
-from app.schemas.common import DebtCategory, DebtEntryType, MessageResponse
+from app.models import DebtAccount, DebtPayment, ScheduledCashflow, User, utcnow
+from app.schemas.common import CashflowType, DebtCategory, DebtEntryType, MessageResponse
 from app.schemas.debt import (
     DebtAccountCreate,
     DebtAccountResponse,
@@ -63,6 +65,39 @@ def _get_owned_payment_or_404(db: Session, payment_id: int, user_id: int) -> Deb
     return payment
 
 
+def _get_debt_ids_with_active_scheduled_payments(
+    db: Session,
+    user_id: int,
+    debt_ids: Sequence[int],
+) -> set[int]:
+    """Return the subset of `debt_ids` that have at least one active scheduled payment."""
+    if not debt_ids:
+        return set()
+    rows = db.scalars(
+        select(ScheduledCashflow.linked_debt_id)
+        .where(
+            ScheduledCashflow.user_id == user_id,
+            ScheduledCashflow.is_active.is_(True),
+            ScheduledCashflow.linked_debt_id.in_(debt_ids),
+            ScheduledCashflow.flow_type.in_(
+                (CashflowType.debit.value, CashflowType.transfer.value)
+            ),
+        )
+        .distinct()
+    )
+    return {debt_id for debt_id in rows if debt_id is not None}
+
+
+def _debt_to_response(
+    debt: DebtAccount,
+    *,
+    has_scheduled_payment: bool = False,
+) -> DebtAccountResponse:
+    return DebtAccountResponse.model_validate(debt).model_copy(
+        update={"has_scheduled_payment": has_scheduled_payment}
+    )
+
+
 # ---------------------------------------------------------------------------
 # Debt Account CRUD
 # ---------------------------------------------------------------------------
@@ -87,7 +122,13 @@ def list_debts(
     stmt = stmt.order_by(DebtAccount.id.asc())
 
     debts = list(db.scalars(stmt))
-    return [DebtAccountResponse.model_validate(d) for d in debts]
+    scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
+        db, current_user.id, [d.id for d in debts]
+    )
+    return [
+        _debt_to_response(d, has_scheduled_payment=d.id in scheduled_debt_ids)
+        for d in debts
+    ]
 
 
 @router.post(
@@ -119,7 +160,7 @@ def create_debt(
     db.add(debt)
     db.commit()
     db.refresh(debt)
-    return DebtAccountResponse.model_validate(debt)
+    return _debt_to_response(debt, has_scheduled_payment=False)
 
 
 @router.get("/api/debts/{debt_id}", response_model=DebtAccountResponse)
@@ -130,7 +171,10 @@ def get_debt(
 ) -> DebtAccountResponse:
     """Fetch a single debt account owned by the authenticated user."""
     debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
-    return DebtAccountResponse.model_validate(debt)
+    scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
+        db, current_user.id, [debt.id]
+    )
+    return _debt_to_response(debt, has_scheduled_payment=debt.id in scheduled_debt_ids)
 
 
 @router.patch("/api/debts/{debt_id}", response_model=DebtAccountResponse)
@@ -162,7 +206,10 @@ def update_debt(
     db.add(debt)
     db.commit()
     db.refresh(debt)
-    return DebtAccountResponse.model_validate(debt)
+    scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
+        db, current_user.id, [debt.id]
+    )
+    return _debt_to_response(debt, has_scheduled_payment=debt.id in scheduled_debt_ids)
 
 
 @router.delete("/api/debts/{debt_id}", response_model=MessageResponse)

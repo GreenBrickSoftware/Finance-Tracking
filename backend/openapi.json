@@ -3256,6 +3256,10 @@
             "type": "number",
             "title": "Signed Amount"
           },
+          "running_balance": {
+            "type": "number",
+            "title": "Running Balance"
+          },
           "posted_date": {
             "type": "string",
             "format": "date",
@@ -3294,6 +3298,7 @@
           "flow_type",
           "amount",
           "signed_amount",
+          "running_balance",
           "posted_date"
         ],
         "title": "BankAccountTransactionResponse"
@@ -4418,6 +4423,11 @@
           "user_id": {
             "type": "integer",
             "title": "User Id"
+          },
+          "has_scheduled_payment": {
+            "type": "boolean",
+            "title": "Has Scheduled Payment",
+            "default": false
           },
           "updated_at": {
             "type": "string",

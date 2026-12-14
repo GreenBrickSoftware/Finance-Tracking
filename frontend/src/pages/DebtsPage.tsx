@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import {
   Calculator,
   Calendar,
+  CalendarSync,
   Check,
   CreditCard,
   DollarSign,
@@ -27,9 +28,11 @@ import type {
   DebtEntryType,
   DebtPaymentResponse,
   DebtSummaryResponse,
+  ScheduledCashflowResponse,
 } from "../types/api";
 import {
   ACCOUNT_LAST4_REGEX,
+  CASHFLOW_FREQUENCY_LABELS,
   DEBT_CATEGORIES,
   DEBT_CATEGORY_LABELS,
   DEBT_ENTRY_TYPES,
@@ -78,6 +81,7 @@ const EMPTY_DEBT_FORM: DebtFormState = {
 
 export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [debts, setDebts] = useState<DebtAccountResponse[]>([]);
+  const [activeCashflows, setActiveCashflows] = useState<ScheduledCashflowResponse[]>([]);
   const [summary, setSummary] = useState<DebtSummaryResponse | null>(null);
   const [includeInactive, setIncludeInactive] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<DebtCategory | "all">("all");
@@ -117,12 +121,14 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [list, sum] = await Promise.all([
+      const [list, sum, cashflows] = await Promise.all([
         api.listDebts(includeInactive),
         api.getDebtSummary().catch(() => null),
+        api.listCashflows(false).catch(() => [] as ScheduledCashflowResponse[]),
       ]);
       setDebts(list);
       setSummary(sum);
+      setActiveCashflows(cashflows);
       setHistoryDebt((prev) =>
         prev ? (list.find((d) => d.id === prev.id) ?? prev) : null
       );
@@ -136,6 +142,26 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   useEffect(() => {
     void loadDebts();
   }, [loadDebts]);
+
+  const scheduledPaymentsByDebt = useMemo(() => {
+    const map = new Map<number, ScheduledCashflowResponse[]>();
+    for (const cf of activeCashflows) {
+      if (
+        !cf.is_active ||
+        cf.linked_debt_id == null ||
+        (cf.flow_type !== "debit" && cf.flow_type !== "transfer")
+      ) {
+        continue;
+      }
+      const existing = map.get(cf.linked_debt_id);
+      if (existing) {
+        existing.push(cf);
+      } else {
+        map.set(cf.linked_debt_id, [cf]);
+      }
+    }
+    return map;
+  }, [activeCashflows]);
 
   const activeDebts = useMemo(() => debts.filter((d) => d.is_active), [debts]);
 
@@ -719,6 +745,18 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                 const paidOffPct = hasMortgageOrigin
                   ? Math.min(100, Math.max(0, (principalPaid / debt.original_balance!) * 100))
                   : null;
+                const linkedSchedules = scheduledPaymentsByDebt.get(debt.id) ?? [];
+                const hasScheduledPayment =
+                  Boolean(debt.has_scheduled_payment) || linkedSchedules.length > 0;
+                const scheduledTooltip =
+                  linkedSchedules.length > 0
+                    ? linkedSchedules
+                        .map(
+                          (cf) =>
+                            `${cf.title}: ${formatCurrency(cf.amount)} (${CASHFLOW_FREQUENCY_LABELS[cf.frequency]}) · Next ${formatDate(cf.next_date)}`
+                        )
+                        .join(" | ")
+                    : "Active scheduled payment configured";
 
                 return (
                   <article
@@ -736,6 +774,15 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                             <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                               {DEBT_CATEGORY_LABELS[debt.category]}
                             </span>
+                            {hasScheduledPayment && (
+                              <span
+                                title={scheduledTooltip}
+                                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                              >
+                                <CalendarSync className="h-3 w-3" />
+                                Scheduled Payment
+                              </span>
+                            )}
                             {!debt.is_active && (
                               <span className="rounded-md bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
                                 Inactive

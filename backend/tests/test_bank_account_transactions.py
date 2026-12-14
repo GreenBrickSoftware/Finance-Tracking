@@ -8,7 +8,10 @@ from sqlalchemy import inspect, text
 from app.database import create_db_engine, init_db
 from app.models import CashflowLedger
 from app.schemas.common import BankTransactionType
-from app.services.ledger_service import derive_account_transaction_direction
+from app.services.ledger_service import (
+    compute_account_running_balances,
+    derive_account_transaction_direction,
+)
 
 
 def _register(client: TestClient, username: str, email: str) -> None:
@@ -86,6 +89,293 @@ def test_derive_account_transaction_direction_unit() -> None:
         BankTransactionType.credit,
         Decimal("300.00"),
     )
+
+
+def test_compute_account_running_balances_unit() -> None:
+    """Unit test: deterministic backward running balance math across all entry types and reversals."""
+    assert compute_account_running_balances([], 10, Decimal("500.00")) == {}
+
+    # Chronological oldest -> newest:
+    # Opening: 1000.00
+    # id=1 (Dec 1): deposit +500 -> 1500.00
+    # id=2 (Dec 2): debit -125 -> 1375.00 (later reversed by id=4)
+    # id=3 (Dec 2): outgoing transfer -200 -> 1175.00
+    # id=4 (Dec 3): reversal credit +125 (reversed_entry_id=2) -> 1300.00
+    # id=5 (Dec 4): incoming transfer +50 -> 1350.00
+    e1 = CashflowLedger(
+        id=1,
+        user_id=1,
+        asset_account_id=10,
+        title="Paycheck",
+        flow_type="deposit",
+        amount=Decimal("500.00"),
+        posted_date=date(2026, 12, 1),
+        is_reversed=False,
+    )
+    e2 = CashflowLedger(
+        id=2,
+        user_id=1,
+        asset_account_id=10,
+        title="Duplicate Bill",
+        flow_type="debit",
+        amount=Decimal("125.00"),
+        posted_date=date(2026, 12, 2),
+        is_reversed=True,
+    )
+    e3 = CashflowLedger(
+        id=3,
+        user_id=1,
+        asset_account_id=10,
+        to_asset_account_id=20,
+        title="Savings Transfer",
+        flow_type="transfer",
+        amount=Decimal("200.00"),
+        posted_date=date(2026, 12, 2),
+        is_reversed=False,
+    )
+    e4 = CashflowLedger(
+        id=4,
+        user_id=1,
+        asset_account_id=10,
+        title="Reversal: Duplicate Bill",
+        flow_type="deposit",
+        amount=Decimal("125.00"),
+        posted_date=date(2026, 12, 3),
+        is_reversed=False,
+        reversed_entry_id=2,
+    )
+    e5 = CashflowLedger(
+        id=5,
+        user_id=1,
+        asset_account_id=20,
+        to_asset_account_id=10,
+        title="From Savings",
+        flow_type="transfer",
+        amount=Decimal("50.00"),
+        posted_date=date(2026, 12, 4),
+        is_reversed=False,
+    )
+
+    # Entries passed in canonical reverse-chronological order (posted_date DESC, id DESC)
+    running = compute_account_running_balances(
+        [e5, e4, e3, e2, e1],
+        asset_account_id=10,
+        current_balance=Decimal("1350.00"),
+    )
+    assert running == {
+        5: Decimal("1350.00"),
+        4: Decimal("1300.00"),
+        3: Decimal("1175.00"),
+        2: Decimal("1375.00"),
+        1: Decimal("1500.00"),
+    }
+
+    # If the reversal entry e4 was deleted while e2 remained marked is_reversed=True,
+    # e2 has net 0 impact on current_balance and does not skew earlier rows.
+    running_orphaned_reversed = compute_account_running_balances(
+        [e5, e3, e2, e1],
+        asset_account_id=10,
+        current_balance=Decimal("1350.00"),
+    )
+    assert running_orphaned_reversed == {
+        5: Decimal("1350.00"),
+        3: Decimal("1300.00"),
+        2: Decimal("1500.00"),
+        1: Decimal("1500.00"),
+    }
+
+
+def test_running_balance_across_credits_debits_transfers_filters_pagination_and_mutations(
+    client: TestClient,
+) -> None:
+    _register(client, "bank_running_bal", "bank_running_bal@example.com")
+    checking = _create_asset(client, "Main Checking", "checking", 1000.00)
+    savings = _create_asset(client, "Savings", "savings", 500.00)
+
+    # 1. Recurring deposit on Dec 1 (+2000 -> checking 3000.00)
+    paycheck = client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "title": "Paycheck",
+            "flow_type": "deposit",
+            "amount": 2000.00,
+            "frequency": "monthly",
+            "next_date": "2026-12-01",
+        },
+    ).json()
+    assert (
+        client.post(
+            f"/api/cashflows/{paycheck['id']}/execute",
+            json={"posted_date": "2026-12-01"},
+        ).status_code
+        == 200
+    )
+
+    # 2. Recurring transfer out on Dec 5 (-400 -> checking 2600.00, savings 900.00)
+    xfer = client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "to_asset_account_id": savings["id"],
+            "title": "Save Transfer",
+            "flow_type": "transfer",
+            "amount": 400.00,
+            "frequency": "monthly",
+            "next_date": "2026-12-05",
+        },
+    ).json()
+    assert (
+        client.post(
+            f"/api/cashflows/{xfer['id']}/execute",
+            json={"posted_date": "2026-12-05"},
+        ).status_code
+        == 200
+    )
+
+    # 3. Same-date manual debit on Dec 5 (-45 -> checking 2555.00)
+    t3 = client.post(
+        f"/api/assets/{checking['id']}/transactions",
+        json={
+            "transaction_type": "debit",
+            "amount": 45.00,
+            "description": "Groceries",
+            "posted_date": "2026-12-05",
+        },
+    ).json()
+    assert t3["transaction"]["running_balance"] == 2555.00
+
+    # 4. Same-date manual credit on Dec 5 (+100 -> checking 2655.00)
+    t4 = client.post(
+        f"/api/assets/{checking['id']}/transactions",
+        json={
+            "transaction_type": "credit",
+            "amount": 100.00,
+            "description": "Cash Rebate",
+            "posted_date": "2026-12-05",
+        },
+    ).json()
+    assert t4["transaction"]["running_balance"] == 2655.00
+
+    # 5. Backdated debit on Dec 3 (-55 -> checking becomes 2600.00, all subsequent rows shift by -55)
+    t5 = client.post(
+        f"/api/assets/{checking['id']}/transactions",
+        json={
+            "transaction_type": "debit",
+            "amount": 55.00,
+            "description": "Gas Station",
+            "posted_date": "2026-12-03",
+        },
+    ).json()
+    assert t5["asset_account"]["balance"] == 2600.00
+    # After Dec 1 (+2000 -> 3000) and Dec 3 (-55 -> 2945)
+    assert t5["transaction"]["running_balance"] == 2945.00
+
+    full_hist = client.get(f"/api/assets/{checking['id']}/transactions").json()
+    assert [(t["description"], t["running_balance"]) for t in full_hist] == [
+        ("Cash Rebate", 2600.00),
+        ("Groceries", 2500.00),
+        ("Save Transfer", 2545.00),
+        ("Gas Station", 2945.00),
+        ("Paycheck", 3000.00),
+    ]
+
+    # Savings register reflects incoming transfer running balance accurately
+    sav_hist = client.get(f"/api/assets/{savings['id']}/transactions").json()
+    assert [(t["description"], t["running_balance"]) for t in sav_hist] == [
+        ("Save Transfer", 900.00),
+    ]
+
+    # Filters preserve true account running_balance (never distorted by filtered subset)
+    credits_only = client.get(
+        f"/api/assets/{checking['id']}/transactions?transaction_type=credit"
+    ).json()
+    assert [(t["description"], t["running_balance"]) for t in credits_only] == [
+        ("Cash Rebate", 2600.00),
+        ("Paycheck", 3000.00),
+    ]
+
+    debits_only = client.get(
+        f"/api/assets/{checking['id']}/transactions?transaction_type=debit"
+    ).json()
+    assert [(t["description"], t["running_balance"]) for t in debits_only] == [
+        ("Groceries", 2500.00),
+        ("Save Transfer", 2545.00),
+        ("Gas Station", 2945.00),
+    ]
+
+    recurring_only = client.get(
+        f"/api/assets/{checking['id']}/transactions?is_recurring=true"
+    ).json()
+    assert [(t["description"], t["running_balance"]) for t in recurring_only] == [
+        ("Save Transfer", 2545.00),
+        ("Paycheck", 3000.00),
+    ]
+
+    # Pagination preserves exact running_balance on every page
+    page1 = client.get(f"/api/assets/{checking['id']}/transactions?limit=2&offset=0").json()
+    page2 = client.get(f"/api/assets/{checking['id']}/transactions?limit=2&offset=2").json()
+    page3 = client.get(f"/api/assets/{checking['id']}/transactions?limit=2&offset=4").json()
+    assert [(t["description"], t["running_balance"]) for t in page1 + page2 + page3] == [
+        ("Cash Rebate", 2600.00),
+        ("Groceries", 2500.00),
+        ("Save Transfer", 2545.00),
+        ("Gas Station", 2945.00),
+        ("Paycheck", 3000.00),
+    ]
+
+    # Edit "Gas Station" from 55 -> 105 (-50 net change -> balance 2550.00)
+    assert (
+        client.patch(
+            f"/api/cashflows/ledger/{t5['transaction']['id']}",
+            json={"amount": 105.00},
+        ).status_code
+        == 200
+    )
+    after_edit = client.get(f"/api/assets/{checking['id']}/transactions").json()
+    assert [(t["description"], t["running_balance"]) for t in after_edit] == [
+        ("Cash Rebate", 2550.00),
+        ("Groceries", 2450.00),
+        ("Save Transfer", 2495.00),
+        ("Gas Station", 2895.00),
+        ("Paycheck", 3000.00),
+    ]
+
+    # Reverse "Groceries" (-45) on Dec 6 -> restores +45 -> balance 2595.00
+    rev = client.post(
+        f"/api/cashflows/ledger/{t3['transaction']['id']}/reverse",
+        json={"posted_date": "2026-12-06"},
+    )
+    assert rev.status_code == 200
+    after_reverse = client.get(f"/api/assets/{checking['id']}/transactions").json()
+    assert [(t["description"], t["running_balance"]) for t in after_reverse] == [
+        ("Reversal: Groceries", 2595.00),
+        ("Cash Rebate", 2550.00),
+        ("Groceries", 2450.00),
+        ("Save Transfer", 2495.00),
+        ("Gas Station", 2895.00),
+        ("Paycheck", 3000.00),
+    ]
+
+    # Delete non-reversed "Cash Rebate" (+100) -> balance rolls back by -100 to 2495.00
+    assert client.delete(f"/api/cashflows/ledger/{t4['transaction']['id']}").status_code == 200
+    after_delete = client.get(f"/api/assets/{checking['id']}/transactions").json()
+    assert [(t["description"], t["running_balance"]) for t in after_delete] == [
+        ("Reversal: Groceries", 2495.00),
+        ("Groceries", 2450.00),
+        ("Save Transfer", 2495.00),
+        ("Gas Station", 2895.00),
+        ("Paycheck", 3000.00),
+    ]
+
+    # Reconciling account balance (+5.00 -> 2500.00) cleanly re-anchors running balances
+    assert (
+        client.patch(f"/api/assets/{checking['id']}", json={"balance": 2500.00}).status_code
+        == 200
+    )
+    after_reconcile = client.get(f"/api/assets/{checking['id']}/transactions").json()
+    assert after_reconcile[0]["running_balance"] == 2500.00
+    assert after_reconcile[-1]["running_balance"] == 3005.00
 
 
 def test_create_non_recurring_credit_and_debit_updates_balance_and_defaults_date(

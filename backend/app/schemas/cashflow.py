@@ -367,6 +367,7 @@ class BankAccountTransactionResponse(BaseModel):
     flow_type: CashflowType
     amount: MoneyDecimal
     signed_amount: MoneyDecimal
+    running_balance: MoneyDecimal
     posted_date: date
     is_recurring: bool = False
     is_reversed: bool = False

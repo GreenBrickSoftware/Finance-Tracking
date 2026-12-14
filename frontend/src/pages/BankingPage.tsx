@@ -8,11 +8,11 @@ import {
   LineChart,
   PiggyBank,
   Plus,
+  Scale,
   Trash2,
   X,
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
-import { BankAccountTransactionsModal } from "../components/BankAccountTransactionsModal";
 import { CashflowScheduler } from "../components/CashflowScheduler";
 import type {
   AssetAccountCreate,
@@ -91,7 +91,11 @@ const SECTION_META: Array<{
   },
 ];
 
-export function BankingPage() {
+interface BankingPageProps {
+  onOpenRegister?: (accountId: number, options?: { openAddForm?: boolean }) => void;
+}
+
+export function BankingPage({ onOpenRegister }: BankingPageProps) {
   const [assets, setAssets] = useState<AssetAccountResponse[]>([]);
   const [debts, setDebts] = useState<DebtAccountResponse[]>([]);
   const [cashflows, setCashflows] = useState<ScheduledCashflowResponse[]>([]);
@@ -103,7 +107,7 @@ export function BankingPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  // Inline balance editing state
+  // Inline balance reconciliation state
   const [inlineEditId, setInlineEditId] = useState<number | null>(null);
   const [inlineBalance, setInlineBalance] = useState<string>("");
   const [savingInlineId, setSavingInlineId] = useState<number | null>(null);
@@ -115,18 +119,14 @@ export function BankingPage() {
   const [assetModalError, setAssetModalError] = useState<string | null>(null);
   const [savingAsset, setSavingAsset] = useState(false);
 
-  // Per-account Transaction History & Add Debit/Credit modal state
-  const [txModalAccountId, setTxModalAccountId] = useState<number | null>(null);
-  const [txModalInitialShowForm, setTxModalInitialShowForm] = useState(false);
-
-  const txModalAccount = useMemo(
-    () => (txModalAccountId != null ? (assets.find((a) => a.id === txModalAccountId) ?? null) : null),
-    [assets, txModalAccountId]
-  );
-
-  function openTransactionsModal(account: AssetAccountResponse, showForm = false) {
-    setTxModalInitialShowForm(showForm);
-    setTxModalAccountId(account.id);
+  function openAccountRegister(account: AssetAccountResponse, openAddForm = false) {
+    if (onOpenRegister) {
+      onOpenRegister(account.id, { openAddForm });
+    } else if (typeof window !== "undefined") {
+      window.location.hash = openAddForm
+        ? `#/banking/${account.id}/transactions?add=1`
+        : `#/banking/${account.id}/transactions`;
+    }
   }
 
   const loadAll = useCallback(async () => {
@@ -180,10 +180,18 @@ export function BankingPage() {
       setAssets((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
       setInlineEditId(null);
       setStatusMsg(
-        `Updated ${formatAccountLabel(updated)} ${updated.account_type === "property" ? "value" : "balance"} to ${formatCurrency(updated.balance)}.`
+        updated.account_type === "property"
+          ? `Updated ${formatAccountLabel(updated)} value to ${formatCurrency(updated.balance)}.`
+          : `Reconciled ${formatAccountLabel(updated)} balance to ${formatCurrency(updated.balance)}.`
       );
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to update balance.");
+      setErrorMsg(
+        err instanceof ApiError
+          ? err.message
+          : account.account_type === "property"
+            ? "Failed to update value."
+            : "Failed to reconcile balance."
+      );
     } finally {
       setSavingInlineId(null);
     }
@@ -518,65 +526,83 @@ export function BankingPage() {
                                   <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-400">
                                     $
                                   </span>
-                                  <input
-                                    type="number"
-                                    step="0.01"
-                                    autoFocus
-                                    aria-label={`Balance for ${formatAccountLabel(acc)}`}
-                                    value={inlineBalance}
-                                    onChange={(e) => setInlineBalance(e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Escape") {
-                                        setInlineEditId(null);
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      autoFocus
+                                      aria-label={
+                                        acc.account_type === "property"
+                                          ? `Value for ${formatAccountLabel(acc)}`
+                                          : `Reconcile balance for ${formatAccountLabel(acc)}`
                                       }
-                                    }}
-                                    className="w-full rounded-xl border border-emerald-500 bg-white py-1.5 pl-7 pr-3 text-base font-bold text-slate-900 outline-none ring-2 ring-emerald-500/20 dark:bg-slate-950 dark:text-white"
-                                  />
-                                </div>
-                                <button
-                                  type="submit"
-                                  disabled={isSavingBalance}
-                                  aria-label="Save balance"
-                                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50"
-                                >
-                                  <Check className="h-4 w-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setInlineEditId(null)}
-                                  aria-label="Cancel balance edit"
-                                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                                >
-                                  <X className="h-4 w-4" />
-                                </button>
-                              </form>
-                            ) : (
-                              <div className="flex items-center justify-between gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => startInlineEdit(acc)}
-                                  title="Click to edit balance inline"
-                                  className="group inline-flex items-baseline gap-2 rounded-lg text-left transition hover:text-emerald-600 dark:hover:text-emerald-400"
-                                >
-                                  <span
-                                    className={`text-2xl font-bold tracking-tight tabular-nums ${
-                                      acc.balance < 0
-                                        ? "text-rose-600 dark:text-rose-400"
-                                        : "text-slate-900 group-hover:text-emerald-600 dark:text-white dark:group-hover:text-emerald-400"
-                                    }`}
+                                      value={inlineBalance}
+                                      onChange={(e) => setInlineBalance(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Escape") {
+                                          setInlineEditId(null);
+                                        }
+                                      }}
+                                      className="w-full rounded-xl border border-sky-500 bg-white py-1.5 pl-7 pr-3 text-base font-bold text-slate-900 outline-none ring-2 ring-sky-500/20 dark:bg-slate-950 dark:text-white"
+                                    />
+                                  </div>
+                                  <button
+                                    type="submit"
+                                    disabled={isSavingBalance}
+                                    aria-label={
+                                      acc.account_type === "property"
+                                        ? "Save value"
+                                        : "Save reconciled balance"
+                                    }
+                                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-50"
                                   >
-                                    {formatCurrency(acc.balance)}
-                                  </span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => startInlineEdit(acc)}
-                                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-                                >
-                                  {acc.account_type === "property" ? "Update Value" : "Update Balance"}
-                                </button>
-                              </div>
-                            )}
+                                    <Check className="h-4 w-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setInlineEditId(null)}
+                                    aria-label="Cancel balance reconciliation"
+                                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                                  >
+                                    <X className="h-4 w-4" />
+                                  </button>
+                                </form>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => startInlineEdit(acc)}
+                                    title={
+                                      acc.account_type === "property"
+                                        ? "Click to update property value inline"
+                                        : "Click to reconcile balance inline"
+                                    }
+                                    className="group inline-flex items-baseline gap-2 rounded-lg text-left transition hover:text-sky-600 dark:hover:text-sky-400"
+                                  >
+                                    <span
+                                      className={`text-2xl font-bold tracking-tight tabular-nums ${
+                                        acc.balance < 0
+                                          ? "text-rose-600 dark:text-rose-400"
+                                          : "text-slate-900 group-hover:text-sky-600 dark:text-white dark:group-hover:text-sky-400"
+                                      }`}
+                                    >
+                                      {formatCurrency(acc.balance)}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => startInlineEdit(acc)}
+                                    title={
+                                      acc.account_type === "property"
+                                        ? "Update property value"
+                                        : "Reconcile against statement balance"
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/70"
+                                  >
+                                    <Scale className="h-3.5 w-3.5" />
+                                    {acc.account_type === "property" ? "Update Value" : "Reconcile"}
+                                  </button>
+                                </div>
+                              )}
                           </div>
 
                           {acc.notes && (
@@ -595,7 +621,7 @@ export function BankingPage() {
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => openTransactionsModal(acc, false)}
+                                onClick={() => openAccountRegister(acc, false)}
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                               >
                                 <History className="h-3.5 w-3.5" />
@@ -603,7 +629,7 @@ export function BankingPage() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => openTransactionsModal(acc, true)}
+                                onClick={() => openAccountRegister(acc, true)}
                                 className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
                               >
                                 <Plus className="h-3.5 w-3.5" />
@@ -637,21 +663,6 @@ export function BankingPage() {
           await loadAll();
         }}
       />
-
-      {/* Per-Account Transaction History & Non-Recurring Debit / Credit Modal */}
-      {txModalAccount && (
-        <BankAccountTransactionsModal
-          account={txModalAccount}
-          assets={assets}
-          debts={debts}
-          initialShowForm={txModalInitialShowForm}
-          onClose={() => setTxModalAccountId(null)}
-          onChanged={async (msg) => {
-            if (msg) setStatusMsg(msg);
-            await loadAll();
-          }}
-        />
-      )}
 
       {/* Add / Edit Asset Account Modal */}
       {assetModalOpen && (

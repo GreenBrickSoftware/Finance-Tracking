@@ -1014,3 +1014,135 @@ def test_debt_interest_charge_fee_and_adjustment_lifecycle_and_validation(
     back_to_zero = client.get(f"/api/debts/{paid_off_card['id']}").json()
     assert back_to_zero["balance"] == 0.00
     assert back_to_zero["is_active"] is False
+
+
+def test_debt_has_scheduled_payment_flag_lifecycle_and_isolation(client: TestClient) -> None:
+    _register_and_login(client, "sched_badge_alice", "sched_badge_alice@example.com")
+
+    checking = client.post(
+        "/api/assets",
+        json={"name": "Checking", "account_type": "checking", "balance": 5000.00},
+    ).json()
+
+    card_a = client.post(
+        "/api/debts",
+        json={
+            "name": "Card A",
+            "category": "credit_card",
+            "balance": 1200.00,
+            "apr": 21.99,
+            "min_payment": 45.00,
+            "due_day": 15,
+        },
+    ).json()
+    card_b = client.post(
+        "/api/debts",
+        json={
+            "name": "Card B",
+            "category": "credit_card",
+            "balance": 800.00,
+            "apr": 18.50,
+            "min_payment": 30.00,
+            "due_day": 20,
+        },
+    ).json()
+
+    # Newly created debts have has_scheduled_payment = False
+    assert card_a["has_scheduled_payment"] is False
+    assert card_b["has_scheduled_payment"] is False
+    assert client.get(f"/api/debts/{card_a['id']}").json()["has_scheduled_payment"] is False
+
+    # Inactive scheduled payment does NOT set has_scheduled_payment
+    inactive_cf = client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "linked_debt_id": card_a["id"],
+            "title": "Paused Auto-Pay A",
+            "flow_type": "transfer",
+            "amount": 100.00,
+            "frequency": "monthly",
+            "next_date": "2026-12-15",
+            "is_active": False,
+        },
+    )
+    assert inactive_cf.status_code == 201
+    assert client.get(f"/api/debts/{card_a['id']}").json()["has_scheduled_payment"] is False
+
+    # Active transfer linked to Card A flips Card A to True while Card B stays False
+    active_transfer = client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "linked_debt_id": card_a["id"],
+            "title": "Auto-Pay Card A",
+            "flow_type": "transfer",
+            "amount": 125.00,
+            "frequency": "monthly",
+            "next_date": "2026-12-15",
+            "is_active": True,
+        },
+    )
+    assert active_transfer.status_code == 201
+    active_transfer_id = active_transfer.json()["id"]
+
+    by_id = {d["id"]: d for d in client.get("/api/debts").json()}
+    assert by_id[card_a["id"]]["has_scheduled_payment"] is True
+    assert by_id[card_b["id"]]["has_scheduled_payment"] is False
+    assert client.get(f"/api/debts/{card_a['id']}").json()["has_scheduled_payment"] is True
+    assert (
+        client.patch(f"/api/debts/{card_a['id']}", json={"notes": "Auto-pay enabled"}).json()[
+            "has_scheduled_payment"
+        ]
+        is True
+    )
+
+    # Active debit linked to Card B also sets has_scheduled_payment = True
+    active_debit = client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "linked_debt_id": card_b["id"],
+            "title": "Monthly Debit Card B",
+            "flow_type": "debit",
+            "amount": 75.00,
+            "frequency": "monthly",
+            "next_date": "2026-12-20",
+            "is_active": True,
+        },
+    )
+    assert active_debit.status_code == 201
+    assert client.get(f"/api/debts/{card_b['id']}").json()["has_scheduled_payment"] is True
+
+    # Deactivating Card A's schedule flips it back to False; deleting Card B's flips it to False
+    assert (
+        client.patch(f"/api/cashflows/{active_transfer_id}", json={"is_active": False}).status_code
+        == 200
+    )
+    assert client.get(f"/api/debts/{card_a['id']}").json()["has_scheduled_payment"] is False
+
+    assert client.delete(f"/api/cashflows/{active_debit.json()['id']}").status_code == 200
+    assert client.get(f"/api/debts/{card_b['id']}").json()["has_scheduled_payment"] is False
+
+    # Re-enable Card A's schedule and confirm tenant isolation for a second user
+    assert (
+        client.patch(f"/api/cashflows/{active_transfer_id}", json={"is_active": True}).status_code
+        == 200
+    )
+    assert client.get(f"/api/debts/{card_a['id']}").json()["has_scheduled_payment"] is True
+
+    client.post("/api/auth/logout")
+    _register_and_login(client, "sched_badge_bob", "sched_badge_bob@example.com")
+    bob_card = client.post(
+        "/api/debts",
+        json={
+            "name": "Bob Card",
+            "category": "credit_card",
+            "balance": 500.00,
+            "apr": 15.00,
+            "min_payment": 25.00,
+            "due_day": 10,
+        },
+    ).json()
+    assert bob_card["has_scheduled_payment"] is False
+    assert client.get("/api/debts").json()[0]["has_scheduled_payment"] is False

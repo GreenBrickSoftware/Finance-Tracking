@@ -4,6 +4,7 @@ import { api } from "./api/client";
 import { Layout, type NavSection } from "./components/Layout";
 import { useTheme } from "./hooks/useTheme";
 import { AuthPage } from "./pages/AuthPage";
+import { BankRegisterPage } from "./pages/BankRegisterPage";
 import { BankingPage } from "./pages/BankingPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DebtsPage } from "./pages/DebtsPage";
@@ -19,13 +20,47 @@ const VALID_SECTIONS: NavSection[] = [
   "settings",
 ];
 
-function parseHashSection(): NavSection {
-  if (typeof window === "undefined") return "dashboard";
-  const cleaned = window.location.hash.replace(/^#\/?/, "").toLowerCase();
-  if (VALID_SECTIONS.includes(cleaned as NavSection)) {
-    return cleaned as NavSection;
+interface ParsedRoute {
+  section: NavSection;
+  bankRegisterAssetId: number | null;
+  openAddForm: boolean;
+}
+
+const BANK_REGISTER_PATTERN = /^banking\/(\d+)\/(?:transactions|history)$/;
+
+function parseRouteLocation(): ParsedRoute {
+  if (typeof window === "undefined") {
+    return { section: "dashboard", bankRegisterAssetId: null, openAddForm: false };
   }
-  return "dashboard";
+
+  const rawHash = window.location.hash.replace(/^#\/?/, "");
+  const fallbackPath = window.location.pathname.replace(/^\/+/, "");
+  const rawRoute = rawHash || fallbackPath;
+  const [pathPart, queryPart = ""] = rawRoute.split("?");
+  const cleanedPath = pathPart.replace(/\/+$/, "").toLowerCase();
+
+  const registerMatch = BANK_REGISTER_PATTERN.exec(cleanedPath);
+  if (registerMatch) {
+    const assetId = Number.parseInt(registerMatch[1], 10);
+    if (Number.isInteger(assetId) && assetId > 0) {
+      const searchParams = new URLSearchParams(queryPart || window.location.search);
+      const openAddForm = searchParams.get("add") === "1" || searchParams.get("add") === "true";
+      return {
+        section: "banking",
+        bankRegisterAssetId: assetId,
+        openAddForm,
+      };
+    }
+  }
+
+  if (VALID_SECTIONS.includes(cleanedPath as NavSection)) {
+    return {
+      section: cleanedPath as NavSection,
+      bankRegisterAssetId: null,
+      openAddForm: false,
+    };
+  }
+  return { section: "dashboard", bankRegisterAssetId: null, openAddForm: false };
 }
 
 export default function App() {
@@ -33,7 +68,8 @@ export default function App() {
   const [user, setUser] = useState<UserResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
-  const [activeSection, setActiveSection] = useState<NavSection>(parseHashSection);
+  const [route, setRoute] = useState<ParsedRoute>(parseRouteLocation);
+  const activeSection = route.section;
 
   useEffect(() => {
     let active = true;
@@ -63,18 +99,35 @@ export default function App() {
 
   useEffect(() => {
     function handleHashChange() {
-      setActiveSection(parseHashSection());
+      setRoute(parseRouteLocation());
     }
     window.addEventListener("hashchange", handleHashChange);
     return () => window.removeEventListener("hashchange", handleHashChange);
   }, []);
 
   const handleSelectSection = useCallback((section: NavSection) => {
-    setActiveSection(section);
+    setRoute({ section, bankRegisterAssetId: null, openAddForm: false });
     if (typeof window !== "undefined") {
       window.location.hash = `#/${section}`;
     }
   }, []);
+
+  const handleOpenBankRegister = useCallback(
+    (assetId: number, options?: { openAddForm?: boolean }) => {
+      const openAddForm = Boolean(options?.openAddForm);
+      setRoute({
+        section: "banking",
+        bankRegisterAssetId: assetId,
+        openAddForm,
+      });
+      if (typeof window !== "undefined") {
+        window.location.hash = openAddForm
+          ? `#/banking/${assetId}/transactions?add=1`
+          : `#/banking/${assetId}/transactions`;
+      }
+    },
+    []
+  );
 
   async function handleLogout() {
     try {
@@ -129,7 +182,17 @@ export default function App() {
       {activeSection === "dashboard" && <DashboardPage onNavigate={handleSelectSection} />}
       {activeSection === "debts" && <DebtsPage onNavigate={handleSelectSection} />}
       {activeSection === "payoff-plan" && <PayoffPlanPage onNavigate={handleSelectSection} />}
-      {activeSection === "banking" && <BankingPage />}
+      {activeSection === "banking" &&
+        (route.bankRegisterAssetId != null ? (
+          <BankRegisterPage
+            assetId={route.bankRegisterAssetId}
+            initialOpenAddForm={route.openAddForm}
+            onBack={() => handleSelectSection("banking")}
+            onSelectAccount={(nextId) => handleOpenBankRegister(nextId, { openAddForm: false })}
+          />
+        ) : (
+          <BankingPage onOpenRegister={handleOpenBankRegister} />
+        ))}
       {activeSection === "settings" && (
         <SettingsPage user={user} onAccountDeleted={handleAccountDeleted} />
       )}

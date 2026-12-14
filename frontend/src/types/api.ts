@@ -117,6 +117,7 @@ export interface DebtAccountResponse {
   due_day: number;
   credit_limit: number | null;
   is_active: boolean;
+  has_scheduled_payment: boolean;
   updated_at: string;
 }
 
@@ -305,6 +306,7 @@ export interface BankAccountTransactionResponse {
   flow_type: CashflowType;
   amount: number;
   signed_amount: number;
+  running_balance: number;
   posted_date: string;
   is_recurring: boolean;
   is_reversed: boolean;
