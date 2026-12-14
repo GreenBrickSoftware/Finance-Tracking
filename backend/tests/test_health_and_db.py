@@ -88,6 +88,7 @@ EXPECTED_TABLES = {
         "flow_type",
         "amount",
         "posted_date",
+        "is_recurring",
         "is_reversed",
         "reversed_entry_id",
     },
@@ -557,6 +558,7 @@ def test_idempotent_sqlite_migration_upgrades_legacy_database(tmp_path: Path) ->
             assert conn.execute(text("SELECT notes FROM asset_accounts WHERE id = 30")).scalar() is None
             assert conn.execute(text("SELECT title FROM scheduled_cashflows WHERE id = 40")).scalar() == "Legacy Autopay"
             assert conn.execute(text("SELECT title FROM cashflow_ledger WHERE id = 50")).scalar() == "Legacy Paycheck"
+            assert conn.execute(text("SELECT is_recurring FROM cashflow_ledger WHERE id = 50")).scalar() == 1
             assert conn.execute(text("SELECT is_reversed FROM cashflow_ledger WHERE id = 50")).scalar() == 0
             assert conn.execute(text("SELECT linked_payment_id FROM cashflow_ledger WHERE id = 50")).scalar() is None
             assert conn.execute(text("SELECT reversed_entry_id FROM cashflow_ledger WHERE id = 50")).scalar() is None
@@ -1027,6 +1029,9 @@ def test_openapi_file_matches_live_schema(client: TestClient) -> None:
         "AssetAccountCreate",
         "AssetAccountUpdate",
         "AssetAccountResponse",
+        "BankAccountTransactionCreate",
+        "BankAccountTransactionResponse",
+        "BankAccountTransactionCreateResponse",
         "ScheduledCashflowCreate",
         "ScheduledCashflowUpdate",
         "ScheduledCashflowResponse",

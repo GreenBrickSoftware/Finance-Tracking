@@ -5,6 +5,10 @@ import type {
   AuthConfigResponse,
   BackupRestoreRequest,
   BackupRestoreResponse,
+  BankAccountTransactionCreate,
+  BankAccountTransactionCreateResponse,
+  BankAccountTransactionResponse,
+  BankTransactionType,
   CashflowExecuteRequest,
   CashflowExecuteResponse,
   CashflowForecastResponse,
@@ -250,6 +254,28 @@ export const api = {
     requestJson<MessageResponse | void>(`/api/assets/${assetId}`, {
       method: "DELETE",
     }),
+  listAssetTransactions: (
+    assetId: number,
+    params?: {
+      transaction_type?: BankTransactionType;
+      is_recurring?: boolean;
+      limit?: number;
+      offset?: number;
+    }
+  ) =>
+    requestJson<BankAccountTransactionResponse[]>(
+      `/api/assets/${assetId}/transactions${buildQuery({
+        transaction_type: params?.transaction_type,
+        is_recurring: params?.is_recurring,
+        limit: params?.limit ?? 100,
+        offset: params?.offset,
+      })}`
+    ),
+  createAssetTransaction: (assetId: number, payload: BankAccountTransactionCreate) =>
+    requestJson<BankAccountTransactionCreateResponse>(`/api/assets/${assetId}/transactions`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   // Scheduled Cashflows & Ledger
   listCashflows: (includeInactive = false) =>
@@ -280,12 +306,14 @@ export const api = {
   listCashflowLedger: (params?: {
     asset_account_id?: number;
     flow_type?: CashflowType;
+    is_recurring?: boolean;
     limit?: number;
   }) =>
     requestJson<CashflowLedgerResponse[]>(
       `/api/cashflows/ledger${buildQuery({
         asset_account_id: params?.asset_account_id,
         flow_type: params?.flow_type,
+        is_recurring: params?.is_recurring,
         limit: params?.limit ?? 50,
       })}`
     ),

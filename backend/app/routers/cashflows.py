@@ -132,6 +132,7 @@ def _get_owned_ledger_or_404(db: Session, ledger_id: int, user_id: int) -> Cashf
 def list_cashflow_ledger(
     asset_account_id: int | None = Query(default=None),
     flow_type: CashflowType | None = Query(default=None),
+    is_recurring: bool | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
@@ -148,6 +149,8 @@ def list_cashflow_ledger(
         )
     if flow_type is not None:
         stmt = stmt.where(CashflowLedger.flow_type == flow_type.value)
+    if is_recurring is not None:
+        stmt = stmt.where(CashflowLedger.is_recurring == is_recurring)
     stmt = stmt.order_by(CashflowLedger.posted_date.desc(), CashflowLedger.id.desc())
     stmt = stmt.offset(offset).limit(limit)
 
@@ -177,8 +180,14 @@ def create_manual_ledger_entry(
         if payload.linked_debt_id is not None
         else None
     )
-    if payload.scheduled_id is not None:
+    scheduled = (
         _get_owned_cashflow_or_404(db, payload.scheduled_id, current_user.id)
+        if payload.scheduled_id is not None
+        else None
+    )
+    entry_is_recurring = (
+        scheduled is not None and scheduled.frequency != CashflowFrequency.one_time.value
+    )
 
     amt = to_money(payload.amount)
     try:
@@ -208,6 +217,7 @@ def create_manual_ledger_entry(
             flow_type=payload.flow_type.value,
             amount=amt,
             posted_date=payload.posted_date,
+            is_recurring=entry_is_recurring,
             is_reversed=False,
             reversed_entry_id=None,
         )
@@ -771,6 +781,7 @@ def execute_scheduled_cashflow(
             flow_type=cashflow.flow_type,
             amount=effective_amount,
             posted_date=posted_date,
+            is_recurring=cashflow.frequency != CashflowFrequency.one_time.value,
             is_reversed=False,
             reversed_entry_id=None,
         )

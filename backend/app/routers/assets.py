@@ -1,18 +1,32 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
 from app.database import get_db
-from app.models import AssetAccount, User, utcnow
+from app.models import AssetAccount, CashflowLedger, User, utcnow
 from app.schemas.cashflow import (
     AssetAccountCreate,
     AssetAccountResponse,
     AssetAccountUpdate,
     AssetBalanceUpdate,
+    BankAccountTransactionCreate,
+    BankAccountTransactionCreateResponse,
+    BankAccountTransactionResponse,
     validate_asset_subtype,
 )
-from app.schemas.common import AssetAccountType, AssetSubtype, MessageResponse
+from app.schemas.common import (
+    AssetAccountType,
+    AssetSubtype,
+    BankTransactionType,
+    CashflowType,
+    MessageResponse,
+)
+from app.services.debt_service import to_money
+from app.services.ledger_service import (
+    apply_ledger_effect,
+    ledger_entry_to_bank_transaction,
+)
 
 router = APIRouter(prefix="/api/assets", tags=["assets"])
 
@@ -174,3 +188,117 @@ def delete_asset(
     db.delete(asset)
     db.commit()
     return MessageResponse(detail="Asset account deleted")
+
+
+@router.get("/{asset_id}/transactions", response_model=list[BankAccountTransactionResponse])
+def list_asset_transactions(
+    asset_id: int,
+    transaction_type: BankTransactionType | None = Query(default=None),
+    is_recurring: bool | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[BankAccountTransactionResponse]:
+    """List transaction history for a specific bank/asset account in reverse-chronological order."""
+    _get_owned_asset_or_404(db, asset_id, current_user.id)
+
+    stmt = select(CashflowLedger).where(
+        CashflowLedger.user_id == current_user.id,
+        or_(
+            CashflowLedger.asset_account_id == asset_id,
+            CashflowLedger.to_asset_account_id == asset_id,
+        ),
+    )
+
+    if is_recurring is not None:
+        stmt = stmt.where(CashflowLedger.is_recurring == is_recurring)
+
+    if transaction_type == BankTransactionType.credit:
+        stmt = stmt.where(
+            or_(
+                and_(
+                    CashflowLedger.asset_account_id == asset_id,
+                    CashflowLedger.flow_type == CashflowType.deposit.value,
+                ),
+                and_(
+                    CashflowLedger.to_asset_account_id == asset_id,
+                    CashflowLedger.flow_type == CashflowType.transfer.value,
+                ),
+            )
+        )
+    elif transaction_type == BankTransactionType.debit:
+        stmt = stmt.where(
+            and_(
+                CashflowLedger.asset_account_id == asset_id,
+                CashflowLedger.flow_type.in_(
+                    (CashflowType.debit.value, CashflowType.transfer.value)
+                ),
+            )
+        )
+
+    stmt = stmt.order_by(CashflowLedger.posted_date.desc(), CashflowLedger.id.desc())
+    stmt = stmt.offset(offset).limit(limit)
+
+    entries = list(db.scalars(stmt))
+    return [ledger_entry_to_bank_transaction(entry, asset_id) for entry in entries]
+
+
+@router.post(
+    "/{asset_id}/transactions",
+    response_model=BankAccountTransactionCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_asset_transaction(
+    asset_id: int,
+    payload: BankAccountTransactionCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BankAccountTransactionCreateResponse:
+    """Record a non-recurring debit or credit on a bank/asset account and atomically update its balance."""
+    asset = _get_owned_asset_or_404(db, asset_id, current_user.id)
+
+    flow_type = (
+        CashflowType.deposit.value
+        if payload.transaction_type == BankTransactionType.credit
+        else CashflowType.debit.value
+    )
+    amt = to_money(payload.amount)
+
+    try:
+        apply_ledger_effect(
+            db,
+            user_id=current_user.id,
+            flow_type=flow_type,
+            amount=amt,
+            posted_date=payload.posted_date,
+            title=payload.description,
+            source_asset=asset,
+        )
+        entry = CashflowLedger(
+            user_id=current_user.id,
+            asset_account_id=asset.id,
+            to_asset_account_id=None,
+            linked_debt_id=None,
+            linked_payment_id=None,
+            scheduled_id=None,
+            title=payload.description,
+            flow_type=flow_type,
+            amount=amt,
+            posted_date=payload.posted_date,
+            is_recurring=False,
+            is_reversed=False,
+            reversed_entry_id=None,
+        )
+        db.add(entry)
+        db.commit()
+        db.refresh(entry)
+        db.refresh(asset)
+    except Exception:
+        db.rollback()
+        raise
+
+    return BankAccountTransactionCreateResponse(
+        transaction=ledger_entry_to_bank_transaction(entry, asset.id),
+        asset_account=AssetAccountResponse.model_validate(asset),
+    )

@@ -502,6 +502,7 @@ def _insert_remapped_backup(
             flow_type=ledger_item.flow_type.value,
             amount=ledger_item.amount,
             posted_date=ledger_item.posted_date,
+            is_recurring=ledger_item.is_recurring,
             is_reversed=ledger_item.is_reversed,
             reversed_entry_id=None,
         )

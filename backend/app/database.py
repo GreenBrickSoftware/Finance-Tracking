@@ -100,6 +100,7 @@ def _table_needs_migration(
             or "to_asset_account_id" not in existing_columns
             or "linked_debt_id" not in existing_columns
             or "linked_payment_id" not in existing_columns
+            or "is_recurring" not in existing_columns
             or "is_reversed" not in existing_columns
             or "reversed_entry_id" not in existing_columns
         )
@@ -224,6 +225,20 @@ def _migrate_sqlite_schema_if_needed(active_engine: Engine) -> None:
                             )
                         )
                         cursor.execute(idx_ddl)
+
+                    if table_name == "cashflow_ledger" and "is_recurring" not in existing_cols:
+                        cursor.execute(
+                            """
+                            UPDATE cashflow_ledger
+                            SET is_recurring = 1
+                            WHERE scheduled_id IS NOT NULL
+                              AND EXISTS (
+                                SELECT 1 FROM scheduled_cashflows sc
+                                WHERE sc.id = cashflow_ledger.scheduled_id
+                                  AND sc.frequency != 'one_time'
+                              );
+                            """
+                        )
 
                 fk_violations = cursor.execute("PRAGMA foreign_key_check;").fetchall()
                 if fk_violations:

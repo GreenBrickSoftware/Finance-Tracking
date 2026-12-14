@@ -130,6 +130,11 @@ class CashflowType(StrEnum):
     transfer = "transfer"
 
 
+class BankTransactionType(StrEnum):
+    debit = "debit"
+    credit = "credit"
+
+
 class CashflowFrequency(StrEnum):
     one_time = "one_time"
     weekly = "weekly"

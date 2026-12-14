@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import {
   Check,
   Edit3,
+  History,
   Home,
   Landmark,
   LineChart,
@@ -11,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
+import { BankAccountTransactionsModal } from "../components/BankAccountTransactionsModal";
 import { CashflowScheduler } from "../components/CashflowScheduler";
 import type {
   AssetAccountCreate,
@@ -112,6 +114,20 @@ export function BankingPage() {
   const [assetForm, setAssetForm] = useState<AssetFormState>(EMPTY_ASSET_FORM);
   const [assetModalError, setAssetModalError] = useState<string | null>(null);
   const [savingAsset, setSavingAsset] = useState(false);
+
+  // Per-account Transaction History & Add Debit/Credit modal state
+  const [txModalAccountId, setTxModalAccountId] = useState<number | null>(null);
+  const [txModalInitialShowForm, setTxModalInitialShowForm] = useState(false);
+
+  const txModalAccount = useMemo(
+    () => (txModalAccountId != null ? (assets.find((a) => a.id === txModalAccountId) ?? null) : null),
+    [assets, txModalAccountId]
+  );
+
+  function openTransactionsModal(account: AssetAccountResponse, showForm = false) {
+    setTxModalInitialShowForm(showForm);
+    setTxModalAccountId(account.id);
+  }
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -572,9 +588,29 @@ export function BankingPage() {
                             </p>
                           )}
 
-                          <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
-                            Updated {formatDate(acc.updated_at)}
-                          </p>
+                          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800/80">
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Updated {formatDate(acc.updated_at)}
+                            </p>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openTransactionsModal(acc, false)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                              >
+                                <History className="h-3.5 w-3.5" />
+                                History
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openTransactionsModal(acc, true)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                Debit / Credit
+                              </button>
+                            </div>
+                          </div>
                         </article>
                       );
                     })}
@@ -601,6 +637,21 @@ export function BankingPage() {
           await loadAll();
         }}
       />
+
+      {/* Per-Account Transaction History & Non-Recurring Debit / Credit Modal */}
+      {txModalAccount && (
+        <BankAccountTransactionsModal
+          account={txModalAccount}
+          assets={assets}
+          debts={debts}
+          initialShowForm={txModalInitialShowForm}
+          onClose={() => setTxModalAccountId(null)}
+          onChanged={async (msg) => {
+            if (msg) setStatusMsg(msg);
+            await loadAll();
+          }}
+        />
+      )}
 
       {/* Add / Edit Asset Account Modal */}
       {assetModalOpen && (

@@ -55,7 +55,10 @@ export function EditLedgerEntryModal({
   onSuccess,
 }: EditLedgerEntryModalProps) {
   const isTransfer = entry.flow_type === "transfer";
-  const isDeposit = entry.flow_type === "deposit";
+  const [nonTransferFlowType, setNonTransferFlowType] = useState<"deposit" | "debit">(
+    entry.flow_type === "deposit" ? "deposit" : "debit"
+  );
+  const isDeposit = !isTransfer && nonTransferFlowType === "deposit";
 
   const initialDestKey =
     entry.to_asset_account_id != null
@@ -298,6 +301,7 @@ export function EditLedgerEntryModal({
         !isDeposit && debitLinkedDebtId ? Number.parseInt(debitLinkedDebtId, 10) : null;
       payload = {
         title: cleanedTitle,
+        flow_type: nonTransferFlowType,
         amount: Number(parsedAmount.toFixed(2)),
         ...breakdownFields,
         posted_date: postedDate,
@@ -362,7 +366,11 @@ export function EditLedgerEntryModal({
                         : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
                   }`}
                 >
-                  {CASHFLOW_TYPE_LABELS[entry.flow_type]}
+                  {isTransfer
+                    ? CASHFLOW_TYPE_LABELS[entry.flow_type]
+                    : isDeposit
+                      ? "Credit"
+                      : "Debit"}
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -388,12 +396,52 @@ export function EditLedgerEntryModal({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {!isTransfer && (
+            <div
+              role="radiogroup"
+              aria-label="Transaction type"
+              className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-950"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={nonTransferFlowType === "debit"}
+                onClick={() => setNonTransferFlowType("debit")}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  nonTransferFlowType === "debit"
+                    ? "bg-white text-rose-600 shadow-xs dark:bg-slate-800 dark:text-rose-400"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                }`}
+              >
+                <ArrowUpRight className="h-3.5 w-3.5" />
+                Debit (−)
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={nonTransferFlowType === "deposit"}
+                onClick={() => {
+                  setNonTransferFlowType("deposit");
+                  setDebitLinkedDebtId("");
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  nonTransferFlowType === "deposit"
+                    ? "bg-white text-emerald-600 shadow-xs dark:bg-slate-800 dark:text-emerald-400"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                }`}
+              >
+                <ArrowDownLeft className="h-3.5 w-3.5" />
+                Credit (+)
+              </button>
+            </div>
+          )}
+
           <div>
             <label
               htmlFor="edit-ledger-title"
               className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
             >
-              Title
+              Description / Title
             </label>
             <input
               id="edit-ledger-title"

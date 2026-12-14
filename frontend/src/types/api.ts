@@ -23,6 +23,8 @@ export type AssetSubtype =
 
 export type CashflowType = "deposit" | "debit" | "transfer";
 
+export type BankTransactionType = "debit" | "credit";
+
 export type CashflowFrequency =
   | "one_time"
   | "weekly"
@@ -276,8 +278,42 @@ export interface CashflowLedgerResponse {
   flow_type: CashflowType;
   amount: number;
   posted_date: string;
+  is_recurring: boolean;
   is_reversed: boolean;
   reversed_entry_id: number | null;
+}
+
+export interface BankAccountTransactionCreate {
+  transaction_type: BankTransactionType;
+  amount: number;
+  description: string;
+  posted_date?: string;
+  is_recurring?: false;
+}
+
+export interface BankAccountTransactionResponse {
+  id: number;
+  user_id: number;
+  asset_account_id: number;
+  to_asset_account_id: number | null;
+  linked_debt_id: number | null;
+  linked_payment_id: number | null;
+  scheduled_id: number | null;
+  description: string;
+  title: string;
+  transaction_type: BankTransactionType;
+  flow_type: CashflowType;
+  amount: number;
+  signed_amount: number;
+  posted_date: string;
+  is_recurring: boolean;
+  is_reversed: boolean;
+  reversed_entry_id: number | null;
+}
+
+export interface BankAccountTransactionCreateResponse {
+  transaction: BankAccountTransactionResponse;
+  asset_account: AssetAccountResponse;
 }
 
 export interface CashflowLedgerReverseRequest {

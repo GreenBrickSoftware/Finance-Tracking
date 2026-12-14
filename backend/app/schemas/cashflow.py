@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -11,6 +11,7 @@ from app.schemas.common import (
     PROPERTY_SUBTYPES,
     AssetAccountType,
     AssetSubtype,
+    BankTransactionType,
     CashflowFrequency,
     CashflowType,
     MoneyDecimal,
@@ -329,8 +330,52 @@ class CashflowLedgerResponse(BaseModel):
     flow_type: CashflowType
     amount: MoneyDecimal
     posted_date: date
+    is_recurring: bool = False
     is_reversed: bool = False
     reversed_entry_id: int | None = None
+
+
+class BankAccountTransactionCreate(BaseModel):
+    transaction_type: BankTransactionType
+    amount: MoneyDecimal = Field(..., gt=Decimal("0.00"))
+    description: str = Field(..., min_length=1, max_length=150)
+    posted_date: date = Field(default_factory=date.today)
+    is_recurring: Literal[False] = False
+
+    @field_validator("description")
+    @classmethod
+    def strip_description(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Description cannot be blank")
+        return cleaned
+
+
+class BankAccountTransactionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    user_id: int
+    asset_account_id: int
+    to_asset_account_id: int | None = None
+    linked_debt_id: int | None = None
+    linked_payment_id: int | None = None
+    scheduled_id: int | None = None
+    description: str
+    title: str
+    transaction_type: BankTransactionType
+    flow_type: CashflowType
+    amount: MoneyDecimal
+    signed_amount: MoneyDecimal
+    posted_date: date
+    is_recurring: bool = False
+    is_reversed: bool = False
+    reversed_entry_id: int | None = None
+
+
+class BankAccountTransactionCreateResponse(BaseModel):
+    transaction: BankAccountTransactionResponse
+    asset_account: AssetAccountResponse
 
 
 class CashflowLedgerReverseRequest(BaseModel):

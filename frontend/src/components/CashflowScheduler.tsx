@@ -11,6 +11,7 @@ import {
   Play,
   Plus,
   Power,
+  Repeat,
   RotateCcw,
   Trash2,
   X,
@@ -783,6 +784,16 @@ export function CashflowScheduler({
                             <span className={entry.is_reversed ? "line-through" : ""}>
                               {entry.title}
                             </span>
+                            {entry.is_recurring ? (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                                <Repeat className="h-2.5 w-2.5" />
+                                Recurring
+                              </span>
+                            ) : !isReversalEntry ? (
+                              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                One-Time
+                              </span>
+                            ) : null}
                             {entry.is_reversed && (
                               <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
                                 Reversed

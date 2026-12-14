@@ -209,6 +209,7 @@ class BackupCashflowLedgerItem(BaseModel):
     flow_type: CashflowType
     amount: MoneyDecimal = Field(..., gt=Decimal("0.00"))
     posted_date: date
+    is_recurring: bool = False
     is_reversed: bool = False
     reversed_entry_id: int | None = None
 

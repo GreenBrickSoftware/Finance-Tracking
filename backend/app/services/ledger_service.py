@@ -5,7 +5,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import AssetAccount, CashflowLedger, DebtAccount, DebtPayment, utcnow
-from app.schemas.common import CashflowType, DebtEntryType, quantize_money
+from app.schemas.cashflow import BankAccountTransactionResponse
+from app.schemas.common import BankTransactionType, CashflowType, DebtEntryType, quantize_money
 from app.services.debt_service import (
     apply_debt_payment,
     delete_debt_payment,
@@ -330,6 +331,50 @@ def build_compensating_reversal_entry(
         flow_type=rev_flow_type,
         amount=amt,
         posted_date=posted_date,
+        is_recurring=False,
         is_reversed=False,
         reversed_entry_id=entry.id,
+    )
+
+
+def derive_account_transaction_direction(
+    entry: CashflowLedger,
+    asset_account_id: int,
+) -> tuple[BankTransactionType, Decimal]:
+    """Return (debit|credit, signed_amount) from the perspective of `asset_account_id`."""
+    amt = to_money(entry.amount)
+    if entry.flow_type == CashflowType.deposit.value and entry.asset_account_id == asset_account_id:
+        return BankTransactionType.credit, amt
+    if (
+        entry.flow_type == CashflowType.transfer.value
+        and entry.to_asset_account_id == asset_account_id
+    ):
+        return BankTransactionType.credit, amt
+    return BankTransactionType.debit, quantize_money(-amt)
+
+
+def ledger_entry_to_bank_transaction(
+    entry: CashflowLedger,
+    asset_account_id: int,
+) -> BankAccountTransactionResponse:
+    """Serialize a CashflowLedger row from the perspective of a specific asset account."""
+    tx_type, signed_amt = derive_account_transaction_direction(entry, asset_account_id)
+    return BankAccountTransactionResponse(
+        id=entry.id,
+        user_id=entry.user_id,
+        asset_account_id=entry.asset_account_id,
+        to_asset_account_id=entry.to_asset_account_id,
+        linked_debt_id=entry.linked_debt_id,
+        linked_payment_id=entry.linked_payment_id,
+        scheduled_id=entry.scheduled_id,
+        description=entry.title,
+        title=entry.title,
+        transaction_type=tx_type,
+        flow_type=CashflowType(entry.flow_type),
+        amount=to_money(entry.amount),
+        signed_amount=signed_amt,
+        posted_date=entry.posted_date,
+        is_recurring=bool(entry.is_recurring),
+        is_reversed=bool(entry.is_reversed),
+        reversed_entry_id=entry.reversed_entry_id,
     )

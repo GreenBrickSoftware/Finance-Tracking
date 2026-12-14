@@ -347,7 +347,7 @@ def export_user_data(
                 "min_payment": "",
                 "due_day": "",
                 "credit_limit": "",
-                "frequency": "",
+                "frequency": "recurring" if entry.is_recurring else "one_time",
                 "date": entry.posted_date.isoformat(),
                 "end_date": "",
                 "asset_account_id": entry.asset_account_id,

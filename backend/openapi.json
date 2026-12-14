@@ -1318,6 +1318,159 @@
         }
       }
     },
+    "/api/assets/{asset_id}/transactions": {
+      "get": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "List Asset Transactions",
+        "description": "List transaction history for a specific bank/asset account in reverse-chronological order.",
+        "operationId": "list_asset_transactions_api_assets__asset_id__transactions_get",
+        "parameters": [
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Asset Id"
+            }
+          },
+          {
+            "name": "transaction_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/BankTransactionType"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Transaction Type"
+            }
+          },
+          {
+            "name": "is_recurring",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Is Recurring"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BankAccountTransactionResponse"
+                  },
+                  "title": "Response List Asset Transactions Api Assets  Asset Id  Transactions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "Create Asset Transaction",
+        "description": "Record a non-recurring debit or credit on a bank/asset account and atomically update its balance.",
+        "operationId": "create_asset_transaction_api_assets__asset_id__transactions_post",
+        "parameters": [
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Asset Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankAccountTransactionCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankAccountTransactionCreateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/cashflows/ledger": {
       "get": {
         "tags": [
@@ -1357,6 +1510,22 @@
                 }
               ],
               "title": "Flow Type"
+            }
+          },
+          {
+            "name": "is_recurring",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Is Recurring"
             }
           },
           {
@@ -2948,6 +3117,195 @@
         ],
         "title": "BackupRestoreResponse"
       },
+      "BankAccountTransactionCreate": {
+        "properties": {
+          "transaction_type": {
+            "$ref": "#/components/schemas/BankTransactionType"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Description"
+          },
+          "posted_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Posted Date"
+          },
+          "is_recurring": {
+            "type": "boolean",
+            "const": false,
+            "title": "Is Recurring",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction_type",
+          "amount",
+          "description"
+        ],
+        "title": "BankAccountTransactionCreate"
+      },
+      "BankAccountTransactionCreateResponse": {
+        "properties": {
+          "transaction": {
+            "$ref": "#/components/schemas/BankAccountTransactionResponse"
+          },
+          "asset_account": {
+            "$ref": "#/components/schemas/AssetAccountResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction",
+          "asset_account"
+        ],
+        "title": "BankAccountTransactionCreateResponse"
+      },
+      "BankAccountTransactionResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "integer",
+            "title": "User Id"
+          },
+          "asset_account_id": {
+            "type": "integer",
+            "title": "Asset Account Id"
+          },
+          "to_asset_account_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Asset Account Id"
+          },
+          "linked_debt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Debt Id"
+          },
+          "linked_payment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Payment Id"
+          },
+          "scheduled_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled Id"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "transaction_type": {
+            "$ref": "#/components/schemas/BankTransactionType"
+          },
+          "flow_type": {
+            "$ref": "#/components/schemas/CashflowType"
+          },
+          "amount": {
+            "type": "number",
+            "title": "Amount"
+          },
+          "signed_amount": {
+            "type": "number",
+            "title": "Signed Amount"
+          },
+          "posted_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Posted Date"
+          },
+          "is_recurring": {
+            "type": "boolean",
+            "title": "Is Recurring",
+            "default": false
+          },
+          "is_reversed": {
+            "type": "boolean",
+            "title": "Is Reversed",
+            "default": false
+          },
+          "reversed_entry_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reversed Entry Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "user_id",
+          "asset_account_id",
+          "description",
+          "title",
+          "transaction_type",
+          "flow_type",
+          "amount",
+          "signed_amount",
+          "posted_date"
+        ],
+        "title": "BankAccountTransactionResponse"
+      },
+      "BankTransactionType": {
+        "type": "string",
+        "enum": [
+          "debit",
+          "credit"
+        ],
+        "title": "BankTransactionType"
+      },
       "CashflowExecuteRequest": {
         "properties": {
           "posted_date": {
@@ -3440,6 +3798,11 @@
             "type": "string",
             "format": "date",
             "title": "Posted Date"
+          },
+          "is_recurring": {
+            "type": "boolean",
+            "title": "Is Recurring",
+            "default": false
           },
           "is_reversed": {
             "type": "boolean",
@@ -6945,6 +7308,11 @@
             "format": "date",
             "title": "Posted Date",
             "type": "string"
+          },
+          "is_recurring": {
+            "default": false,
+            "title": "Is Recurring",
+            "type": "boolean"
           },
           "is_reversed": {
             "default": false,
