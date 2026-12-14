@@ -374,6 +374,14 @@ class BankAccountTransactionResponse(BaseModel):
     reversed_entry_id: int | None = None
 
 
+class BankAccountTransactionListResponse(BaseModel):
+    asset_account_id: int
+    current_balance: MoneyDecimal
+    starting_balance: MoneyDecimal
+    total_count: int
+    transactions: list[BankAccountTransactionResponse]
+
+
 class BankAccountTransactionCreateResponse(BaseModel):
     transaction: BankAccountTransactionResponse
     asset_account: AssetAccountResponse

@@ -374,17 +374,21 @@ def load_account_ledger_entries_desc(
     return list(db.scalars(stmt))
 
 
-def compute_account_running_balances(
+def compute_account_balance_history(
     entries_desc: Sequence[CashflowLedger],
     asset_account_id: int,
     current_balance: Decimal,
-) -> dict[int, Decimal]:
-    """Compute the ending account balance after each transaction took effect.
+) -> tuple[dict[int, Decimal], Decimal]:
+    """Compute per-entry running balances and the chronological starting balance.
 
     `entries_desc` must contain all CashflowLedger rows affecting `asset_account_id`
     ordered newest-first (`posted_date DESC, id DESC`). Walking backwards from
     `current_balance` guarantees accurate ending balances across non-zero opening
     balances, manual reconciliations, transfers, reversals, and backdated entries.
+
+    Returns `(running_by_id, starting_balance)` where `starting_balance` is the
+    exact balance immediately prior to the oldest recorded transaction (equal to
+    `current_balance` when the account has no transactions).
     """
     entry_ids = {entry.id for entry in entries_desc}
     reversal_targets = {
@@ -413,6 +417,20 @@ def compute_account_running_balances(
 
         cursor = quantize_money(cursor - effective_delta)
 
+    return running_by_id, cursor
+
+
+def compute_account_running_balances(
+    entries_desc: Sequence[CashflowLedger],
+    asset_account_id: int,
+    current_balance: Decimal,
+) -> dict[int, Decimal]:
+    """Compute the ending account balance after each transaction took effect."""
+    running_by_id, _ = compute_account_balance_history(
+        entries_desc,
+        asset_account_id,
+        current_balance,
+    )
     return running_by_id
 
 

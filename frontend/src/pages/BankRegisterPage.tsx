@@ -10,6 +10,7 @@ import {
   Check,
   ChevronRight,
   Edit3,
+  Flag,
   Plus,
   Repeat,
   RotateCcw,
@@ -62,7 +63,10 @@ export function BankRegisterPage({
   const [assets, setAssets] = useState<AssetAccountResponse[]>([]);
   const [debts, setDebts] = useState<DebtAccountResponse[]>([]);
   const [transactions, setTransactions] = useState<BankAccountTransactionResponse[]>([]);
-  const [hasMore, setHasMore] = useState(false);
+  const [startingBalance, setStartingBalance] = useState<number | null>(null);
+  const [totalCount, setTotalCount] = useState(0);
+  const [loadedSortOrder, setLoadedSortOrder] = useState<SortOrder>("newest");
+  const [sorting, setSorting] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -100,23 +104,32 @@ export function BankRegisterPage({
   const assetsById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const debtsById = useMemo(() => new Map(debts.map((d) => [d.id, d])), [debts]);
 
+  const hasMore = transactions.length < totalCount;
+
   const loadRegister = useCallback(
-    async (options?: { preserveMessages?: boolean }) => {
+    async (options?: { preserveMessages?: boolean; sort?: SortOrder }) => {
+      const targetSort = options?.sort ?? "newest";
       setLoading(true);
       setNotFound(false);
       if (!options?.preserveMessages) {
         setErrorMsg(null);
       }
       try {
-        const [acc, txList, assetList, debtList] = await Promise.all([
+        const [acc, txRes, assetList, debtList] = await Promise.all([
           api.getAsset(assetId),
-          api.listAssetTransactions(assetId, { limit: PAGE_SIZE, offset: 0 }),
+          api.listAssetTransactions(assetId, {
+            limit: PAGE_SIZE,
+            offset: 0,
+            sort: targetSort,
+          }),
           api.listAssets().catch(() => [] as AssetAccountResponse[]),
           api.listDebts(true).catch(() => [] as DebtAccountResponse[]),
         ]);
         setAccount(acc);
-        setTransactions(txList);
-        setHasMore(txList.length === PAGE_SIZE);
+        setTransactions(txRes.transactions);
+        setStartingBalance(txRes.starting_balance);
+        setTotalCount(txRes.total_count);
+        setLoadedSortOrder(targetSort);
         setAssets(assetList.length > 0 ? assetList : [acc]);
         setDebts(debtList);
       } catch (err) {
@@ -124,6 +137,8 @@ export function BankRegisterPage({
           setNotFound(true);
           setAccount(null);
           setTransactions([]);
+          setStartingBalance(null);
+          setTotalCount(0);
         } else {
           setErrorMsg(
             err instanceof ApiError ? err.message : "Failed to load account register."
@@ -145,7 +160,8 @@ export function BankRegisterPage({
     setRecurrenceFilter("all");
     setSearchQuery("");
     setSortOrder("newest");
-    void loadRegister();
+    setLoadedSortOrder("newest");
+    void loadRegister({ sort: "newest" });
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "auto" });
     }
@@ -168,20 +184,55 @@ export function BankRegisterPage({
     setLoadingMore(true);
     setErrorMsg(null);
     try {
-      const older = await api.listAssetTransactions(assetId, {
+      const moreRes = await api.listAssetTransactions(assetId, {
         limit: PAGE_SIZE,
         offset: transactions.length,
+        sort: loadedSortOrder,
       });
       setTransactions((prev) => {
         const seen = new Set(prev.map((item) => item.id));
-        const uniqueOlder = older.filter((item) => !seen.has(item.id));
-        return [...prev, ...uniqueOlder];
+        const uniqueMore = moreRes.transactions.filter((item) => !seen.has(item.id));
+        return [...prev, ...uniqueMore];
       });
-      setHasMore(older.length === PAGE_SIZE);
+      setStartingBalance(moreRes.starting_balance);
+      setTotalCount(moreRes.total_count);
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to load older transactions.");
+      setErrorMsg(
+        err instanceof ApiError
+          ? err.message
+          : loadedSortOrder === "oldest"
+            ? "Failed to load newer transactions."
+            : "Failed to load older transactions."
+      );
     } finally {
       setLoadingMore(false);
+    }
+  }
+
+  async function handleToggleSortOrder() {
+    const nextOrder: SortOrder = sortOrder === "newest" ? "oldest" : "newest";
+    if (!hasMore) {
+      setSortOrder(nextOrder);
+      return;
+    }
+    if (sorting) return;
+    setSorting(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.listAssetTransactions(assetId, {
+        limit: PAGE_SIZE,
+        offset: 0,
+        sort: nextOrder,
+      });
+      setTransactions(res.transactions);
+      setStartingBalance(res.starting_balance);
+      setTotalCount(res.total_count);
+      setLoadedSortOrder(nextOrder);
+      setSortOrder(nextOrder);
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : "Failed to re-sort register.");
+    } finally {
+      setSorting(false);
     }
   }
 
@@ -230,11 +281,19 @@ export function BankRegisterPage({
       return true;
     });
 
-    if (sortOrder === "oldest") {
+    if (sortOrder !== loadedSortOrder) {
       return [...filtered].reverse();
     }
     return filtered;
-  }, [transactions, typeFilter, recurrenceFilter, searchQuery, sortOrder, getCounterpartLabel]);
+  }, [
+    transactions,
+    typeFilter,
+    recurrenceFilter,
+    searchQuery,
+    sortOrder,
+    loadedSortOrder,
+    getCounterpartLabel,
+  ]);
 
   const registerStats = useMemo(() => {
     let totalCredits = 0;
@@ -300,7 +359,7 @@ export function BankRegisterPage({
           ? `Updated ${formatAccountLabel(updated)} value to ${formatCurrency(updated.balance)}.`
           : `Reconciled ${formatAccountLabel(updated)} balance to ${formatCurrency(updated.balance)}.`
       );
-      await loadRegister({ preserveMessages: true });
+      await loadRegister({ preserveMessages: true, sort: sortOrder });
     } catch (err) {
       setErrorMsg(
         err instanceof ApiError
@@ -355,7 +414,7 @@ export function BankRegisterPage({
       setStatusMsg(
         `Recorded ${res.transaction.transaction_type} "${res.transaction.description}" (${prefix}${formatCurrency(res.transaction.amount)}) — balance is now ${formatCurrency(res.asset_account.balance)}.`
       );
-      await loadRegister({ preserveMessages: true });
+      await loadRegister({ preserveMessages: true, sort: sortOrder });
     } catch (err) {
       setFormError(err instanceof ApiError ? err.message : "Failed to record transaction.");
     } finally {
@@ -374,7 +433,7 @@ export function BankRegisterPage({
       });
       setReverseTarget(null);
       setStatusMsg(`Reversed "${result.original_entry.title}" and restored affected balances.`);
-      await loadRegister({ preserveMessages: true });
+      await loadRegister({ preserveMessages: true, sort: sortOrder });
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to reverse transaction.");
     } finally {
@@ -396,7 +455,7 @@ export function BankRegisterPage({
           ? `Deleted transaction "${target.description}".`
           : `Deleted "${target.description}" and rolled back affected balances.`
       );
-      await loadRegister({ preserveMessages: true });
+      await loadRegister({ preserveMessages: true, sort: sortOrder });
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete transaction.");
     } finally {
@@ -425,6 +484,11 @@ export function BankRegisterPage({
 
   const hasActiveFilters =
     typeFilter !== "all" || recurrenceFilter !== "all" || searchQuery.trim().length > 0;
+  const effectiveStartingBalance = startingBalance ?? account?.balance ?? 0;
+  const showStartingBalanceRow =
+    !hasActiveFilters &&
+    (sortOrder === "oldest" ? loadedSortOrder === "oldest" || !hasMore : !hasMore);
+  const isStartingBalanceAtTop = sortOrder === "oldest";
 
   if (loading && !account) {
     return (
@@ -953,12 +1017,17 @@ export function BankRegisterPage({
 
             <button
               type="button"
-              onClick={() => setSortOrder((prev) => (prev === "newest" ? "oldest" : "newest"))}
+              disabled={sorting}
+              onClick={() => void handleToggleSortOrder()}
               title="Toggle chronological sort order"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <ArrowUpDown className="h-3.5 w-3.5" />
-              {sortOrder === "newest" ? "Newest First" : "Oldest First"}
+              {sorting
+                ? "Sorting..."
+                : sortOrder === "newest"
+                  ? "Newest First"
+                  : "Oldest First"}
             </button>
 
             <span className="text-xs text-slate-500 tabular-nums dark:text-slate-400">
@@ -972,52 +1041,52 @@ export function BankRegisterPage({
           <div className="p-12 text-center text-sm text-slate-500 dark:text-slate-400">
             Loading register entries...
           </div>
-        ) : transactions.length === 0 ? (
-          <div className="p-12 text-center">
-            <BookOpen className="mx-auto h-10 w-10 text-slate-400" />
-            <p className="mt-3 text-base font-semibold text-slate-900 dark:text-white">
-              No transactions yet for {formatAccountLabel(account)}
-            </p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Current balance is{" "}
-              <span className="font-semibold tabular-nums text-slate-700 dark:text-slate-200">
-                {formatCurrency(account.balance)}
-              </span>
-              . Record a one-time debit or credit above, or post a scheduled cashflow to populate
-              this register.
-            </p>
-            {!showAddForm && (
-              <button
-                type="button"
-                onClick={() => setShowAddForm(true)}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add First Transaction
-              </button>
-            )}
-          </div>
-        ) : displayedTransactions.length === 0 ? (
+        ) : hasActiveFilters && displayedTransactions.length === 0 ? (
           <div className="p-12 text-center">
             <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
               No register entries match your filters
             </p>
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={() => {
-                  setTypeFilter("all");
-                  setRecurrenceFilter("all");
-                  setSearchQuery("");
-                }}
-                className="mt-2 text-xs font-semibold text-emerald-600 hover:underline dark:text-emerald-400"
-              >
-                Clear filters
-              </button>
-            )}
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Starting balance ({formatCurrency(effectiveStartingBalance)}) is hidden while filters
+              are active.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setTypeFilter("all");
+                setRecurrenceFilter("all");
+                setSearchQuery("");
+              }}
+              className="mt-2 text-xs font-semibold text-emerald-600 hover:underline dark:text-emerald-400"
+            >
+              Clear filters
+            </button>
           </div>
         ) : (
           <>
+            {hasActiveFilters && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-5 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
+                <span>
+                  Filtered view · Starting balance (
+                  <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
+                    {formatCurrency(effectiveStartingBalance)}
+                  </span>
+                  ) is hidden while filters are active.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTypeFilter("all");
+                    setRecurrenceFilter("all");
+                    setSearchQuery("");
+                  }}
+                  className="font-semibold text-emerald-600 hover:underline dark:text-emerald-400"
+                >
+                  Clear filters
+                </button>
+              </div>
+            )}
+
             {/* Classic Desktop / Tablet Bank Register Table */}
             <div className="hidden overflow-x-auto md:block">
               <table className="w-full border-collapse text-left text-sm">
@@ -1047,6 +1116,58 @@ export function BankRegisterPage({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {showStartingBalanceRow && isStartingBalanceAtTop && (
+                    <tr
+                      data-testid="starting-balance-row"
+                      className="bg-slate-50/90 dark:bg-slate-950/60"
+                    >
+                      <td className="whitespace-nowrap px-5 py-3.5 text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                        Start
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-start gap-2.5">
+                          <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            <Flag className="h-3.5 w-3.5" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-slate-900 dark:text-white">
+                                Starting Balance
+                              </span>
+                              <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                Opening Balance
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                              {transactions.length === 0
+                                ? "Initial account balance before recorded transactions"
+                                : "Balance immediately prior to oldest recorded transaction"}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right text-slate-300 dark:text-slate-700">
+                        —
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right text-slate-300 dark:text-slate-700">
+                        —
+                      </td>
+                      <td className="whitespace-nowrap bg-slate-100/70 px-4 py-3.5 text-right font-bold tabular-nums dark:bg-slate-800/40">
+                        <span
+                          className={
+                            effectiveStartingBalance < 0
+                              ? "text-rose-600 dark:text-rose-400"
+                              : "text-slate-900 dark:text-white"
+                          }
+                        >
+                          {formatCurrency(effectiveStartingBalance)}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5 text-right text-xs text-slate-400 dark:text-slate-500">
+                        —
+                      </td>
+                    </tr>
+                  )}
                   {displayedTransactions.map((tx) => {
                     const isCredit = tx.transaction_type === "credit";
                     const isTransfer = tx.flow_type === "transfer";
@@ -1219,12 +1340,106 @@ export function BankRegisterPage({
                       </tr>
                     );
                   })}
+                  {showStartingBalanceRow && !isStartingBalanceAtTop && (
+                    <tr
+                      data-testid="starting-balance-row"
+                      className="bg-slate-50/90 dark:bg-slate-950/60"
+                    >
+                      <td className="whitespace-nowrap px-5 py-3.5 text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                        Start
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex items-start gap-2.5">
+                          <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            <Flag className="h-3.5 w-3.5" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-slate-900 dark:text-white">
+                                Starting Balance
+                              </span>
+                              <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                Opening Balance
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                              {transactions.length === 0
+                                ? "Initial account balance before recorded transactions"
+                                : "Balance immediately prior to oldest recorded transaction"}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right text-slate-300 dark:text-slate-700">
+                        —
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right text-slate-300 dark:text-slate-700">
+                        —
+                      </td>
+                      <td className="whitespace-nowrap bg-slate-100/70 px-4 py-3.5 text-right font-bold tabular-nums dark:bg-slate-800/40">
+                        <span
+                          className={
+                            effectiveStartingBalance < 0
+                              ? "text-rose-600 dark:text-rose-400"
+                              : "text-slate-900 dark:text-white"
+                          }
+                        >
+                          {formatCurrency(effectiveStartingBalance)}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3.5 text-right text-xs text-slate-400 dark:text-slate-500">
+                        —
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
 
             {/* Responsive Mobile Register Cards */}
             <ul className="divide-y divide-slate-200 md:hidden dark:divide-slate-800">
+              {showStartingBalanceRow && isStartingBalanceAtTop && (
+                <li
+                  data-testid="starting-balance-row-mobile"
+                  className="bg-slate-50/90 p-4 dark:bg-slate-950/60"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                        Start
+                      </p>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <Flag className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                          Starting Balance
+                        </p>
+                        <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          Opening Balance
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        {transactions.length === 0
+                          ? "Initial account balance before recorded transactions"
+                          : "Balance immediately prior to oldest recorded transaction"}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Balance
+                      </p>
+                      <p
+                        className={`mt-0.5 text-sm font-bold tabular-nums ${
+                          effectiveStartingBalance < 0
+                            ? "text-rose-600 dark:text-rose-400"
+                            : "text-slate-900 dark:text-white"
+                        }`}
+                      >
+                        {formatCurrency(effectiveStartingBalance)}
+                      </p>
+                    </div>
+                  </div>
+                </li>
+              )}
               {displayedTransactions.map((tx) => {
                 const isCredit = tx.transaction_type === "credit";
                 const isTransfer = tx.flow_type === "transfer";
@@ -1349,7 +1564,68 @@ export function BankRegisterPage({
                   </li>
                 );
               })}
+              {showStartingBalanceRow && !isStartingBalanceAtTop && (
+                <li
+                  data-testid="starting-balance-row-mobile"
+                  className="bg-slate-50/90 p-4 dark:bg-slate-950/60"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                        Start
+                      </p>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <Flag className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                          Starting Balance
+                        </p>
+                        <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          Opening Balance
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        {transactions.length === 0
+                          ? "Initial account balance before recorded transactions"
+                          : "Balance immediately prior to oldest recorded transaction"}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Balance
+                      </p>
+                      <p
+                        className={`mt-0.5 text-sm font-bold tabular-nums ${
+                          effectiveStartingBalance < 0
+                            ? "text-rose-600 dark:text-rose-400"
+                            : "text-slate-900 dark:text-white"
+                        }`}
+                      >
+                        {formatCurrency(effectiveStartingBalance)}
+                      </p>
+                    </div>
+                  </div>
+                </li>
+              )}
             </ul>
+
+            {transactions.length === 0 && (
+              <div className="border-t border-slate-200 bg-slate-50/40 px-6 py-6 text-center dark:border-slate-800 dark:bg-slate-950/30">
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  No transactions recorded yet for {formatAccountLabel(account)}. Record a debit or
+                  credit above, or post a scheduled cashflow to populate this register.
+                </p>
+                {!showAddForm && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddForm(true)}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add First Transaction
+                  </button>
+                )}
+              </div>
+            )}
 
             {hasMore && (
               <div className="border-t border-slate-200 p-4 text-center dark:border-slate-800">
@@ -1359,8 +1635,20 @@ export function BankRegisterPage({
                   onClick={() => void handleLoadMore()}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
-                  {loadingMore ? "Loading older transactions..." : "Load Older Transactions"}
+                  {loadingMore
+                    ? loadedSortOrder === "oldest"
+                      ? "Loading newer transactions..."
+                      : "Loading older transactions..."
+                    : loadedSortOrder === "oldest"
+                      ? "Load Newer Transactions"
+                      : "Load Older Transactions"}
                 </button>
+                {!hasActiveFilters && sortOrder === "newest" && (
+                  <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    Load all older transactions to display the starting balance at the start of
+                    history.
+                  </p>
+                )}
               </div>
             )}
           </>
@@ -1379,7 +1667,7 @@ export function BankRegisterPage({
             setStatusMsg(
               `Updated transaction "${updated.title}" (${formatCurrency(updated.amount)}) and recalculated running balances.`
             );
-            void loadRegister({ preserveMessages: true });
+            void loadRegister({ preserveMessages: true, sort: sortOrder });
           }}
         />
       )}

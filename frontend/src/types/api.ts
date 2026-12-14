@@ -313,6 +313,14 @@ export interface BankAccountTransactionResponse {
   reversed_entry_id: number | null;
 }
 
+export interface BankAccountTransactionListResponse {
+  asset_account_id: number;
+  current_balance: number;
+  starting_balance: number;
+  total_count: number;
+  transactions: BankAccountTransactionResponse[];
+}
+
 export interface BankAccountTransactionCreateResponse {
   transaction: BankAccountTransactionResponse;
   asset_account: AssetAccountResponse;

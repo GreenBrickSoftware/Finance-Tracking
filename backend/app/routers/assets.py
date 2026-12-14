@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,6 +14,7 @@ from app.schemas.cashflow import (
     AssetBalanceUpdate,
     BankAccountTransactionCreate,
     BankAccountTransactionCreateResponse,
+    BankAccountTransactionListResponse,
     BankAccountTransactionResponse,
     validate_asset_subtype,
 )
@@ -25,6 +28,7 @@ from app.schemas.common import (
 from app.services.debt_service import to_money
 from app.services.ledger_service import (
     apply_ledger_effect,
+    compute_account_balance_history,
     compute_account_running_balances,
     derive_account_transaction_direction,
     ledger_entry_to_bank_transaction,
@@ -193,21 +197,24 @@ def delete_asset(
     return MessageResponse(detail="Asset account deleted")
 
 
-@router.get("/{asset_id}/transactions", response_model=list[BankAccountTransactionResponse])
+@router.get("/{asset_id}/transactions", response_model=BankAccountTransactionListResponse)
 def list_asset_transactions(
     asset_id: int,
     transaction_type: BankTransactionType | None = Query(default=None),
     is_recurring: bool | None = Query(default=None),
+    sort: Literal["newest", "oldest"] = Query(default="newest"),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> list[BankAccountTransactionResponse]:
-    """List transaction history for a specific bank/asset account in reverse-chronological order."""
+) -> BankAccountTransactionListResponse:
+    """List transaction history for a specific bank/asset account with running and starting balances."""
     asset = _get_owned_asset_or_404(db, asset_id, current_user.id)
 
     all_entries = load_account_ledger_entries_desc(db, current_user.id, asset_id)
-    running_by_id = compute_account_running_balances(all_entries, asset_id, asset.balance)
+    running_by_id, starting_balance = compute_account_balance_history(
+        all_entries, asset_id, asset.balance
+    )
 
     filtered: list[CashflowLedger] = []
     for entry in all_entries:
@@ -219,15 +226,24 @@ def list_asset_transactions(
                 continue
         filtered.append(entry)
 
+    if sort == "oldest":
+        filtered.reverse()
+
     page = filtered[offset : offset + limit]
-    return [
-        ledger_entry_to_bank_transaction(
-            entry,
-            asset_id,
-            running_balance=running_by_id[entry.id],
-        )
-        for entry in page
-    ]
+    return BankAccountTransactionListResponse(
+        asset_account_id=asset.id,
+        current_balance=to_money(asset.balance),
+        starting_balance=starting_balance,
+        total_count=len(filtered),
+        transactions=[
+            ledger_entry_to_bank_transaction(
+                entry,
+                asset_id,
+                running_balance=running_by_id[entry.id],
+            )
+            for entry in page
+        ],
+    )
 
 
 @router.post(

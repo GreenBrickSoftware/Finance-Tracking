@@ -8,9 +8,11 @@ import {
   DollarSign,
   Edit3,
   History,
+  LayoutGrid,
   Plus,
   Power,
   Scale,
+  Table,
   Target,
   Trash2,
   TrendingUp,
@@ -51,6 +53,22 @@ interface DebtsPageProps {
   onNavigate?: (section: NavSection) => void;
 }
 
+type DebtsViewMode = "cards" | "table";
+
+const DEBTS_VIEW_MODE_STORAGE_KEY = "dct-debts-view";
+
+function getInitialDebtsViewMode(): DebtsViewMode {
+  if (typeof window === "undefined") {
+    return "cards";
+  }
+  try {
+    const stored = window.localStorage.getItem(DEBTS_VIEW_MODE_STORAGE_KEY);
+    return stored === "table" ? "table" : "cards";
+  } catch {
+    return "cards";
+  }
+}
+
 interface DebtFormState {
   name: string;
   category: DebtCategory;
@@ -85,6 +103,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [summary, setSummary] = useState<DebtSummaryResponse | null>(null);
   const [includeInactive, setIncludeInactive] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<DebtCategory | "all">("all");
+  const [viewMode, setViewMode] = useState<DebtsViewMode>(getInitialDebtsViewMode);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -95,6 +114,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [debtForm, setDebtForm] = useState<DebtFormState>(EMPTY_DEBT_FORM);
   const [debtModalError, setDebtModalError] = useState<string | null>(null);
   const [savingDebt, setSavingDebt] = useState(false);
+  const [deletingDebt, setDeletingDebt] = useState(false);
 
   // Log Payment, Charge, and Reconcile modal state
   const [logPaymentDebt, setLogPaymentDebt] = useState<DebtAccountResponse | null>(null);
@@ -193,6 +213,17 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       utilization: summary?.credit_utilization_pct ?? utilization,
     };
   }, [activeDebts, summary]);
+
+  function handleChangeViewMode(nextMode: DebtsViewMode) {
+    setViewMode(nextMode);
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(DEBTS_VIEW_MODE_STORAGE_KEY, nextMode);
+      }
+    } catch {
+      // Ignore storage access or quota errors.
+    }
+  }
 
   function openCreateModal() {
     setEditingDebt(null);
@@ -306,7 +337,15 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
         const exists = prev.some((d) => d.id === saved.id);
         return exists ? prev.map((d) => (d.id === saved.id ? saved : d)) : [...prev, saved];
       });
-      setStatusMsg(editingDebt ? `Updated "${label}".` : `Added "${label}".`);
+      setStatusMsg(
+        editingDebt
+          ? editingDebt.is_active !== saved.is_active
+            ? saved.is_active
+              ? `Enabled "${label}" and saved changes.`
+              : `Disabled "${label}" and saved changes.`
+            : `Updated "${label}".`
+          : `Added "${label}".`
+      );
       setEditingDebt(null);
       setDebtModalOpen(false);
       await loadDebts();
@@ -314,21 +353,6 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       setDebtModalError(err instanceof ApiError ? err.message : "Failed to save debt account.");
     } finally {
       setSavingDebt(false);
-    }
-  }
-
-  async function handleToggleActive(debt: DebtAccountResponse) {
-    setErrorMsg(null);
-    setStatusMsg(null);
-    const label = formatAccountLabel(debt);
-    try {
-      await api.updateDebt(debt.id, { is_active: !debt.is_active });
-      setStatusMsg(
-        debt.is_active ? `Deactivated "${label}".` : `Reactivated "${label}".`
-      );
-      await loadDebts();
-    } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to update account status.");
     }
   }
 
@@ -341,14 +365,23 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     ) {
       return;
     }
+    setDeletingDebt(true);
+    setDebtModalError(null);
     setErrorMsg(null);
     setStatusMsg(null);
     try {
       await api.deleteDebt(debt.id);
+      setDebtModalOpen(false);
+      setEditingDebt(null);
+      setHistoryDebt((prev) => (prev?.id === debt.id ? null : prev));
       setStatusMsg(`Deleted "${label}".`);
       await loadDebts();
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete debt account.");
+      setDebtModalError(
+        err instanceof ApiError ? err.message : "Failed to delete debt account."
+      );
+    } finally {
+      setDeletingDebt(false);
     }
   }
 
@@ -688,15 +721,52 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
               })}
             </div>
 
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
-              <input
-                type="checkbox"
-                checked={includeInactive}
-                onChange={(e) => setIncludeInactive(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 accent-emerald-600 dark:border-slate-700"
-              />
-              Show deactivated accounts
-            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={includeInactive}
+                  onChange={(e) => setIncludeInactive(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 accent-emerald-600 dark:border-slate-700"
+                />
+                Show deactivated accounts
+              </label>
+
+              <div
+                role="group"
+                aria-label="Debt display view"
+                className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-950"
+              >
+                <button
+                  type="button"
+                  aria-pressed={viewMode === "cards"}
+                  aria-label="Cards view"
+                  onClick={() => handleChangeViewMode("cards")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                    viewMode === "cards"
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  Cards
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={viewMode === "table"}
+                  aria-label="Table view"
+                  onClick={() => handleChangeViewMode("table")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                    viewMode === "table"
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white"
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                  }`}
+                >
+                  <Table className="h-3.5 w-3.5" />
+                  Table
+                </button>
+              </div>
+            </div>
           </div>
 
           {loading ? (
@@ -722,7 +792,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                 Add First Debt
               </button>
             </div>
-          ) : (
+          ) : viewMode === "cards" ? (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {filteredDebts.map((debt) => {
                 const hasLimit = debt.credit_limit != null && debt.credit_limit > 0;
@@ -912,7 +982,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                         </button>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => void openHistoryModal(debt)}
@@ -923,47 +993,218 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                           History
                         </button>
 
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(debt)}
-                            aria-label={`Edit ${formatAccountLabel(debt)}`}
-                            title="Edit debt"
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleActive(debt)}
-                            aria-label={
-                              debt.is_active
-                                ? `Deactivate ${formatAccountLabel(debt)}`
-                                : `Reactivate ${formatAccountLabel(debt)}`
-                            }
-                            title={debt.is_active ? "Deactivate" : "Reactivate"}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-                          >
-                            <Power className="h-3.5 w-3.5" />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteDebt(debt)}
-                            aria-label={`Delete ${formatAccountLabel(debt)}`}
-                            title="Delete debt"
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/80"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(debt)}
+                          aria-label={`Edit ${formatAccountLabel(debt)}`}
+                          title="Edit debt, status, or delete"
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
                       </div>
                     </div>
                   </article>
                 );
               })}
             </div>
+          ) : (
+            <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-400">
+                      <th scope="col" className="px-5 py-3">
+                        Account
+                      </th>
+                      <th scope="col" className="whitespace-nowrap px-4 py-3">
+                        Category
+                      </th>
+                      <th scope="col" className="whitespace-nowrap px-4 py-3 text-right">
+                        Balance
+                      </th>
+                      <th scope="col" className="whitespace-nowrap px-4 py-3 text-right">
+                        APR
+                      </th>
+                      <th scope="col" className="whitespace-nowrap px-4 py-3 text-right">
+                        Min Payment
+                      </th>
+                      <th scope="col" className="whitespace-nowrap px-4 py-3">
+                        Due
+                      </th>
+                      <th scope="col" className="whitespace-nowrap px-5 py-3 text-right">
+                        Actions
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                    {filteredDebts.map((debt) => {
+                      const hasLimit = debt.credit_limit != null && debt.credit_limit > 0;
+                      const utilPct = hasLimit ? (debt.balance / debt.credit_limit!) * 100 : null;
+                      const hasMortgageOrigin =
+                        debt.category === "mortgage" &&
+                        debt.original_balance != null &&
+                        debt.original_balance > 0;
+                      const principalPaid = hasMortgageOrigin
+                        ? Math.max(0, debt.original_balance! - debt.balance)
+                        : 0;
+                      const paidOffPct = hasMortgageOrigin
+                        ? Math.min(100, Math.max(0, (principalPaid / debt.original_balance!) * 100))
+                        : null;
+                      const linkedSchedules = scheduledPaymentsByDebt.get(debt.id) ?? [];
+                      const hasScheduledPayment =
+                        Boolean(debt.has_scheduled_payment) || linkedSchedules.length > 0;
+                      const scheduledTooltip =
+                        linkedSchedules.length > 0
+                          ? linkedSchedules
+                              .map(
+                                (cf) =>
+                                  `${cf.title}: ${formatCurrency(cf.amount)} (${CASHFLOW_FREQUENCY_LABELS[cf.frequency]}) · Next ${formatDate(cf.next_date)}`
+                              )
+                              .join(" | ")
+                          : "Active scheduled payment configured";
+
+                      return (
+                        <tr
+                          key={debt.id}
+                          className={`transition hover:bg-slate-50/90 dark:hover:bg-slate-800/40 ${
+                            debt.is_active ? "" : "opacity-70"
+                          }`}
+                        >
+                          <td className="px-5 py-3.5">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold text-slate-900 dark:text-white">
+                                  {debt.name}
+                                </span>
+                                {formatAccountLast4(debt.account_last4) && (
+                                  <span className="font-mono text-xs font-medium text-slate-500 dark:text-slate-400">
+                                    {formatAccountLast4(debt.account_last4)}
+                                  </span>
+                                )}
+                                {hasScheduledPayment && (
+                                  <span
+                                    title={scheduledTooltip}
+                                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                  >
+                                    <CalendarSync className="h-2.5 w-2.5" />
+                                    Scheduled Payment
+                                  </span>
+                                )}
+                                {!debt.is_active && (
+                                  <span className="rounded-md bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                                    Inactive
+                                  </span>
+                                )}
+                              </div>
+                              {(utilPct !== null || paidOffPct !== null || debt.notes) && (
+                                <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                                  {utilPct !== null
+                                    ? `${formatPercent(utilPct, 1)} of ${formatCurrency(debt.credit_limit!)} limit`
+                                    : paidOffPct !== null
+                                      ? `${formatPercent(paidOffPct, 1)} paid off of ${formatCurrency(debt.original_balance!)}`
+                                      : debt.notes}
+                                </p>
+                              )}
+                            </div>
+                          </td>
+
+                          <td className="whitespace-nowrap px-4 py-3.5">
+                            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                              {DEBT_CATEGORY_LABELS[debt.category]}
+                            </span>
+                          </td>
+
+                          <td className="whitespace-nowrap px-4 py-3.5 text-right font-bold tabular-nums text-slate-900 dark:text-white">
+                            {formatCurrency(debt.balance)}
+                          </td>
+
+                          <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                            <span className="rounded-lg bg-rose-500/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-rose-700 dark:text-rose-300">
+                              {formatPercent(debt.apr, 2)}
+                            </span>
+                          </td>
+
+                          <td className="whitespace-nowrap px-4 py-3.5 text-right text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                            {formatCurrency(debt.min_payment)}
+                            <span className="font-normal text-slate-400 dark:text-slate-500">
+                              {" "}
+                              / mo
+                            </span>
+                          </td>
+
+                          <td className="whitespace-nowrap px-4 py-3.5">
+                            <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                              <Calendar className="h-3 w-3" />
+                              Due {ordinalDay(debt.due_day)}
+                            </span>
+                          </td>
+
+                          <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={!debt.is_active || debt.balance <= 0}
+                                onClick={() => setLogPaymentDebt(debt)}
+                                aria-label={`Pay ${formatAccountLabel(debt)}`}
+                                title="Log payment"
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                              >
+                                <DollarSign className="h-3 w-3" />
+                                Pay
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setLogChargeDebt(debt)}
+                                aria-label={`Log charge on ${formatAccountLabel(debt)}`}
+                                title="Log interest charge, fee, or adjustment"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-50 text-amber-800 transition hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/70"
+                              >
+                                <TrendingUp className="h-3.5 w-3.5" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setReconcileDebt(debt)}
+                                aria-label={`Reconcile ${formatAccountLabel(debt)}`}
+                                title="Reconcile against statement balance"
+                                className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-50 px-2 py-1.5 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/70"
+                              >
+                                <Scale className="h-3 w-3" />
+                                Reconcile
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => void openHistoryModal(debt)}
+                                aria-label={`History for ${formatAccountLabel(debt)}`}
+                                title="Payment & balance history"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                              >
+                                <History className="h-3.5 w-3.5" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(debt)}
+                                aria-label={`Edit ${formatAccountLabel(debt)}`}
+                                title="Edit debt, status, or delete"
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                                Edit
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           )}
       </div>
 
@@ -1194,34 +1435,101 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
               </div>
 
               {editingDebt && (
-                <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={debtForm.is_active}
-                    onChange={(e) => setDebtForm({ ...debtForm, is_active: e.target.checked })}
-                    className="h-4 w-4 rounded accent-emerald-600"
-                  />
-                  Account is active
-                </label>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Power className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+                        <span
+                          id="debt-active-status-label"
+                          className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-200"
+                        >
+                          Account Status
+                        </span>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                            debtForm.is_active
+                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                              : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                          }`}
+                        >
+                          {debtForm.is_active ? "Enabled (Active)" : "Disabled (Inactive)"}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                        {debtForm.is_active
+                          ? "Included in active debt totals, payoff simulations, and default list."
+                          : "Excluded from active debt totals and hidden unless deactivated accounts are shown."}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={debtForm.is_active}
+                      aria-labelledby="debt-active-status-label"
+                      disabled={savingDebt || deletingDebt}
+                      onClick={() =>
+                        setDebtForm({ ...debtForm, is_active: !debtForm.is_active })
+                      }
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500/40 disabled:opacity-50 ${
+                        debtForm.is_active
+                          ? "bg-emerald-600 dark:bg-emerald-500"
+                          : "bg-slate-300 dark:bg-slate-700"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                          debtForm.is_active ? "translate-x-6" : "translate-x-1"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
               )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
+                  disabled={savingDebt || deletingDebt}
                   onClick={() => setDebtModalOpen(false)}
-                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={savingDebt}
+                  disabled={savingDebt || deletingDebt}
                   className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
                 >
                   {savingDebt ? "Saving..." : editingDebt ? "Save Changes" : "Create Debt"}
                 </button>
               </div>
             </form>
+
+            {editingDebt && (
+              <div className="mt-5 border-t border-slate-200 pt-4 dark:border-slate-800">
+                <div className="flex flex-col justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 sm:flex-row sm:items-center dark:border-rose-500/30 dark:bg-rose-950/30">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-rose-700 dark:text-rose-300">
+                      Danger Zone
+                    </p>
+                    <p className="mt-0.5 text-xs text-rose-700/90 dark:text-rose-200/80">
+                      Permanently delete this debt account and all of its payment history.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingDebt || deletingDebt}
+                    onClick={() => void handleDeleteDebt(editingDebt)}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60 dark:border-rose-500/40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {deletingDebt ? "Deleting..." : "Delete Debt"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

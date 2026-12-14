@@ -1031,6 +1031,7 @@ def test_openapi_file_matches_live_schema(client: TestClient) -> None:
         "AssetAccountResponse",
         "BankAccountTransactionCreate",
         "BankAccountTransactionResponse",
+        "BankAccountTransactionListResponse",
         "BankAccountTransactionCreateResponse",
         "ScheduledCashflowCreate",
         "ScheduledCashflowUpdate",

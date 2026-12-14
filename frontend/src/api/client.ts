@@ -7,7 +7,7 @@ import type {
   BackupRestoreResponse,
   BankAccountTransactionCreate,
   BankAccountTransactionCreateResponse,
-  BankAccountTransactionResponse,
+  BankAccountTransactionListResponse,
   BankTransactionType,
   CashflowExecuteRequest,
   CashflowExecuteResponse,
@@ -259,14 +259,16 @@ export const api = {
     params?: {
       transaction_type?: BankTransactionType;
       is_recurring?: boolean;
+      sort?: "newest" | "oldest";
       limit?: number;
       offset?: number;
     }
   ) =>
-    requestJson<BankAccountTransactionResponse[]>(
+    requestJson<BankAccountTransactionListResponse>(
       `/api/assets/${assetId}/transactions${buildQuery({
         transaction_type: params?.transaction_type,
         is_recurring: params?.is_recurring,
+        sort: params?.sort,
         limit: params?.limit ?? 100,
         offset: params?.offset,
       })}`

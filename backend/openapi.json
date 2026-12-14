@@ -1324,7 +1324,7 @@
           "assets"
         ],
         "summary": "List Asset Transactions",
-        "description": "List transaction history for a specific bank/asset account in reverse-chronological order.",
+        "description": "List transaction history for a specific bank/asset account with running and starting balances.",
         "operationId": "list_asset_transactions_api_assets__asset_id__transactions_get",
         "parameters": [
           {
@@ -1369,6 +1369,20 @@
             }
           },
           {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "newest",
+                "oldest"
+              ],
+              "type": "string",
+              "default": "newest",
+              "title": "Sort"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -1398,11 +1412,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/BankAccountTransactionResponse"
-                  },
-                  "title": "Response List Asset Transactions Api Assets  Asset Id  Transactions Get"
+                  "$ref": "#/components/schemas/BankAccountTransactionListResponse"
                 }
               }
             }
@@ -3175,6 +3185,42 @@
           "asset_account"
         ],
         "title": "BankAccountTransactionCreateResponse"
+      },
+      "BankAccountTransactionListResponse": {
+        "properties": {
+          "asset_account_id": {
+            "type": "integer",
+            "title": "Asset Account Id"
+          },
+          "current_balance": {
+            "type": "number",
+            "title": "Current Balance"
+          },
+          "starting_balance": {
+            "type": "number",
+            "title": "Starting Balance"
+          },
+          "total_count": {
+            "type": "integer",
+            "title": "Total Count"
+          },
+          "transactions": {
+            "items": {
+              "$ref": "#/components/schemas/BankAccountTransactionResponse"
+            },
+            "type": "array",
+            "title": "Transactions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "asset_account_id",
+          "current_balance",
+          "starting_balance",
+          "total_count",
+          "transactions"
+        ],
+        "title": "BankAccountTransactionListResponse"
       },
       "BankAccountTransactionResponse": {
         "properties": {
