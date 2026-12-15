@@ -7,7 +7,8 @@ export type DebtSortKey =
   | "balance"
   | "apr"
   | "min_payment"
-  | "due_day";
+  | "due_day"
+  | "last_transaction_date";
 
 export type SortDirection = "asc" | "desc";
 
@@ -30,6 +31,7 @@ export const DEBT_SORT_DEFAULT_DIRECTIONS: Record<DebtSortKey, SortDirection> = 
   apr: "desc",
   min_payment: "desc",
   due_day: "asc",
+  last_transaction_date: "desc",
 };
 
 const VALID_DEBT_SORT_KEYS = new Set<string>(Object.keys(DEBT_SORT_DEFAULT_DIRECTIONS));
@@ -119,6 +121,40 @@ function compareNumber(
   return direction === "asc" ? diff : -diff;
 }
 
+function parseIsoDateTimestamp(value: string | null | undefined): number | null {
+  const trimmed = value?.trim() ?? "";
+  if (!trimmed) return null;
+  const datePart = trimmed.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return null;
+  const [y, m, d] = datePart.split("-").map(Number);
+  const ts = Date.UTC(y, m - 1, d);
+  const check = new Date(ts);
+  if (
+    check.getUTCFullYear() !== y ||
+    check.getUTCMonth() !== m - 1 ||
+    check.getUTCDate() !== d
+  ) {
+    return null;
+  }
+  return ts;
+}
+
+function compareIsoDate(
+  a: string | null | undefined,
+  b: string | null | undefined,
+  direction: SortDirection
+): number {
+  const tsA = parseIsoDateTimestamp(a);
+  const tsB = parseIsoDateTimestamp(b);
+  if (tsA === null && tsB === null) return 0;
+  if (tsA === null) return 1;
+  if (tsB === null) return -1;
+
+  if (tsA === tsB) return 0;
+  const diff = tsA - tsB;
+  return direction === "asc" ? diff : -diff;
+}
+
 function compareDebtTieBreaker(a: DebtAccountResponse, b: DebtAccountResponse): number {
   const nameCmp = compareText(a.name, b.name, "asc");
   if (nameCmp !== 0) return nameCmp;
@@ -152,6 +188,8 @@ function compareDebtByKey(
       return compareNumber(a.min_payment, b.min_payment, direction);
     case "due_day":
       return compareNumber(a.due_day, b.due_day, direction);
+    case "last_transaction_date":
+      return compareIsoDate(a.last_transaction_date, b.last_transaction_date, direction);
   }
 }
 

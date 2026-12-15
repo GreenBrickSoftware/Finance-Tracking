@@ -118,6 +118,7 @@ export interface DebtAccountResponse {
   credit_limit: number | null;
   is_active: boolean;
   has_scheduled_payment: boolean;
+  last_transaction_date: string | null;
   updated_at: string;
 }
 

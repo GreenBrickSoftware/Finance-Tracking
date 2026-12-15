@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -19,6 +20,7 @@ from app.schemas.debt import (
 from app.services.debt_service import (
     apply_debt_payment,
     delete_debt_payment,
+    get_last_transaction_dates_by_debt,
     to_money,
     update_debt_payment,
 )
@@ -113,9 +115,13 @@ def _debt_to_response(
     debt: DebtAccount,
     *,
     has_scheduled_payment: bool = False,
+    last_transaction_date: date | None = None,
 ) -> DebtAccountResponse:
     return DebtAccountResponse.model_validate(debt).model_copy(
-        update={"has_scheduled_payment": has_scheduled_payment}
+        update={
+            "has_scheduled_payment": has_scheduled_payment,
+            "last_transaction_date": last_transaction_date,
+        }
     )
 
 
@@ -143,11 +149,19 @@ def list_debts(
     stmt = stmt.order_by(DebtAccount.id.asc())
 
     debts = list(db.scalars(stmt))
+    debt_ids = [d.id for d in debts]
     scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
-        db, current_user.id, [d.id for d in debts]
+        db, current_user.id, debt_ids
+    )
+    last_transaction_dates = get_last_transaction_dates_by_debt(
+        db, current_user.id, debt_ids
     )
     return [
-        _debt_to_response(d, has_scheduled_payment=d.id in scheduled_debt_ids)
+        _debt_to_response(
+            d,
+            has_scheduled_payment=d.id in scheduled_debt_ids,
+            last_transaction_date=last_transaction_dates.get(d.id),
+        )
         for d in debts
     ]
 
@@ -181,7 +195,7 @@ def create_debt(
     db.add(debt)
     db.commit()
     db.refresh(debt)
-    return _debt_to_response(debt, has_scheduled_payment=False)
+    return _debt_to_response(debt, has_scheduled_payment=False, last_transaction_date=None)
 
 
 @router.get("/api/debts/{debt_id}", response_model=DebtAccountResponse)
@@ -195,7 +209,14 @@ def get_debt(
     scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
         db, current_user.id, [debt.id]
     )
-    return _debt_to_response(debt, has_scheduled_payment=debt.id in scheduled_debt_ids)
+    last_transaction_dates = get_last_transaction_dates_by_debt(
+        db, current_user.id, [debt.id]
+    )
+    return _debt_to_response(
+        debt,
+        has_scheduled_payment=debt.id in scheduled_debt_ids,
+        last_transaction_date=last_transaction_dates.get(debt.id),
+    )
 
 
 @router.patch("/api/debts/{debt_id}", response_model=DebtAccountResponse)
@@ -230,7 +251,14 @@ def update_debt(
     scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
         db, current_user.id, [debt.id]
     )
-    return _debt_to_response(debt, has_scheduled_payment=debt.id in scheduled_debt_ids)
+    last_transaction_dates = get_last_transaction_dates_by_debt(
+        db, current_user.id, [debt.id]
+    )
+    return _debt_to_response(
+        debt,
+        has_scheduled_payment=debt.id in scheduled_debt_ids,
+        last_transaction_date=last_transaction_dates.get(debt.id),
+    )
 
 
 @router.delete("/api/debts/{debt_id}", response_model=MessageResponse)

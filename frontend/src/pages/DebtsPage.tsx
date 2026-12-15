@@ -132,6 +132,12 @@ const DEBT_TABLE_COLUMNS: ReadonlyArray<{
     align: "left",
     thClassName: "whitespace-nowrap px-4 py-3",
   },
+  {
+    key: "last_transaction_date",
+    label: "Last Transaction",
+    align: "left",
+    thClassName: "whitespace-nowrap px-4 py-3",
+  },
 ];
 
 interface DebtFormState {
@@ -990,11 +996,25 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                         </span>
                       </div>
 
-                      <div className="mt-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                        <span>Min Payment</span>
-                        <span className="font-semibold text-slate-800 dark:text-slate-200">
-                          {formatCurrency(debt.min_payment)} / mo
-                        </span>
+                      <div className="mt-3 space-y-1.5 text-xs text-slate-500 dark:text-slate-400">
+                        <div className="flex items-center justify-between">
+                          <span>Min Payment</span>
+                          <span className="font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                            {formatCurrency(debt.min_payment)} / mo
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span>Last Transaction</span>
+                          <span
+                            className={
+                              debt.last_transaction_date
+                                ? "font-medium tabular-nums text-slate-700 dark:text-slate-300"
+                                : "text-slate-400 dark:text-slate-500"
+                            }
+                          >
+                            {formatDate(debt.last_transaction_date)}
+                          </span>
+                        </div>
                       </div>
 
                       {hasLimit && utilPct !== null && (
@@ -1288,6 +1308,18 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                             <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                               <Calendar className="h-3 w-3" />
                               Due {ordinalDay(debt.due_day)}
+                            </span>
+                          </td>
+
+                          <td className="whitespace-nowrap px-4 py-3.5 text-xs tabular-nums">
+                            <span
+                              className={
+                                debt.last_transaction_date
+                                  ? "font-medium text-slate-700 dark:text-slate-200"
+                                  : "text-slate-400 dark:text-slate-500"
+                              }
+                            >
+                              {formatDate(debt.last_transaction_date)}
                             </span>
                           </td>
 
