@@ -72,6 +72,13 @@ from app.schemas.debt import (
     DebtPaymentCreate,
     DebtPaymentResponse,
     DebtPaymentUpdate,
+    DebtReconcileRequest,
+    DebtReconcileResponse,
+    ScheduledChargeEstimateUpdate,
+    ScheduledDebtChargeBase,
+    ScheduledDebtChargeCreate,
+    ScheduledDebtChargeResponse,
+    ScheduledDebtChargeUpdate,
 )
 from app.schemas.notification import (
     EmailNotificationLogResponse,
@@ -102,6 +109,7 @@ from app.schemas.backup import (
     BackupRestoreRequest,
     BackupRestoreResponse,
     BackupScheduledCashflowItem,
+    BackupScheduledDebtChargeItem,
 )
 
 
@@ -111,6 +119,7 @@ class UserDataExport(BaseModel):
     user: UserResponse
     debt_accounts: list[DebtAccountResponse]
     debt_payments: list[DebtPaymentResponse]
+    scheduled_debt_charges: list[ScheduledDebtChargeResponse] = Field(default_factory=list)
     asset_accounts: list[AssetAccountResponse]
     scheduled_cashflows: list[ScheduledCashflowResponse]
     cashflow_ledger: list[CashflowLedgerResponse]
@@ -127,6 +136,12 @@ CANONICAL_OPENAPI_SCHEMAS: tuple[tuple[type[BaseModel], Literal["validation", "s
     (DebtPaymentCreate, "validation"),
     (DebtPaymentUpdate, "validation"),
     (DebtPaymentResponse, "serialization"),
+    (ScheduledDebtChargeCreate, "validation"),
+    (ScheduledDebtChargeUpdate, "validation"),
+    (ScheduledDebtChargeResponse, "serialization"),
+    (ScheduledChargeEstimateUpdate, "validation"),
+    (DebtReconcileRequest, "validation"),
+    (DebtReconcileResponse, "serialization"),
     (AssetAccountCreate, "validation"),
     (AssetAccountUpdate, "validation"),
     (AssetBalanceUpdate, "validation"),
@@ -201,6 +216,7 @@ __all__ = [
     "BackupRestoreRequest",
     "BackupRestoreResponse",
     "BackupScheduledCashflowItem",
+    "BackupScheduledDebtChargeItem",
     "BankAccountTransactionCreate",
     "BankAccountTransactionCreateResponse",
     "BankAccountTransactionListResponse",
@@ -228,6 +244,8 @@ __all__ = [
     "DebtPaymentCreate",
     "DebtPaymentResponse",
     "DebtPaymentUpdate",
+    "DebtReconcileRequest",
+    "DebtReconcileResponse",
     "DebtSummaryResponse",
     "EmailNotificationLogResponse",
     "EmailNotificationRunRequest",
@@ -262,6 +280,11 @@ __all__ = [
     "ScheduledCashflowCreate",
     "ScheduledCashflowResponse",
     "ScheduledCashflowUpdate",
+    "ScheduledChargeEstimateUpdate",
+    "ScheduledDebtChargeBase",
+    "ScheduledDebtChargeCreate",
+    "ScheduledDebtChargeResponse",
+    "ScheduledDebtChargeUpdate",
     "SmtpSecurity",
     "UpcomingAlertItem",
     "UserDataExport",

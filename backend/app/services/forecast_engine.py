@@ -4,13 +4,14 @@ from collections.abc import Sequence
 from datetime import date, timedelta
 from decimal import Decimal
 
-from app.models import AssetAccount, DebtAccount, ScheduledCashflow
+from app.models import AssetAccount, DebtAccount, ScheduledCashflow, ScheduledDebtCharge
 from app.schemas.analytics import (
     CashflowForecastResponse,
     CashflowProjectionPoint,
     DashboardSummaryResponse,
 )
 from app.schemas.common import CashflowFrequency, PayoffStrategy, quantize_money
+from app.services.debt_service import monthly_equivalent_amount
 from app.services.payoff_engine import add_months, compute_debt_summary, simulate_payoff
 
 ZERO = Decimal("0.00")
@@ -139,6 +140,7 @@ def compute_cashflow_forecast(
     scheduled_cashflows: Sequence[ScheduledCashflow],
     debts: Sequence[DebtAccount],
     *,
+    scheduled_debt_charges: Sequence[ScheduledDebtCharge] = (),
     days: int = 90,
     start_date: date | None = None,
     low_balance_threshold: Decimal = ZERO,
@@ -168,7 +170,43 @@ def compute_cashflow_forecast(
         cf.linked_debt_id for cf in active_cashflows if cf.linked_debt_id is not None
     }
 
+    active_debt_map = {d.id: d for d in debts if d.is_active}
+    active_debt_charges = [
+        charge
+        for charge in scheduled_debt_charges
+        if charge.is_active and charge.debt_account_id in active_debt_map
+    ]
+    estimated_monthly_debt_charges = quantize_money(
+        sum(
+            (
+                monthly_equivalent_amount(charge.estimated_amount, charge.frequency)
+                for charge in active_debt_charges
+            ),
+            ZERO,
+        )
+    )
+
     daily_events: dict[date, list[tuple[Decimal, str]]] = defaultdict(list)
+    daily_debt_charges: dict[date, list[tuple[Decimal, str]]] = defaultdict(list)
+    debt_charges_by_debt_date: dict[int, dict[date, Decimal]] = defaultdict(
+        lambda: defaultdict(lambda: ZERO)
+    )
+
+    for charge in sorted(active_debt_charges, key=lambda c: c.id):
+        debt_obj = active_debt_map[charge.debt_account_id]
+        amt = _to_money(charge.estimated_amount)
+        label = f"+${amt:.2f} {debt_obj.name}: {charge.title} (est. debt charge)"
+        for occ in iter_cashflow_occurrences(
+            charge.next_date,
+            charge.frequency,
+            charge.end_date,
+            forecast_start,
+            forecast_end,
+        ):
+            daily_debt_charges[occ].append((amt, label))
+            debt_charges_by_debt_date[charge.debt_account_id][occ] = quantize_money(
+                debt_charges_by_debt_date[charge.debt_account_id][occ] + amt
+            )
 
     for cf in active_cashflows:
         amt = _to_money(cf.amount)
@@ -210,6 +248,8 @@ def compute_cashflow_forecast(
             daily_events[occ].append((signed, label))
 
     # Project unlinked active debt minimum payments on their monthly due_day in aggregate mode.
+    # Estimated debt charges occurring on/before a due date feed into the debt's projected balance
+    # without directly debiting liquid cash (liquid outflow happens on the payment date).
     if asset_account_id is None:
         year_months = _iter_year_months(forecast_start, forecast_end)
         for debt in sorted(debts, key=lambda d: d.id):
@@ -217,16 +257,27 @@ def compute_cashflow_forecast(
                 continue
             remaining_balance = _to_money(debt.balance)
             min_pay = _to_money(debt.min_payment)
-            if remaining_balance <= ZERO or min_pay <= ZERO:
+            scheduled_charge_dates = debt_charges_by_debt_date.get(debt.id, {})
+            if min_pay <= ZERO or (remaining_balance <= ZERO and not scheduled_charge_dates):
                 continue
 
+            due_dates: list[date] = []
             for year, month in year_months:
                 due_day = min(debt.due_day, calendar.monthrange(year, month)[1])
                 due_date = date(year, month, due_day)
-                if forecast_start <= due_date <= forecast_end and remaining_balance > ZERO:
+                if forecast_start <= due_date <= forecast_end:
+                    due_dates.append(due_date)
+
+            all_dates = sorted(set(due_dates) | set(scheduled_charge_dates.keys()))
+            due_date_set = set(due_dates)
+            for ev_date in all_dates:
+                charge_amt = scheduled_charge_dates.get(ev_date, ZERO)
+                if charge_amt > ZERO:
+                    remaining_balance = quantize_money(remaining_balance + charge_amt)
+                if ev_date in due_date_set and remaining_balance > ZERO:
                     payment = min(min_pay, remaining_balance)
                     remaining_balance = quantize_money(remaining_balance - payment)
-                    daily_events[due_date].append(
+                    daily_events[ev_date].append(
                         (-payment, f"-${payment:.2f} {debt.name} (min payment due)")
                     )
 
@@ -235,6 +286,7 @@ def compute_cashflow_forecast(
     lowest_balance_date: date | None = None
     negative_balance_dates: list[date] = []
     low_balance_dates: list[date] = []
+    projected_debt_charges_total = ZERO
     points: list[CashflowProjectionPoint] = []
 
     current_day = forecast_start
@@ -242,6 +294,12 @@ def compute_cashflow_forecast(
         events_today = daily_events.get(current_day, [])
         day_delta = quantize_money(sum((delta for delta, _ in events_today), ZERO))
         running_balance = quantize_money(running_balance + day_delta)
+
+        debt_charges_today = daily_debt_charges.get(current_day, [])
+        day_debt_charges = quantize_money(sum((amt for amt, _ in debt_charges_today), ZERO))
+        projected_debt_charges_total = quantize_money(
+            projected_debt_charges_total + day_debt_charges
+        )
 
         is_negative = running_balance < ZERO
         is_low_balance = is_negative or (threshold > ZERO and running_balance < threshold)
@@ -262,6 +320,8 @@ def compute_cashflow_forecast(
                 projected_balance=running_balance,
                 delta=day_delta,
                 events=[label for _, label in events_today],
+                debt_charges_delta=day_debt_charges,
+                debt_charge_events=[label for _, label in debt_charges_today],
                 is_negative=is_negative,
                 is_low_balance=is_low_balance,
             )
@@ -279,6 +339,8 @@ def compute_cashflow_forecast(
         lowest_balance_date=lowest_balance_date,
         negative_balance_dates=negative_balance_dates,
         low_balance_dates=low_balance_dates,
+        projected_debt_charges_total=projected_debt_charges_total,
+        estimated_monthly_debt_charges=estimated_monthly_debt_charges,
         points=points,
     )
 
@@ -288,6 +350,7 @@ def compute_dashboard_summary(
     debts: Sequence[DebtAccount],
     scheduled_cashflows: Sequence[ScheduledCashflow],
     *,
+    scheduled_debt_charges: Sequence[ScheduledDebtCharge] = (),
     today: date | None = None,
 ) -> DashboardSummaryResponse:
     """Compute Net Worth ((Checking + Savings) + Investments + Property - Total Debt) and dashboard KPIs."""
@@ -312,7 +375,7 @@ def compute_dashboard_summary(
     )
     total_assets = quantize_money(liquid_assets + investment_assets + property_total)
 
-    debt_summary = compute_debt_summary(debts)
+    debt_summary = compute_debt_summary(debts, scheduled_charges=scheduled_debt_charges)
     mortgage_debt = quantize_money(
         sum(
             (_to_money(d.balance) for d in debts if d.is_active and d.category == "mortgage"),
@@ -376,6 +439,8 @@ def compute_dashboard_summary(
         debts,
         strategy=PayoffStrategy.avalanche,
         start_date=ref_date,
+        scheduled_charges=scheduled_debt_charges,
+        include_estimated_charges=True,
     )
 
     return DashboardSummaryResponse(
@@ -394,5 +459,6 @@ def compute_dashboard_summary(
         asset_account_count=len(assets),
         upcoming_cashflows_count=upcoming_cashflows_count,
         upcoming_14d_obligations_amount=upcoming_14d_obligations,
+        estimated_monthly_debt_charges=debt_summary.estimated_monthly_debt_charges,
         estimated_debt_free_date=avalanche_sim.debt_free_date,
     )

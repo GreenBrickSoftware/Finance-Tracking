@@ -8,7 +8,7 @@ export type DebtCategory =
   | "line_of_credit"
   | "mortgage";
 
-export type DebtEntryType = "payment" | "interest_charge" | "fee" | "adjustment";
+export type DebtEntryType = "payment" | "charge" | "interest_charge" | "fee" | "adjustment";
 
 export type AssetAccountType = "checking" | "savings" | "investment" | "property";
 
@@ -118,6 +118,8 @@ export interface DebtAccountResponse {
   credit_limit: number | null;
   is_active: boolean;
   has_scheduled_payment: boolean;
+  has_scheduled_charge: boolean;
+  estimated_monthly_charge: number;
   last_transaction_date: string | null;
   updated_at: string;
 }
@@ -156,6 +158,69 @@ export interface DebtPaymentResponse {
   payment_date: string;
   note: string | null;
   created_at: string;
+}
+
+export interface ScheduledDebtChargeCreate {
+  title: string;
+  estimated_amount: number;
+  frequency: CashflowFrequency;
+  next_date: string;
+  end_date?: string | null;
+  is_active?: boolean;
+  note?: string | null;
+}
+
+export interface ScheduledDebtChargeUpdate {
+  title?: string | null;
+  estimated_amount?: number | null;
+  frequency?: CashflowFrequency | null;
+  next_date?: string | null;
+  end_date?: string | null;
+  is_active?: boolean | null;
+  note?: string | null;
+}
+
+export interface ScheduledDebtChargeResponse {
+  id: number;
+  user_id: number;
+  debt_account_id: number;
+  title: string;
+  estimated_amount: number;
+  frequency: CashflowFrequency;
+  next_date: string;
+  end_date: string | null;
+  is_active: boolean;
+  note: string | null;
+  last_reconciled_date: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScheduledChargeEstimateUpdate {
+  charge_id: number;
+  estimated_amount: number;
+}
+
+export interface DebtReconcileRequest {
+  statement_balance: number;
+  reconcile_date: string;
+  new_spend_amount?: number;
+  interest_amount?: number;
+  fee_amount?: number;
+  adjustment_amount?: number;
+  payment_amount?: number;
+  note?: string | null;
+  reconciled_charge_ids?: number[];
+  updated_charge_estimates?: ScheduledChargeEstimateUpdate[];
+}
+
+export interface DebtReconcileResponse {
+  debt_account: DebtAccountResponse;
+  entries: DebtPaymentResponse[];
+  updated_scheduled_charges: ScheduledDebtChargeResponse[];
+  previous_balance: number;
+  new_balance: number;
+  balance_delta: number;
 }
 
 // Asset Accounts (Milestone 2 & 3 contract)
@@ -356,6 +421,7 @@ export interface UserDataExport {
   user: UserResponse;
   debt_accounts: DebtAccountResponse[];
   debt_payments: DebtPaymentResponse[];
+  scheduled_debt_charges?: ScheduledDebtChargeResponse[];
   asset_accounts: AssetAccountResponse[];
   scheduled_cashflows: ScheduledCashflowResponse[];
   cashflow_ledger: CashflowLedgerResponse[];
@@ -367,6 +433,7 @@ export interface BackupRestoreCounts {
   asset_accounts: number;
   debt_accounts: number;
   debt_payments: number;
+  scheduled_debt_charges?: number;
   scheduled_cashflows: number;
   cashflow_ledger: number;
   payoff_plans: number;
@@ -402,6 +469,7 @@ export interface PayoffSimulationRequest {
   lump_sum_payment?: number;
   start_date?: string | null;
   goal_date?: string | null;
+  include_estimated_charges?: boolean;
 }
 
 export interface PayoffAccountSummary {
@@ -411,6 +479,7 @@ export interface PayoffAccountSummary {
   months_to_payoff: number;
   total_interest: number;
   total_paid: number;
+  total_estimated_charges?: number;
 }
 
 export interface PayoffOrderStep {
@@ -449,6 +518,7 @@ export interface PayoffSchedulePoint {
   total_balance: number;
   total_interest_paid: number;
   total_principal_paid: number;
+  total_estimated_charges?: number;
   balances_by_debt: Record<string, number>;
 }
 
@@ -458,6 +528,8 @@ export interface PayoffSimulationResponse {
   months_to_debt_free: number;
   total_interest: number;
   total_paid: number;
+  total_estimated_charges?: number;
+  include_estimated_charges?: boolean;
   interest_saved_vs_minimums?: number;
   months_saved_vs_minimums?: number;
   capped_at_max_months?: boolean;
@@ -496,6 +568,7 @@ export interface PayoffPlanUpsertRequest {
   extra_monthly_payment?: number;
   lump_sum_payment?: number;
   plan_start_date?: string | null;
+  include_estimated_charges?: boolean;
 }
 
 export interface PayoffPlanResponse {
@@ -555,6 +628,7 @@ export interface DebtSummaryResponse {
   total_credit_balance?: number;
   total_credit_limit?: number | null;
   credit_utilization_pct?: number | null;
+  estimated_monthly_debt_charges?: number;
 }
 
 export interface UpcomingObligationItem {
@@ -577,6 +651,8 @@ export interface CashflowProjectionPoint {
   projected_balance: number;
   delta: number;
   events: string[];
+  debt_charges_delta?: number;
+  debt_charge_events?: string[];
   is_negative: boolean;
   is_low_balance?: boolean;
 }
@@ -592,6 +668,8 @@ export interface CashflowForecastResponse {
   lowest_balance_date: string | null;
   negative_balance_dates?: string[];
   low_balance_dates?: string[];
+  projected_debt_charges_total?: number;
+  estimated_monthly_debt_charges?: number;
   points: CashflowProjectionPoint[];
 }
 
@@ -613,6 +691,7 @@ export interface DashboardSummaryResponse {
   asset_account_count: number;
   upcoming_cashflows_count: number;
   upcoming_14d_obligations_amount?: number;
+  estimated_monthly_debt_charges?: number;
   estimated_debt_free_date: string | null;
   upcoming_obligations?: UpcomingObligationItem[];
 }

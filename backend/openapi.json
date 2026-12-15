@@ -985,6 +985,392 @@
         }
       }
     },
+    "/api/debt-charges": {
+      "get": {
+        "tags": [
+          "debts"
+        ],
+        "summary": "List All Scheduled Debt Charges",
+        "description": "List scheduled estimated debt charges owned by the authenticated user.",
+        "operationId": "list_all_scheduled_debt_charges_api_debt_charges_get",
+        "parameters": [
+          {
+            "name": "debt_account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Debt Account Id"
+            }
+          },
+          {
+            "name": "include_inactive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Inactive"
+            }
+          },
+          {
+            "name": "is_active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Is Active"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScheduledDebtChargeResponse"
+                  },
+                  "title": "Response List All Scheduled Debt Charges Api Debt Charges Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/debts/{debt_id}/charges": {
+      "get": {
+        "tags": [
+          "debts"
+        ],
+        "summary": "List Debt Scheduled Charges",
+        "description": "List scheduled estimated charges for a specific owned debt account.",
+        "operationId": "list_debt_scheduled_charges_api_debts__debt_id__charges_get",
+        "parameters": [
+          {
+            "name": "debt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Debt Id"
+            }
+          },
+          {
+            "name": "include_inactive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Inactive"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScheduledDebtChargeResponse"
+                  },
+                  "title": "Response List Debt Scheduled Charges Api Debts  Debt Id  Charges Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "debts"
+        ],
+        "summary": "Create Scheduled Debt Charge",
+        "description": "Create a forecast-only scheduled estimated charge on an owned debt account.",
+        "operationId": "create_scheduled_debt_charge_api_debts__debt_id__charges_post",
+        "parameters": [
+          {
+            "name": "debt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Debt Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduledDebtChargeCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledDebtChargeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/debt-charges/{charge_id}": {
+      "put": {
+        "tags": [
+          "debts"
+        ],
+        "summary": "Update Scheduled Debt Charge",
+        "description": "Update an owned scheduled estimated debt charge.",
+        "operationId": "update_scheduled_debt_charge_api_debt_charges__charge_id__put",
+        "parameters": [
+          {
+            "name": "charge_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Charge Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduledDebtChargeUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledDebtChargeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "debts"
+        ],
+        "summary": "Update Scheduled Debt Charge",
+        "description": "Update an owned scheduled estimated debt charge.",
+        "operationId": "update_scheduled_debt_charge_api_debt_charges__charge_id__patch",
+        "parameters": [
+          {
+            "name": "charge_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Charge Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduledDebtChargeUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledDebtChargeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "debts"
+        ],
+        "summary": "Delete Scheduled Debt Charge",
+        "description": "Delete an owned scheduled estimated debt charge.",
+        "operationId": "delete_scheduled_debt_charge_api_debt_charges__charge_id__delete",
+        "parameters": [
+          {
+            "name": "charge_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Charge Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/debts/{debt_id}/reconcile": {
+      "post": {
+        "tags": [
+          "debts"
+        ],
+        "summary": "Reconcile Debt",
+        "description": "Atomically reconcile a debt statement balance with exact new spend, interest, and estimate updates.",
+        "operationId": "reconcile_debt_api_debts__debt_id__reconcile_post",
+        "parameters": [
+          {
+            "name": "debt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Debt Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DebtReconcileRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DebtReconcileResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/assets": {
       "get": {
         "tags": [
@@ -2172,7 +2558,7 @@
           "analytics"
         ],
         "summary": "Get Debt Summary",
-        "description": "Return Total Debt, Weighted Average APR, Monthly Minimums, and Aggregate Credit Utilization %.",
+        "description": "Return Total Debt, Weighted Average APR, Monthly Minimums, Credit Utilization %, and Estimated Monthly Debt Charges.",
         "operationId": "get_debt_summary_api_analytics_debt_summary_get",
         "responses": {
           "200": {
@@ -2995,6 +3381,11 @@
             "title": "Debt Payments",
             "default": 0
           },
+          "scheduled_debt_charges": {
+            "type": "integer",
+            "title": "Scheduled Debt Charges",
+            "default": 0
+          },
           "scheduled_cashflows": {
             "type": "integer",
             "title": "Scheduled Cashflows",
@@ -3607,6 +3998,16 @@
             "type": "array",
             "title": "Low Balance Dates"
           },
+          "projected_debt_charges_total": {
+            "type": "number",
+            "title": "Projected Debt Charges Total",
+            "default": 0.0
+          },
+          "estimated_monthly_debt_charges": {
+            "type": "number",
+            "title": "Estimated Monthly Debt Charges",
+            "default": 0.0
+          },
           "points": {
             "items": {
               "$ref": "#/components/schemas/CashflowProjectionPoint"
@@ -4118,6 +4519,18 @@
             "type": "array",
             "title": "Events"
           },
+          "debt_charges_delta": {
+            "type": "number",
+            "title": "Debt Charges Delta",
+            "default": 0.0
+          },
+          "debt_charge_events": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Debt Charge Events"
+          },
           "is_negative": {
             "type": "boolean",
             "title": "Is Negative"
@@ -4212,6 +4625,11 @@
           "upcoming_14d_obligations_amount": {
             "type": "number",
             "title": "Upcoming 14D Obligations Amount",
+            "default": 0.0
+          },
+          "estimated_monthly_debt_charges": {
+            "type": "number",
+            "title": "Estimated Monthly Debt Charges",
             "default": 0.0
           },
           "estimated_debt_free_date": {
@@ -4475,6 +4893,16 @@
             "title": "Has Scheduled Payment",
             "default": false
           },
+          "has_scheduled_charge": {
+            "type": "boolean",
+            "title": "Has Scheduled Charge",
+            "default": false
+          },
+          "estimated_monthly_charge": {
+            "type": "number",
+            "title": "Estimated Monthly Charge",
+            "default": 0.0
+          },
           "last_transaction_date": {
             "anyOf": [
               {
@@ -4698,6 +5126,7 @@
         "type": "string",
         "enum": [
           "payment",
+          "charge",
           "interest_charge",
           "fee",
           "adjustment"
@@ -5027,6 +5456,166 @@
         "type": "object",
         "title": "DebtPaymentUpdate"
       },
+      "DebtReconcileRequest": {
+        "properties": {
+          "statement_balance": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Statement Balance"
+          },
+          "reconcile_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Reconcile Date"
+          },
+          "new_spend_amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "New Spend Amount",
+            "default": "0.00"
+          },
+          "interest_amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Interest Amount",
+            "default": "0.00"
+          },
+          "fee_amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Fee Amount",
+            "default": "0.00"
+          },
+          "adjustment_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Adjustment Amount",
+            "default": "0.00"
+          },
+          "payment_amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Payment Amount",
+            "default": "0.00"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "reconciled_charge_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Reconciled Charge Ids"
+          },
+          "updated_charge_estimates": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduledChargeEstimateUpdate"
+            },
+            "type": "array",
+            "title": "Updated Charge Estimates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "statement_balance",
+          "reconcile_date"
+        ],
+        "title": "DebtReconcileRequest"
+      },
+      "DebtReconcileResponse": {
+        "properties": {
+          "debt_account": {
+            "$ref": "#/components/schemas/DebtAccountResponse"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/DebtPaymentResponse"
+            },
+            "type": "array",
+            "title": "Entries"
+          },
+          "updated_scheduled_charges": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduledDebtChargeResponse"
+            },
+            "type": "array",
+            "title": "Updated Scheduled Charges"
+          },
+          "previous_balance": {
+            "type": "number",
+            "title": "Previous Balance"
+          },
+          "new_balance": {
+            "type": "number",
+            "title": "New Balance"
+          },
+          "balance_delta": {
+            "type": "number",
+            "title": "Balance Delta"
+          }
+        },
+        "type": "object",
+        "required": [
+          "debt_account",
+          "entries",
+          "updated_scheduled_charges",
+          "previous_balance",
+          "new_balance",
+          "balance_delta"
+        ],
+        "title": "DebtReconcileResponse"
+      },
       "DebtSummaryResponse": {
         "properties": {
           "total_debt": {
@@ -5060,6 +5649,11 @@
           "total_debt_count": {
             "type": "integer",
             "title": "Total Debt Count"
+          },
+          "estimated_monthly_debt_charges": {
+            "type": "number",
+            "title": "Estimated Monthly Debt Charges",
+            "default": 0.0
           }
         },
         "type": "object",
@@ -5966,6 +6560,11 @@
           "total_paid": {
             "type": "number",
             "title": "Total Paid"
+          },
+          "total_estimated_charges": {
+            "type": "number",
+            "title": "Total Estimated Charges",
+            "default": 0.0
           }
         },
         "type": "object",
@@ -6447,6 +7046,11 @@
               }
             ],
             "title": "Plan Start Date"
+          },
+          "include_estimated_charges": {
+            "type": "boolean",
+            "title": "Include Estimated Charges",
+            "default": true
           }
         },
         "type": "object",
@@ -6474,6 +7078,11 @@
           "total_principal_paid": {
             "type": "number",
             "title": "Total Principal Paid"
+          },
+          "total_estimated_charges": {
+            "type": "number",
+            "title": "Total Estimated Charges",
+            "default": 0.0
           },
           "balances_by_debt": {
             "additionalProperties": {
@@ -6549,6 +7158,11 @@
               }
             ],
             "title": "Goal Date"
+          },
+          "include_estimated_charges": {
+            "type": "boolean",
+            "title": "Include Estimated Charges",
+            "default": true
           }
         },
         "type": "object",
@@ -6582,6 +7196,16 @@
           "total_paid": {
             "type": "number",
             "title": "Total Paid"
+          },
+          "total_estimated_charges": {
+            "type": "number",
+            "title": "Total Estimated Charges",
+            "default": 0.0
+          },
+          "include_estimated_charges": {
+            "type": "boolean",
+            "title": "Include Estimated Charges",
+            "default": true
           },
           "interest_saved_vs_minimums": {
             "type": "number",
@@ -7000,6 +7624,293 @@
         },
         "type": "object",
         "title": "ScheduledCashflowUpdate"
+      },
+      "ScheduledChargeEstimateUpdate": {
+        "properties": {
+          "charge_id": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Charge Id"
+          },
+          "estimated_amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Estimated Amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "charge_id",
+          "estimated_amount"
+        ],
+        "title": "ScheduledChargeEstimateUpdate"
+      },
+      "ScheduledDebtChargeCreate": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "estimated_amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Estimated Amount"
+          },
+          "frequency": {
+            "$ref": "#/components/schemas/CashflowFrequency"
+          },
+          "next_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Next Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "default": true
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "estimated_amount",
+          "frequency",
+          "next_date"
+        ],
+        "title": "ScheduledDebtChargeCreate"
+      },
+      "ScheduledDebtChargeResponse": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "estimated_amount": {
+            "type": "number",
+            "title": "Estimated Amount"
+          },
+          "frequency": {
+            "$ref": "#/components/schemas/CashflowFrequency"
+          },
+          "next_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Next Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "default": true
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "user_id": {
+            "type": "integer",
+            "title": "User Id"
+          },
+          "debt_account_id": {
+            "type": "integer",
+            "title": "Debt Account Id"
+          },
+          "last_reconciled_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Reconciled Date"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "estimated_amount",
+          "frequency",
+          "next_date",
+          "id",
+          "user_id",
+          "debt_account_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ScheduledDebtChargeResponse"
+      },
+      "ScheduledDebtChargeUpdate": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "estimated_amount": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "gt": "0.00"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Amount"
+          },
+          "frequency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashflowFrequency"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Date"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Active"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "title": "ScheduledDebtChargeUpdate"
       },
       "SmtpSecurity": {
         "type": "string",
@@ -7984,6 +8895,13 @@
             "title": "Debt Payments",
             "type": "array"
           },
+          "scheduled_debt_charges": {
+            "items": {
+              "$ref": "#/components/schemas/BackupScheduledDebtChargeItem"
+            },
+            "title": "Scheduled Debt Charges",
+            "type": "array"
+          },
           "scheduled_cashflows": {
             "items": {
               "$ref": "#/components/schemas/BackupScheduledCashflowItem"
@@ -8315,6 +9233,143 @@
           "next_date"
         ],
         "title": "BackupScheduledCashflowItem",
+        "type": "object"
+      },
+      "BackupScheduledDebtChargeItem": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "User Id"
+          },
+          "debt_account_id": {
+            "title": "Debt Account Id",
+            "type": "integer"
+          },
+          "title": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "estimated_amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Estimated Amount"
+          },
+          "frequency": {
+            "$ref": "#/components/schemas/CashflowFrequency"
+          },
+          "next_date": {
+            "format": "date",
+            "title": "Next Date",
+            "type": "string"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "End Date"
+          },
+          "is_active": {
+            "default": true,
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Note"
+          },
+          "last_reconciled_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Reconciled Date"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "debt_account_id",
+          "title",
+          "estimated_amount",
+          "frequency",
+          "next_date"
+        ],
+        "title": "BackupScheduledDebtChargeItem",
         "type": "object"
       },
       "EmailNotificationSettingsSummary": {
@@ -8820,6 +9875,13 @@
               "$ref": "#/components/schemas/DebtPaymentResponse"
             },
             "title": "Debt Payments",
+            "type": "array"
+          },
+          "scheduled_debt_charges": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduledDebtChargeResponse"
+            },
+            "title": "Scheduled Debt Charges",
             "type": "array"
           },
           "asset_accounts": {

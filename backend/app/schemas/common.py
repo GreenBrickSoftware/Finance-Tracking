@@ -84,6 +84,7 @@ class DebtCategory(StrEnum):
 
 class DebtEntryType(StrEnum):
     payment = "payment"
+    charge = "charge"
     interest_charge = "interest_charge"
     fee = "fee"
     adjustment = "adjustment"

@@ -21,6 +21,11 @@ interface LogChargeModalProps {
 
 const CHARGE_OPTIONS: Array<{ value: ChargeEntryType; label: string; placeholder: string }> = [
   {
+    value: "charge",
+    label: "New Spend",
+    placeholder: "e.g., Monthly card purchases or new charge",
+  },
+  {
     value: "interest_charge",
     label: "Interest Charge",
     placeholder: "e.g., Monthly statement interest",
@@ -174,7 +179,7 @@ export function LogChargeModal({
             <span className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Entry Type
             </span>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {CHARGE_OPTIONS.map((opt) => {
                 const selected = entryType === opt.value;
                 return (

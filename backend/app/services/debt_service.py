@@ -1,15 +1,20 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import DebtAccount, DebtPayment, utcnow
-from app.schemas.common import DebtEntryType, quantize_money
+from app.models import DebtAccount, DebtPayment, ScheduledDebtCharge, utcnow
+from app.schemas.common import CashflowFrequency, DebtEntryType, quantize_money
 from app.schemas.debt import validate_debt_entry_amount_and_breakdown
 
 ZERO = Decimal("0.00")
+_TWELVE = Decimal("12")
+_FIFTY_TWO = Decimal("52")
+_TWENTY_SIX = Decimal("26")
+_TWO = Decimal("2")
+_THREE = Decimal("3")
 
 
 def to_money(value: Decimal | int | float | str) -> Decimal:
@@ -290,3 +295,290 @@ def delete_debt_payment(
 
     db.add(debt)
     db.delete(payment)
+
+
+def monthly_equivalent_amount(
+    amount: Decimal | int | float | str,
+    frequency: CashflowFrequency | str,
+) -> Decimal:
+    """Return the normalized monthly run-rate for a recurring schedule (0.00 for one_time)."""
+    amt = to_money(amount)
+    freq = frequency.value if isinstance(frequency, CashflowFrequency) else str(frequency)
+    if freq == CashflowFrequency.one_time.value:
+        return ZERO
+    if freq == CashflowFrequency.weekly.value:
+        return quantize_money((amt * _FIFTY_TWO) / _TWELVE)
+    if freq == CashflowFrequency.bi_weekly.value:
+        return quantize_money((amt * _TWENTY_SIX) / _TWELVE)
+    if freq == CashflowFrequency.semi_monthly.value:
+        return quantize_money(amt * _TWO)
+    if freq == CashflowFrequency.monthly.value:
+        return amt
+    if freq == CashflowFrequency.quarterly.value:
+        return quantize_money(amt / _THREE)
+    if freq == CashflowFrequency.annually.value:
+        return quantize_money(amt / _TWELVE)
+    raise ValueError(f"Unsupported schedule frequency: {freq}")
+
+
+def summarize_scheduled_charges_by_debt(
+    db: Session,
+    user_id: int,
+    debt_ids: Sequence[int],
+) -> tuple[set[int], dict[int, Decimal]]:
+    """Bulk-query active scheduled debt charges for `debt_ids` without N+1 queries.
+
+    Returns ``(debt_ids_with_active_charge, estimated_monthly_by_debt)``.
+    """
+    if not debt_ids:
+        return set(), {}
+    rows = list(
+        db.scalars(
+            select(ScheduledDebtCharge).where(
+                ScheduledDebtCharge.user_id == user_id,
+                ScheduledDebtCharge.is_active.is_(True),
+                ScheduledDebtCharge.debt_account_id.in_(debt_ids),
+            )
+        )
+    )
+    with_charges: set[int] = set()
+    monthly_totals: dict[int, Decimal] = {}
+    for row in rows:
+        with_charges.add(row.debt_account_id)
+        monthly_amt = monthly_equivalent_amount(row.estimated_amount, row.frequency)
+        monthly_totals[row.debt_account_id] = quantize_money(
+            monthly_totals.get(row.debt_account_id, ZERO) + monthly_amt
+        )
+    return with_charges, monthly_totals
+
+
+def advance_scheduled_debt_charge_in_place(
+    charge: ScheduledDebtCharge,
+    *,
+    reconciled_date: date,
+) -> None:
+    """Advance a reconciled estimated charge to its next future cycle without double-counting."""
+    from app.services.forecast_engine import advance_cashflow_date
+
+    charge.last_reconciled_date = reconciled_date
+    charge.updated_at = utcnow()
+
+    if charge.frequency == CashflowFrequency.one_time.value:
+        charge.is_active = False
+        return
+
+    next_dt = advance_cashflow_date(charge.next_date, charge.frequency)
+    # If the schedule was overdue by multiple cycles, advance past reconciled_date
+    # so reconciled periods are never double-counted in forward projections.
+    guard = 0
+    while next_dt is not None and next_dt <= reconciled_date and guard < 1000:
+        if charge.end_date is not None and next_dt > charge.end_date:
+            break
+        advanced = advance_cashflow_date(next_dt, charge.frequency)
+        if advanced is None or advanced <= next_dt:
+            break
+        next_dt = advanced
+        guard += 1
+
+    if next_dt is None:
+        charge.is_active = False
+        return
+
+    charge.next_date = next_dt
+    if charge.end_date is not None and next_dt > charge.end_date:
+        charge.is_active = False
+
+
+def reconcile_debt_account(
+    db: Session,
+    debt: DebtAccount,
+    *,
+    user_id: int,
+    statement_balance: Decimal,
+    reconcile_date: date,
+    new_spend_amount: Decimal = ZERO,
+    interest_amount: Decimal = ZERO,
+    fee_amount: Decimal = ZERO,
+    adjustment_amount: Decimal = ZERO,
+    payment_amount: Decimal = ZERO,
+    note: str | None = None,
+    reconciled_charges: Sequence[ScheduledDebtCharge] = (),
+    updated_estimates_by_id: Mapping[int, tuple[ScheduledDebtCharge, Decimal]] = {},
+) -> tuple[list[DebtPayment], list[ScheduledDebtCharge], Decimal, Decimal, Decimal]:
+    """Atomically reconcile a debt account's statement balance with exact spend/interest entries.
+
+    Validates that the sum of recorded balance-affecting entries equals
+    ``statement_balance - previous_balance``, creates the corresponding ``DebtPayment`` rows
+    (``charge``, ``interest_charge``, ``fee``, ``adjustment``, ``payment``), advances any
+    reconciled ``ScheduledDebtCharge`` rows, and applies optional recurring estimate updates.
+    Caller commits the session so all mutations remain atomic.
+    """
+    prev_balance = to_money(debt.balance)
+    target_balance = to_money(statement_balance)
+    expected_delta = quantize_money(target_balance - prev_balance)
+
+    spend = to_money(new_spend_amount)
+    interest = to_money(interest_amount)
+    fee = to_money(fee_amount)
+    adj = to_money(adjustment_amount)
+    pmt = to_money(payment_amount)
+
+    entries_delta = quantize_money(spend + interest + fee + adj - pmt)
+    if entries_delta != expected_delta:
+        raise ValueError(
+            f"Reconcile breakdown ({entries_delta:+.2f}) does not match statement difference "
+            f"({expected_delta:+.2f} = {target_balance:.2f} - {prev_balance:.2f})"
+        )
+
+    has_entries = (
+        spend > ZERO or interest > ZERO or fee > ZERO or adj != ZERO or pmt > ZERO
+    )
+    if not has_entries and not reconciled_charges and not updated_estimates_by_id:
+        raise ValueError(
+            "Statement balance already matches tracked balance ($0.00 difference) with no scheduled estimates to update"
+        )
+
+    base_note = note.strip() if note and note.strip() else "Statement balance reconciliation"
+
+    def _entry_note(suffix: str) -> str:
+        if note and note.strip():
+            return base_note
+        return f"{base_note} ({suffix})"
+
+    created_entries: list[DebtPayment] = []
+
+    # Apply positive entries first so intermediate steps never falsely clamp at $0.00.
+    if spend > ZERO:
+        created_entries.append(
+            apply_debt_payment(
+                db,
+                debt,
+                user_id=user_id,
+                entry_type=DebtEntryType.charge,
+                amount=spend,
+                payment_date=reconcile_date,
+                note=_entry_note("new spend"),
+            )
+        )
+    if interest > ZERO:
+        created_entries.append(
+            apply_debt_payment(
+                db,
+                debt,
+                user_id=user_id,
+                entry_type=DebtEntryType.interest_charge,
+                amount=interest,
+                payment_date=reconcile_date,
+                note=_entry_note("interest"),
+            )
+        )
+    if fee > ZERO:
+        created_entries.append(
+            apply_debt_payment(
+                db,
+                debt,
+                user_id=user_id,
+                entry_type=DebtEntryType.fee,
+                amount=fee,
+                payment_date=reconcile_date,
+                note=_entry_note("fee"),
+            )
+        )
+    if adj > ZERO:
+        created_entries.append(
+            apply_debt_payment(
+                db,
+                debt,
+                user_id=user_id,
+                entry_type=DebtEntryType.adjustment,
+                amount=adj,
+                payment_date=reconcile_date,
+                note=_entry_note("adjustment"),
+            )
+        )
+    if pmt > ZERO:
+        created_entries.append(
+            apply_debt_payment(
+                db,
+                debt,
+                user_id=user_id,
+                entry_type=DebtEntryType.payment,
+                amount=pmt,
+                payment_date=reconcile_date,
+                note=_entry_note("payment"),
+            )
+        )
+    if adj < ZERO:
+        created_entries.append(
+            apply_debt_payment(
+                db,
+                debt,
+                user_id=user_id,
+                entry_type=DebtEntryType.adjustment,
+                amount=adj,
+                payment_date=reconcile_date,
+                note=_entry_note("credit adjustment"),
+            )
+        )
+
+    touched_charges_by_id: dict[int, ScheduledDebtCharge] = {}
+    for charge in reconciled_charges:
+        advance_scheduled_debt_charge_in_place(charge, reconciled_date=reconcile_date)
+        db.add(charge)
+        touched_charges_by_id[charge.id] = charge
+
+    # Apply explicit per-schedule estimate updates first.
+    explicit_ids: set[int] = set()
+    for charge_id, (charge, new_estimate) in updated_estimates_by_id.items():
+        charge.estimated_amount = to_money(new_estimate)
+        charge.updated_at = utcnow()
+        db.add(charge)
+        touched_charges_by_id[charge_id] = charge
+        explicit_ids.add(charge_id)
+
+    # Automatically overwrite recurring estimated_amount for reconciled schedules not explicitly
+    # overridden when new_spend_amount > 0. When new_spend_amount == 0, keep existing estimates
+    # intact so the estimated_amount > 0 invariant is preserved.
+    auto_update_charges = [
+        charge for charge in reconciled_charges if charge.id not in explicit_ids
+    ]
+    if spend > ZERO and auto_update_charges:
+        if len(auto_update_charges) == 1:
+            target = auto_update_charges[0]
+            target.estimated_amount = spend
+            target.updated_at = utcnow()
+            db.add(target)
+            touched_charges_by_id[target.id] = target
+        else:
+            # Distribute reconciled new_spend_amount proportionally across multiple selected
+            # schedules using integer-cent math so the shares sum cleanly to `spend`.
+            spend_cents = int((spend * Decimal("100")).to_integral_value())
+            if spend_cents >= len(auto_update_charges):
+                weights = [
+                    max(1, int((to_money(c.estimated_amount) * Decimal("100")).to_integral_value()))
+                    for c in auto_update_charges
+                ]
+                total_weight = sum(weights)
+                allocated: list[int] = []
+                for idx, w in enumerate(weights):
+                    if idx == len(weights) - 1:
+                        share_cents = spend_cents - sum(allocated)
+                    else:
+                        raw_share = round(spend_cents * (w / total_weight))
+                        # Reserve at least 1 cent for each remaining schedule.
+                        remaining_slots = len(weights) - idx - 1
+                        max_allowed = spend_cents - sum(allocated) - remaining_slots
+                        share_cents = max(1, min(raw_share, max_allowed))
+                    allocated.append(share_cents)
+
+                for charge, share_cents in zip(auto_update_charges, allocated, strict=True):
+                    if share_cents > 0:
+                        charge.estimated_amount = quantize_money(
+                            Decimal(share_cents) / Decimal("100")
+                        )
+                        charge.updated_at = utcnow()
+                        db.add(charge)
+                        touched_charges_by_id[charge.id] = charge
+
+    touched_charges = [touched_charges_by_id[cid] for cid in sorted(touched_charges_by_id)]
+    return created_entries, touched_charges, prev_balance, to_money(debt.balance), expected_delta

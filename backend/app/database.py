@@ -466,7 +466,25 @@ def _table_needs_migration(
             or "entry_type" not in existing_columns
             or "source_asset_id" not in existing_columns
             or "'interest_charge'" not in create_sql
+            or "'charge'" not in create_sql
         )
+    if table_name == "scheduled_debt_charges":
+        required = {
+            "id",
+            "user_id",
+            "debt_account_id",
+            "title",
+            "estimated_amount",
+            "frequency",
+            "next_date",
+            "end_date",
+            "is_active",
+            "note",
+            "last_reconciled_date",
+            "created_at",
+            "updated_at",
+        }
+        return not required.issubset(existing_columns)
     if table_name == "asset_accounts":
         return (
             "'property'" not in create_sql
@@ -539,6 +557,7 @@ def _migrate_sqlite_schema_if_needed(active_engine: Engine) -> None:
     migratable_tables = (
         "debt_accounts",
         "debt_payments",
+        "scheduled_debt_charges",
         "asset_accounts",
         "scheduled_cashflows",
         "cashflow_ledger",

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
 import type { NavSection } from "./Layout";
+import { ScheduledDebtChargesPanel } from "./ScheduledDebtChargesPanel";
 import type {
   AssetAccountResponse,
   CashflowFrequency,
@@ -18,6 +19,7 @@ import type {
   ScheduledCashflowCreate,
   ScheduledCashflowResponse,
   ScheduledCashflowUpdate,
+  ScheduledDebtChargeResponse,
 } from "../types/api";
 import {
   ASSET_TYPE_LABELS,
@@ -32,10 +34,14 @@ import {
   ordinalDay,
 } from "../utils/format";
 
+export type DebtScheduleModalTab = "payments" | "charges";
+
 interface ScheduleDebtPaymentModalProps {
   debt: DebtAccountResponse;
   assets: AssetAccountResponse[];
   existingSchedules: ScheduledCashflowResponse[];
+  existingCharges: ScheduledDebtChargeResponse[];
+  initialTab?: DebtScheduleModalTab;
   onClose: () => void;
   onChanged: (statusMessage: string) => Promise<void>;
   onNavigate?: (section: NavSection) => void;
@@ -60,10 +66,13 @@ export function ScheduleDebtPaymentModal({
   debt,
   assets,
   existingSchedules,
+  existingCharges,
+  initialTab = "payments",
   onClose,
   onChanged,
   onNavigate,
 }: ScheduleDebtPaymentModalProps) {
+  const [activeTab, setActiveTab] = useState<DebtScheduleModalTab>(initialTab);
   const [editingSchedule, setEditingSchedule] = useState<ScheduledCashflowResponse | null>(null);
   const [showAddForm, setShowAddForm] = useState<boolean>(existingSchedules.length === 0);
   const [saving, setSaving] = useState(false);
@@ -343,11 +352,13 @@ export function ScheduleDebtPaymentModal({
                 id="schedule-debt-payment-title"
                 className="text-lg font-semibold text-slate-900 dark:text-white"
               >
-                {sortedSchedules.length > 0 && !editingSchedule && !showAddForm
-                  ? "Scheduled Payments"
-                  : editingSchedule
-                    ? "Edit Scheduled Payment"
-                    : "Schedule Recurring Payment"}
+                {activeTab === "charges"
+                  ? "Scheduled Estimated Charges"
+                  : sortedSchedules.length > 0 && !editingSchedule && !showAddForm
+                    ? "Scheduled Payments"
+                    : editingSchedule
+                      ? "Edit Scheduled Payment"
+                      : "Schedule Recurring Payment"}
               </h2>
               <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                 {formatAccountLabel(debt)} · {DEBT_CATEGORY_LABELS[debt.category]}
@@ -363,6 +374,40 @@ export function ScheduleDebtPaymentModal({
             className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50 dark:hover:bg-slate-800 dark:hover:text-slate-200"
           >
             <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Mode Tabs: Recurring Payments vs Estimated Charges */}
+        <div
+          role="tablist"
+          aria-label="Debt schedule type"
+          className="mb-4 grid grid-cols-2 rounded-xl bg-slate-100 p-1 dark:bg-slate-950"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "payments"}
+            onClick={() => setActiveTab("payments")}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              activeTab === "payments"
+                ? "bg-white text-emerald-700 shadow-xs dark:bg-slate-800 dark:text-emerald-300"
+                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+            }`}
+          >
+            Recurring Payments ({existingSchedules.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "charges"}
+            onClick={() => setActiveTab("charges")}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              activeTab === "charges"
+                ? "bg-white text-violet-700 shadow-xs dark:bg-slate-800 dark:text-violet-300"
+                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+            }`}
+          >
+            Estimated Charges ({existingCharges.length})
           </button>
         </div>
 
@@ -392,6 +437,16 @@ export function ScheduleDebtPaymentModal({
             </p>
           </div>
         </div>
+
+        {activeTab === "charges" ? (
+          <ScheduledDebtChargesPanel
+            debt={debt}
+            existingCharges={existingCharges}
+            onChanged={onChanged}
+            onClose={onClose}
+          />
+        ) : (
+          <>
 
         {errorMsg && (
           <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
@@ -806,6 +861,8 @@ export function ScheduleDebtPaymentModal({
               Done
             </button>
           </div>
+        )}
+          </>
         )}
       </div>
     </div>

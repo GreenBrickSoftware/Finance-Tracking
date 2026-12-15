@@ -50,6 +50,7 @@ class DebtSummaryResponse(BaseModel):
     credit_utilization_pct: MoneyDecimal
     active_debt_count: int
     total_debt_count: int
+    estimated_monthly_debt_charges: MoneyDecimal = Decimal("0.00")
 
 
 class PayoffSimulationRequest(BaseModel):
@@ -58,6 +59,7 @@ class PayoffSimulationRequest(BaseModel):
     lump_sum_payment: MoneyDecimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
     start_date: date | None = None
     goal_date: date | None = None
+    include_estimated_charges: bool = True
 
     @field_validator("goal_date", mode="before")
     @classmethod
@@ -72,6 +74,7 @@ class PayoffAccountSummary(BaseModel):
     months_to_payoff: int
     total_interest: MoneyDecimal
     total_paid: MoneyDecimal
+    total_estimated_charges: MoneyDecimal = Decimal("0.00")
 
 
 class PayoffOrderStep(BaseModel):
@@ -96,6 +99,7 @@ class PayoffSchedulePoint(BaseModel):
     total_balance: MoneyDecimal
     total_interest_paid: MoneyDecimal
     total_principal_paid: MoneyDecimal
+    total_estimated_charges: MoneyDecimal = Decimal("0.00")
     balances_by_debt: dict[int, MoneyDecimal]
 
 
@@ -119,6 +123,8 @@ class PayoffSimulationResponse(BaseModel):
     months_to_debt_free: int
     total_interest: MoneyDecimal
     total_paid: MoneyDecimal
+    total_estimated_charges: MoneyDecimal = Decimal("0.00")
+    include_estimated_charges: bool = True
     interest_saved_vs_minimums: MoneyDecimal = Decimal("0.00")
     months_saved_vs_minimums: int = 0
     capped_at_max_months: bool = False
@@ -157,6 +163,7 @@ class PayoffPlanUpsertRequest(BaseModel):
     extra_monthly_payment: MoneyDecimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
     lump_sum_payment: MoneyDecimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
     plan_start_date: date | None = None
+    include_estimated_charges: bool = True
 
     @field_validator("goal_date", mode="before")
     @classmethod
@@ -217,6 +224,8 @@ class CashflowProjectionPoint(BaseModel):
     projected_balance: MoneyDecimal
     delta: MoneyDecimal
     events: list[str]
+    debt_charges_delta: MoneyDecimal = Decimal("0.00")
+    debt_charge_events: list[str] = Field(default_factory=list)
     is_negative: bool
     is_low_balance: bool = False
 
@@ -232,6 +241,8 @@ class CashflowForecastResponse(BaseModel):
     lowest_balance_date: date | None = None
     negative_balance_dates: list[date]
     low_balance_dates: list[date]
+    projected_debt_charges_total: MoneyDecimal = Decimal("0.00")
+    estimated_monthly_debt_charges: MoneyDecimal = Decimal("0.00")
     points: list[CashflowProjectionPoint]
 
 
@@ -251,4 +262,5 @@ class DashboardSummaryResponse(BaseModel):
     asset_account_count: int
     upcoming_cashflows_count: int
     upcoming_14d_obligations_amount: MoneyDecimal = Decimal("0.00")
+    estimated_monthly_debt_charges: MoneyDecimal = Decimal("0.00")
     estimated_debt_free_date: date | None = None

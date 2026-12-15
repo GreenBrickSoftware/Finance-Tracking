@@ -157,6 +157,43 @@ class BackupDebtPaymentItem(BaseModel):
         return self
 
 
+class BackupScheduledDebtChargeItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: int | None = None
+    user_id: int | None = None
+    debt_account_id: int
+    title: str = Field(..., min_length=1, max_length=150)
+    estimated_amount: MoneyDecimal = Field(..., gt=Decimal("0.00"))
+    frequency: CashflowFrequency
+    next_date: date
+    end_date: date | None = None
+    is_active: bool = True
+    note: str | None = Field(default=None, max_length=ACCOUNT_NOTES_MAX_LENGTH)
+    last_reconciled_date: date | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+    @field_validator("title")
+    @classmethod
+    def strip_title(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Title cannot be blank")
+        return cleaned
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def validate_note(cls, v: Any) -> str | None:
+        return normalize_account_notes(v)
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> "BackupScheduledDebtChargeItem":
+        if self.is_active and self.end_date is not None and self.end_date < self.next_date:
+            raise ValueError("end_date cannot be earlier than next_date")
+        return self
+
+
 class BackupScheduledCashflowItem(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -353,6 +390,7 @@ class BackupPayload(BaseModel):
     asset_accounts: list[BackupAssetAccountItem] = Field(default_factory=list)
     debt_accounts: list[BackupDebtAccountItem] = Field(default_factory=list)
     debt_payments: list[BackupDebtPaymentItem] = Field(default_factory=list)
+    scheduled_debt_charges: list[BackupScheduledDebtChargeItem] = Field(default_factory=list)
     scheduled_cashflows: list[BackupScheduledCashflowItem] = Field(default_factory=list)
     cashflow_ledger: list[BackupCashflowLedgerItem] = Field(default_factory=list)
     payoff_plans: list[BackupPayoffPlanItem] = Field(default_factory=list)
@@ -363,6 +401,7 @@ class BackupRestoreCounts(BaseModel):
     asset_accounts: int = 0
     debt_accounts: int = 0
     debt_payments: int = 0
+    scheduled_debt_charges: int = 0
     scheduled_cashflows: int = 0
     cashflow_ledger: int = 0
     payoff_plans: int = 0

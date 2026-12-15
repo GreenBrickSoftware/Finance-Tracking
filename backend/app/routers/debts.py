@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from datetime import date
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -7,8 +8,22 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
 from app.database import get_db
-from app.models import AssetAccount, DebtAccount, DebtPayment, ScheduledCashflow, User, utcnow
-from app.schemas.common import CashflowType, DebtCategory, DebtEntryType, MessageResponse
+from app.models import (
+    AssetAccount,
+    DebtAccount,
+    DebtPayment,
+    ScheduledCashflow,
+    ScheduledDebtCharge,
+    User,
+    utcnow,
+)
+from app.schemas.common import (
+    CashflowFrequency,
+    CashflowType,
+    DebtCategory,
+    DebtEntryType,
+    MessageResponse,
+)
 from app.schemas.debt import (
     DebtAccountCreate,
     DebtAccountResponse,
@@ -16,11 +31,19 @@ from app.schemas.debt import (
     DebtPaymentCreate,
     DebtPaymentResponse,
     DebtPaymentUpdate,
+    DebtReconcileRequest,
+    DebtReconcileResponse,
+    ScheduledDebtChargeCreate,
+    ScheduledDebtChargeResponse,
+    ScheduledDebtChargeUpdate,
 )
 from app.services.debt_service import (
+    ZERO,
     apply_debt_payment,
     delete_debt_payment,
     get_last_transaction_dates_by_debt,
+    reconcile_debt_account,
+    summarize_scheduled_charges_by_debt,
     to_money,
     update_debt_payment,
 )
@@ -39,6 +62,14 @@ _NON_NULLABLE_DEBT_FIELDS = {
     "apr",
     "min_payment",
     "due_day",
+    "is_active",
+}
+
+_NON_NULLABLE_CHARGE_FIELDS = {
+    "title",
+    "estimated_amount",
+    "frequency",
+    "next_date",
     "is_active",
 }
 
@@ -88,6 +119,25 @@ def _get_owned_payment_or_404(db: Session, payment_id: int, user_id: int) -> Deb
     return payment
 
 
+def _get_owned_scheduled_charge_or_404(
+    db: Session,
+    charge_id: int,
+    user_id: int,
+) -> ScheduledDebtCharge:
+    charge = db.scalar(
+        select(ScheduledDebtCharge).where(
+            ScheduledDebtCharge.id == charge_id,
+            ScheduledDebtCharge.user_id == user_id,
+        )
+    )
+    if charge is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Scheduled debt charge not found",
+        )
+    return charge
+
+
 def _get_debt_ids_with_active_scheduled_payments(
     db: Session,
     user_id: int,
@@ -115,11 +165,15 @@ def _debt_to_response(
     debt: DebtAccount,
     *,
     has_scheduled_payment: bool = False,
+    has_scheduled_charge: bool = False,
+    estimated_monthly_charge: Decimal = ZERO,
     last_transaction_date: date | None = None,
 ) -> DebtAccountResponse:
     return DebtAccountResponse.model_validate(debt).model_copy(
         update={
             "has_scheduled_payment": has_scheduled_payment,
+            "has_scheduled_charge": has_scheduled_charge,
+            "estimated_monthly_charge": to_money(estimated_monthly_charge),
             "last_transaction_date": last_transaction_date,
         }
     )
@@ -153,6 +207,9 @@ def list_debts(
     scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
         db, current_user.id, debt_ids
     )
+    charge_debt_ids, monthly_charges_by_debt = summarize_scheduled_charges_by_debt(
+        db, current_user.id, debt_ids
+    )
     last_transaction_dates = get_last_transaction_dates_by_debt(
         db, current_user.id, debt_ids
     )
@@ -160,6 +217,8 @@ def list_debts(
         _debt_to_response(
             d,
             has_scheduled_payment=d.id in scheduled_debt_ids,
+            has_scheduled_charge=d.id in charge_debt_ids,
+            estimated_monthly_charge=monthly_charges_by_debt.get(d.id, ZERO),
             last_transaction_date=last_transaction_dates.get(d.id),
         )
         for d in debts
@@ -209,12 +268,17 @@ def get_debt(
     scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
         db, current_user.id, [debt.id]
     )
+    charge_debt_ids, monthly_charges_by_debt = summarize_scheduled_charges_by_debt(
+        db, current_user.id, [debt.id]
+    )
     last_transaction_dates = get_last_transaction_dates_by_debt(
         db, current_user.id, [debt.id]
     )
     return _debt_to_response(
         debt,
         has_scheduled_payment=debt.id in scheduled_debt_ids,
+        has_scheduled_charge=debt.id in charge_debt_ids,
+        estimated_monthly_charge=monthly_charges_by_debt.get(debt.id, ZERO),
         last_transaction_date=last_transaction_dates.get(debt.id),
     )
 
@@ -251,12 +315,17 @@ def update_debt(
     scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
         db, current_user.id, [debt.id]
     )
+    charge_debt_ids, monthly_charges_by_debt = summarize_scheduled_charges_by_debt(
+        db, current_user.id, [debt.id]
+    )
     last_transaction_dates = get_last_transaction_dates_by_debt(
         db, current_user.id, [debt.id]
     )
     return _debt_to_response(
         debt,
         has_scheduled_payment=debt.id in scheduled_debt_ids,
+        has_scheduled_charge=debt.id in charge_debt_ids,
+        estimated_monthly_charge=monthly_charges_by_debt.get(debt.id, ZERO),
         last_transaction_date=last_transaction_dates.get(debt.id),
     )
 
@@ -465,3 +534,244 @@ def remove_payment(
         db.rollback()
         raise
     return MessageResponse(detail="Debt payment deleted")
+
+
+# ---------------------------------------------------------------------------
+# Scheduled Estimated Debt Charges CRUD
+# ---------------------------------------------------------------------------
+
+
+@router.get("/api/debt-charges", response_model=list[ScheduledDebtChargeResponse])
+def list_all_scheduled_debt_charges(
+    debt_account_id: int | None = Query(default=None),
+    include_inactive: bool = Query(default=True),
+    is_active: bool | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[ScheduledDebtChargeResponse]:
+    """List scheduled estimated debt charges owned by the authenticated user."""
+    stmt = select(ScheduledDebtCharge).where(ScheduledDebtCharge.user_id == current_user.id)
+    if debt_account_id is not None:
+        stmt = stmt.where(ScheduledDebtCharge.debt_account_id == debt_account_id)
+    if is_active is not None:
+        stmt = stmt.where(ScheduledDebtCharge.is_active == is_active)
+    elif not include_inactive:
+        stmt = stmt.where(ScheduledDebtCharge.is_active.is_(True))
+    stmt = stmt.order_by(ScheduledDebtCharge.next_date.asc(), ScheduledDebtCharge.id.asc())
+    items = list(db.scalars(stmt))
+    return [ScheduledDebtChargeResponse.model_validate(item) for item in items]
+
+
+@router.get("/api/debts/{debt_id}/charges", response_model=list[ScheduledDebtChargeResponse])
+def list_debt_scheduled_charges(
+    debt_id: int,
+    include_inactive: bool = Query(default=True),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[ScheduledDebtChargeResponse]:
+    """List scheduled estimated charges for a specific owned debt account."""
+    _get_owned_debt_or_404(db, debt_id, current_user.id)
+    stmt = select(ScheduledDebtCharge).where(
+        ScheduledDebtCharge.user_id == current_user.id,
+        ScheduledDebtCharge.debt_account_id == debt_id,
+    )
+    if not include_inactive:
+        stmt = stmt.where(ScheduledDebtCharge.is_active.is_(True))
+    stmt = stmt.order_by(ScheduledDebtCharge.next_date.asc(), ScheduledDebtCharge.id.asc())
+    items = list(db.scalars(stmt))
+    return [ScheduledDebtChargeResponse.model_validate(item) for item in items]
+
+
+@router.post(
+    "/api/debts/{debt_id}/charges",
+    response_model=ScheduledDebtChargeResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_scheduled_debt_charge(
+    debt_id: int,
+    payload: ScheduledDebtChargeCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ScheduledDebtChargeResponse:
+    """Create a forecast-only scheduled estimated charge on an owned debt account."""
+    debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
+    now = utcnow()
+    charge = ScheduledDebtCharge(
+        user_id=current_user.id,
+        debt_account_id=debt.id,
+        title=payload.title,
+        estimated_amount=payload.estimated_amount,
+        frequency=payload.frequency.value,
+        next_date=payload.next_date,
+        end_date=payload.end_date,
+        is_active=payload.is_active,
+        note=payload.note,
+        last_reconciled_date=None,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(charge)
+    db.commit()
+    db.refresh(charge)
+    return ScheduledDebtChargeResponse.model_validate(charge)
+
+
+@router.patch("/api/debt-charges/{charge_id}", response_model=ScheduledDebtChargeResponse)
+@router.put("/api/debt-charges/{charge_id}", response_model=ScheduledDebtChargeResponse)
+def update_scheduled_debt_charge(
+    charge_id: int,
+    payload: ScheduledDebtChargeUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ScheduledDebtChargeResponse:
+    """Update an owned scheduled estimated debt charge."""
+    charge = _get_owned_scheduled_charge_or_404(db, charge_id, current_user.id)
+    updates = payload.model_dump(exclude_unset=True)
+
+    for field in _NON_NULLABLE_CHARGE_FIELDS:
+        if field in updates and updates[field] is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Field '{field}' cannot be null",
+            )
+
+    effective_is_active = updates.get("is_active", charge.is_active)
+    effective_next_date = updates.get("next_date", charge.next_date)
+    effective_end_date = updates["end_date"] if "end_date" in updates else charge.end_date
+    if (
+        effective_is_active
+        and effective_end_date is not None
+        and effective_end_date < effective_next_date
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="end_date cannot be earlier than next_date",
+        )
+
+    for field, value in updates.items():
+        if field == "frequency" and isinstance(value, CashflowFrequency):
+            setattr(charge, field, value.value)
+        else:
+            setattr(charge, field, value)
+
+    charge.updated_at = utcnow()
+    db.add(charge)
+    db.commit()
+    db.refresh(charge)
+    return ScheduledDebtChargeResponse.model_validate(charge)
+
+
+@router.delete("/api/debt-charges/{charge_id}", response_model=MessageResponse)
+def delete_scheduled_debt_charge(
+    charge_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    """Delete an owned scheduled estimated debt charge."""
+    charge = _get_owned_scheduled_charge_or_404(db, charge_id, current_user.id)
+    db.delete(charge)
+    db.commit()
+    return MessageResponse(detail="Scheduled debt charge deleted")
+
+
+# ---------------------------------------------------------------------------
+# Atomic Statement Reconciliation (New Spend + Interest + Estimate Updates)
+# ---------------------------------------------------------------------------
+
+
+@router.post("/api/debts/{debt_id}/reconcile", response_model=DebtReconcileResponse)
+def reconcile_debt(
+    debt_id: int,
+    payload: DebtReconcileRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DebtReconcileResponse:
+    """Atomically reconcile a debt statement balance with exact new spend, interest, and estimate updates."""
+    debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
+
+    referenced_charge_ids = set(payload.reconciled_charge_ids) | {
+        upd.charge_id for upd in payload.updated_charge_estimates
+    }
+    charges_by_id: dict[int, ScheduledDebtCharge] = {}
+    if referenced_charge_ids:
+        rows = list(
+            db.scalars(
+                select(ScheduledDebtCharge).where(
+                    ScheduledDebtCharge.user_id == current_user.id,
+                    ScheduledDebtCharge.debt_account_id == debt.id,
+                    ScheduledDebtCharge.id.in_(referenced_charge_ids),
+                )
+            )
+        )
+        charges_by_id = {row.id: row for row in rows}
+        missing = sorted(referenced_charge_ids - set(charges_by_id.keys()))
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Scheduled debt charge(s) not found for this debt account: {missing}",
+            )
+
+    reconciled_charges = [charges_by_id[cid] for cid in payload.reconciled_charge_ids]
+    updated_estimates_map = {
+        upd.charge_id: (charges_by_id[upd.charge_id], upd.estimated_amount)
+        for upd in payload.updated_charge_estimates
+    }
+
+    try:
+        entries, touched_charges, prev_bal, new_bal, bal_delta = reconcile_debt_account(
+            db,
+            debt,
+            user_id=current_user.id,
+            statement_balance=payload.statement_balance,
+            reconcile_date=payload.reconcile_date,
+            new_spend_amount=payload.new_spend_amount,
+            interest_amount=payload.interest_amount,
+            fee_amount=payload.fee_amount,
+            adjustment_amount=payload.adjustment_amount,
+            payment_amount=payload.payment_amount,
+            note=payload.note,
+            reconciled_charges=reconciled_charges,
+            updated_estimates_by_id=updated_estimates_map,
+        )
+        db.commit()
+        db.refresh(debt)
+        for entry in entries:
+            db.refresh(entry)
+        for charge in touched_charges:
+            db.refresh(charge)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+
+    scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
+        db, current_user.id, [debt.id]
+    )
+    charge_debt_ids, monthly_charges_by_debt = summarize_scheduled_charges_by_debt(
+        db, current_user.id, [debt.id]
+    )
+    last_transaction_dates = get_last_transaction_dates_by_debt(
+        db, current_user.id, [debt.id]
+    )
+
+    return DebtReconcileResponse(
+        debt_account=_debt_to_response(
+            debt,
+            has_scheduled_payment=debt.id in scheduled_debt_ids,
+            has_scheduled_charge=debt.id in charge_debt_ids,
+            estimated_monthly_charge=monthly_charges_by_debt.get(debt.id, ZERO),
+            last_transaction_date=last_transaction_dates.get(debt.id),
+        ),
+        entries=[DebtPaymentResponse.model_validate(e) for e in entries],
+        updated_scheduled_charges=[
+            ScheduledDebtChargeResponse.model_validate(c) for c in touched_charges
+        ],
+        previous_balance=prev_bal,
+        new_balance=new_bal,
+        balance_delta=bal_delta,
+    )

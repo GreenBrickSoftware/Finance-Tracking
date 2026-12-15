@@ -148,6 +148,7 @@ export const DEBT_CATEGORIES: DebtCategory[] = [
 
 export const DEBT_ENTRY_TYPE_LABELS: Record<DebtEntryType, string> = {
   payment: "Payment",
+  charge: "New Spend",
   interest_charge: "Interest Charge",
   fee: "Fee",
   adjustment: "Adjustment",
@@ -155,6 +156,7 @@ export const DEBT_ENTRY_TYPE_LABELS: Record<DebtEntryType, string> = {
 
 export const DEBT_ENTRY_TYPES: DebtEntryType[] = [
   "payment",
+  "charge",
   "interest_charge",
   "fee",
   "adjustment",

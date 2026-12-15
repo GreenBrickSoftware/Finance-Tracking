@@ -28,7 +28,10 @@ import type { NavSection } from "../components/Layout";
 import { LogChargeModal } from "../components/LogChargeModal";
 import { LogPaymentModal } from "../components/LogPaymentModal";
 import { ReconcileBalanceModal } from "../components/ReconcileBalanceModal";
-import { ScheduleDebtPaymentModal } from "../components/ScheduleDebtPaymentModal";
+import {
+  ScheduleDebtPaymentModal,
+  type DebtScheduleModalTab,
+} from "../components/ScheduleDebtPaymentModal";
 import type {
   AssetAccountResponse,
   DebtAccountCreate,
@@ -38,6 +41,7 @@ import type {
   DebtPaymentResponse,
   DebtSummaryResponse,
   ScheduledCashflowResponse,
+  ScheduledDebtChargeResponse,
 } from "../types/api";
 import {
   DEBT_SORT_DEFAULT_DIRECTIONS,
@@ -173,6 +177,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [debts, setDebts] = useState<DebtAccountResponse[]>([]);
   const [assets, setAssets] = useState<AssetAccountResponse[]>([]);
   const [cashflows, setCashflows] = useState<ScheduledCashflowResponse[]>([]);
+  const [debtCharges, setDebtCharges] = useState<ScheduledDebtChargeResponse[]>([]);
   const [summary, setSummary] = useState<DebtSummaryResponse | null>(null);
   const [includeInactive, setIncludeInactive] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<DebtCategory | "all">("all");
@@ -195,6 +200,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [logChargeDebt, setLogChargeDebt] = useState<DebtAccountResponse | null>(null);
   const [reconcileDebt, setReconcileDebt] = useState<DebtAccountResponse | null>(null);
   const [scheduleDebt, setScheduleDebt] = useState<DebtAccountResponse | null>(null);
+  const [scheduleModalTab, setScheduleModalTab] = useState<DebtScheduleModalTab>("payments");
 
   // Payment History modal state
   const [historyDebt, setHistoryDebt] = useState<DebtAccountResponse | null>(null);
@@ -218,20 +224,25 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     }
     setErrorMsg(null);
     try {
-      const [list, sum, allCashflows, assetList] = await Promise.all([
+      const [list, sum, allCashflows, allDebtCharges, assetList] = await Promise.all([
         api.listDebts(includeInactive),
         api.getDebtSummary().catch(() => null),
         api.listCashflows(true).catch(() => [] as ScheduledCashflowResponse[]),
+        api.listDebtCharges(true).catch(() => [] as ScheduledDebtChargeResponse[]),
         api.listAssets().catch(() => [] as AssetAccountResponse[]),
       ]);
       setDebts(list);
       setSummary(sum);
       setCashflows(allCashflows);
+      setDebtCharges(allDebtCharges);
       setAssets(assetList);
       setHistoryDebt((prev) =>
         prev ? (list.find((d) => d.id === prev.id) ?? prev) : null
       );
       setScheduleDebt((prev) =>
+        prev ? (list.find((d) => d.id === prev.id) ?? prev) : null
+      );
+      setReconcileDebt((prev) =>
         prev ? (list.find((d) => d.id === prev.id) ?? prev) : null
       );
     } catch (err) {
@@ -279,6 +290,30 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     return map;
   }, [allScheduledPaymentsByDebt]);
 
+  const allScheduledChargesByDebt = useMemo(() => {
+    const map = new Map<number, ScheduledDebtChargeResponse[]>();
+    for (const charge of debtCharges) {
+      const existing = map.get(charge.debt_account_id);
+      if (existing) {
+        existing.push(charge);
+      } else {
+        map.set(charge.debt_account_id, [charge]);
+      }
+    }
+    return map;
+  }, [debtCharges]);
+
+  const activeScheduledChargesByDebt = useMemo(() => {
+    const map = new Map<number, ScheduledDebtChargeResponse[]>();
+    for (const [debtId, list] of allScheduledChargesByDebt.entries()) {
+      const activeOnly = list.filter((c) => c.is_active);
+      if (activeOnly.length > 0) {
+        map.set(debtId, activeOnly);
+      }
+    }
+    return map;
+  }, [allScheduledChargesByDebt]);
+
   const activeDebts = useMemo(() => debts.filter((d) => d.is_active), [debts]);
 
   const filteredDebts = useMemo(() => {
@@ -308,6 +343,11 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     const totalCreditUsed = creditAccounts.reduce((s, d) => s + d.balance, 0);
     const utilization = totalCreditLimit > 0 ? (totalCreditUsed / totalCreditLimit) * 100 : null;
 
+    const totalEstimatedMonthlyCharges = activeDebts.reduce(
+      (s, d) => s + (d.estimated_monthly_charge ?? 0),
+      0
+    );
+
     return {
       totalBalance: summary?.total_debt ?? totalBalance,
       totalMinPayment:
@@ -315,6 +355,8 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       weightedApr: summary?.weighted_avg_apr ?? weightedApr,
       activeCount: summary?.active_debt_count ?? activeDebts.length,
       utilization: summary?.credit_utilization_pct ?? utilization,
+      estimatedMonthlyCharges:
+        summary?.estimated_monthly_debt_charges ?? totalEstimatedMonthlyCharges,
     };
   }, [activeDebts, summary]);
 
@@ -767,7 +809,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       )}
 
       {/* Summary Strip */}
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
             Total Active Debt
@@ -801,6 +843,19 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
           </p>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             Combined required minimums
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Est. Debt Spend
+          </p>
+          <p className="mt-1.5 text-xl font-bold text-violet-600 tabular-nums dark:text-violet-400">
+            {formatCurrency(computedStats.estimatedMonthlyCharges)}
+            <span className="text-xs font-medium text-slate-400 dark:text-slate-500">/mo</span>
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            {formatCurrency(computedStats.estimatedMonthlyCharges * 12)} / 12 mo projected
           </p>
         </div>
 
@@ -946,8 +1001,11 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                   ? Math.min(100, Math.max(0, (principalPaid / debt.original_balance!) * 100))
                   : null;
                 const linkedSchedules = scheduledPaymentsByDebt.get(debt.id) ?? [];
+                const activeChargeSchedules = activeScheduledChargesByDebt.get(debt.id) ?? [];
                 const hasScheduledPayment =
                   Boolean(debt.has_scheduled_payment) || linkedSchedules.length > 0;
+                const hasScheduledCharge =
+                  Boolean(debt.has_scheduled_charge) || activeChargeSchedules.length > 0;
                 const scheduledTooltip =
                   linkedSchedules.length > 0
                     ? linkedSchedules
@@ -957,6 +1015,15 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                         )
                         .join(" | ")
                     : "Active scheduled payment configured";
+                const chargeTooltip =
+                  activeChargeSchedules.length > 0
+                    ? activeChargeSchedules
+                        .map(
+                          (c) =>
+                            `${c.title}: ~${formatCurrency(c.estimated_amount)} (${CASHFLOW_FREQUENCY_LABELS[c.frequency]}) · Next ${formatDate(c.next_date)}`
+                        )
+                        .join(" | ")
+                    : "Scheduled estimated debt charges configured";
 
                 return (
                   <article
@@ -977,13 +1044,33 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                             {hasScheduledPayment && (
                               <button
                                 type="button"
-                                onClick={() => setScheduleDebt(debt)}
+                                onClick={() => {
+                                  setScheduleModalTab("payments");
+                                  setScheduleDebt(debt);
+                                }}
                                 aria-label={`Manage scheduled payment for ${formatAccountLabel(debt)}`}
                                 title={`${scheduledTooltip} — Click to manage`}
                                 className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
                               >
                                 <CalendarSync className="h-3 w-3" />
                                 Scheduled Payment
+                              </button>
+                            )}
+                            {hasScheduledCharge && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setScheduleModalTab("charges");
+                                  setScheduleDebt(debt);
+                                }}
+                                aria-label={`Manage estimated charges for ${formatAccountLabel(debt)}`}
+                                title={`${chargeTooltip} — Click to manage`}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[11px] font-semibold text-violet-700 transition hover:bg-violet-500/20 dark:text-violet-300"
+                              >
+                                <CalendarClock className="h-3 w-3" />
+                                {debt.estimated_monthly_charge > 0
+                                  ? `Est. ${formatCurrency(debt.estimated_monthly_charge)}/mo`
+                                  : "Est. Charge"}
                               </button>
                             )}
                             {!debt.is_active && (
@@ -1139,15 +1226,18 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setScheduleDebt(debt)}
-                          aria-label={`Schedule recurring payment for ${formatAccountLabel(debt)}`}
+                          onClick={() => {
+                            setScheduleModalTab("payments");
+                            setScheduleDebt(debt);
+                          }}
+                          aria-label={`Schedule payments or estimated charges for ${formatAccountLabel(debt)}`}
                           title={
-                            hasScheduledPayment
-                              ? "Manage scheduled recurring payments"
-                              : "Schedule recurring payment"
+                            hasScheduledPayment || hasScheduledCharge
+                              ? "Manage scheduled payments & estimated charges"
+                              : "Schedule recurring payment or estimated charge"
                           }
                           className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
-                            hasScheduledPayment
+                            hasScheduledPayment || hasScheduledCharge
                               ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:border-emerald-500/30 dark:text-emerald-300"
                               : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                           }`}
@@ -1265,8 +1355,11 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                         ? Math.min(100, Math.max(0, (principalPaid / debt.original_balance!) * 100))
                         : null;
                       const linkedSchedules = scheduledPaymentsByDebt.get(debt.id) ?? [];
+                      const activeChargeSchedules = activeScheduledChargesByDebt.get(debt.id) ?? [];
                       const hasScheduledPayment =
                         Boolean(debt.has_scheduled_payment) || linkedSchedules.length > 0;
+                      const hasScheduledCharge =
+                        Boolean(debt.has_scheduled_charge) || activeChargeSchedules.length > 0;
                       const scheduledTooltip =
                         linkedSchedules.length > 0
                           ? linkedSchedules
@@ -1307,6 +1400,21 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                   <span className="shrink-0 rounded bg-slate-200 px-0.75 py-0.25 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
                                     Inactive
                                   </span>
+                                )}
+                                {hasScheduledCharge && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setScheduleModalTab("charges");
+                                      setScheduleDebt(debt);
+                                    }}
+                                    title="Manage estimated debt charges"
+                                    className="shrink-0 cursor-pointer rounded bg-violet-500/15 px-1 py-0.25 text-[10px] font-semibold text-violet-700 transition hover:bg-violet-500/25 dark:text-violet-300"
+                                  >
+                                    {debt.estimated_monthly_charge > 0
+                                      ? `Est. ${formatCurrency(debt.estimated_monthly_charge)}/mo`
+                                      : "Est. Charge"}
+                                  </button>
                                 )}
                                 {(utilPct !== null || paidOffPct !== null || debt.notes) && (
                                   <span
@@ -1412,15 +1520,18 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
 
                               <button
                                 type="button"
-                                onClick={() => setScheduleDebt(debt)}
-                                aria-label={`Schedule recurring payment for ${formatAccountLabel(debt)}`}
+                                onClick={() => {
+                                  setScheduleModalTab("payments");
+                                  setScheduleDebt(debt);
+                                }}
+                                aria-label={`Schedule payments or estimated charges for ${formatAccountLabel(debt)}`}
                                 title={
                                   hasScheduledPayment
                                     ? `${scheduledTooltip} — Click to manage`
-                                    : "Schedule recurring payment"
+                                    : "Schedule recurring payment or estimated charge"
                                 }
                                 className={`inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-md border px-1 py-0.75 text-[11px] font-medium transition ${
-                                  hasScheduledPayment
+                                  hasScheduledPayment || hasScheduledCharge
                                     ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:border-emerald-500/30 dark:text-emerald-300"
                                     : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                                 }`}
@@ -1830,11 +1941,25 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       {reconcileDebt && (
         <ReconcileBalanceModal
           debt={reconcileDebt}
+          scheduledCharges={allScheduledChargesByDebt.get(reconcileDebt.id) ?? []}
           onClose={() => setReconcileDebt(null)}
-          onSuccess={(entry) => {
-            const label = DEBT_ENTRY_TYPE_LABELS[entry.entry_type] ?? "Entry";
+          onSuccess={(result) => {
+            const parts: string[] = [];
+            for (const entry of result.entries) {
+              const label = DEBT_ENTRY_TYPE_LABELS[entry.entry_type] ?? "Entry";
+              parts.push(`${label.toLowerCase()} ${formatCurrency(Math.abs(entry.amount))}`);
+            }
+            if (result.updated_scheduled_charges.length > 0) {
+              parts.push(
+                `updated ${result.updated_scheduled_charges.length} estimated charge schedule${
+                  result.updated_scheduled_charges.length === 1 ? "" : "s"
+                }`
+              );
+            }
             setStatusMsg(
-              `Reconciled ${formatAccountLabel(reconcileDebt)} with a ${label.toLowerCase()} of ${formatCurrency(Math.abs(entry.amount))}.`
+              `Reconciled ${formatAccountLabel(reconcileDebt)} to ${formatCurrency(result.new_balance)}${
+                parts.length > 0 ? ` (${parts.join(", ")})` : ""
+              }.`
             );
             setReconcileDebt(null);
             void loadDebts();
@@ -1842,12 +1967,14 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
         />
       )}
 
-      {/* Schedule Recurring Payment Modal */}
+      {/* Schedule Recurring Payment & Estimated Charges Modal */}
       {scheduleDebt && (
         <ScheduleDebtPaymentModal
           debt={scheduleDebt}
           assets={assets}
           existingSchedules={allScheduledPaymentsByDebt.get(scheduleDebt.id) ?? []}
+          existingCharges={allScheduledChargesByDebt.get(scheduleDebt.id) ?? []}
+          initialTab={scheduleModalTab}
           onClose={() => setScheduleDebt(null)}
           onNavigate={onNavigate}
           onChanged={async (msg) => {
@@ -1921,11 +2048,13 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                     const badgeStyle =
                       entryType === "payment"
                         ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                        : entryType === "interest_charge"
-                          ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
-                          : entryType === "fee"
-                            ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                            : "bg-sky-500/15 text-sky-700 dark:text-sky-300";
+                        : entryType === "charge"
+                          ? "bg-violet-500/15 text-violet-800 dark:text-violet-300"
+                          : entryType === "interest_charge"
+                            ? "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                            : entryType === "fee"
+                              ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                              : "bg-sky-500/15 text-sky-700 dark:text-sky-300";
 
                     const amountColor =
                       entryType === "payment"

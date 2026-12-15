@@ -346,6 +346,12 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
               </span>
             )}
           </div>
+          {(summary?.estimated_monthly_debt_charges ?? 0) > 0 && (
+            <p className="mt-1 text-[11px] font-medium text-violet-600 dark:text-violet-400">
+              Est. spend {formatCurrency(summary?.estimated_monthly_debt_charges ?? 0)}/mo (
+              {formatCurrency((summary?.estimated_monthly_debt_charges ?? 0) * 12)}/yr)
+            </p>
+          )}
         </div>
       </section>
 

@@ -15,6 +15,7 @@ from app.models import (
     EmailNotificationSettings,
     PayoffPlan,
     ScheduledCashflow,
+    ScheduledDebtCharge,
     User,
     utcnow,
 )
@@ -30,6 +31,7 @@ from app.schemas.backup import (
     BackupRestoreCounts,
     BackupRestoreResponse,
     BackupScheduledCashflowItem,
+    BackupScheduledDebtChargeItem,
 )
 from app.services.notification_service import dump_day_list
 from app.services.payoff_engine import serialize_plan_snapshot_fields
@@ -46,6 +48,7 @@ RECOGNIZED_BACKUP_KEYS: frozenset[str] = frozenset(
         "asset_accounts",
         "debt_accounts",
         "debt_payments",
+        "scheduled_debt_charges",
         "scheduled_cashflows",
         "cashflow_ledger",
         "payoff_plans",
@@ -62,6 +65,7 @@ class BackupValidationResult:
     asset_accounts: list[BackupAssetAccountItem] = field(default_factory=list)
     debt_accounts: list[BackupDebtAccountItem] = field(default_factory=list)
     debt_payments: list[BackupDebtPaymentItem] = field(default_factory=list)
+    scheduled_debt_charges: list[BackupScheduledDebtChargeItem] = field(default_factory=list)
     scheduled_cashflows: list[BackupScheduledCashflowItem] = field(default_factory=list)
     cashflow_ledger: list[BackupCashflowLedgerItem] = field(default_factory=list)
     payoff_plans: list[BackupPayoffPlanItem] = field(default_factory=list)
@@ -81,6 +85,7 @@ class BackupValidationResult:
             asset_accounts=len(self.asset_accounts),
             debt_accounts=len(self.debt_accounts),
             debt_payments=len(self.debt_payments),
+            scheduled_debt_charges=len(self.scheduled_debt_charges),
             scheduled_cashflows=len(self.scheduled_cashflows),
             cashflow_ledger=len(self.cashflow_ledger),
             payoff_plans=len(self.payoff_plans),
@@ -149,6 +154,14 @@ def count_existing_records(db: Session, user_id: int) -> BackupRestoreCounts:
         ),
         debt_payments=int(
             db.scalar(select(func.count(DebtPayment.id)).where(DebtPayment.user_id == user_id))
+            or 0
+        ),
+        scheduled_debt_charges=int(
+            db.scalar(
+                select(func.count(ScheduledDebtCharge.id)).where(
+                    ScheduledDebtCharge.user_id == user_id
+                )
+            )
             or 0
         ),
         scheduled_cashflows=int(
@@ -239,6 +252,9 @@ def validate_backup_payload(
     result.debt_payments, payment_ids = _parse_list_section(
         raw_backup, "debt_payments", BackupDebtPaymentItem, result.errors
     )
+    result.scheduled_debt_charges, _ = _parse_list_section(
+        raw_backup, "scheduled_debt_charges", BackupScheduledDebtChargeItem, result.errors
+    )
     result.scheduled_cashflows, scheduled_ids = _parse_list_section(
         raw_backup, "scheduled_cashflows", BackupScheduledCashflowItem, result.errors
     )
@@ -304,6 +320,12 @@ def validate_backup_payload(
         if payment.source_asset_id is not None and payment.source_asset_id not in asset_ids:
             result.errors.append(
                 f"debt_payments[{idx}].source_asset_id: references unknown asset account id {payment.source_asset_id}"
+            )
+
+    for idx, charge in enumerate(result.scheduled_debt_charges):
+        if charge.debt_account_id not in debt_ids:
+            result.errors.append(
+                f"scheduled_debt_charges[{idx}].debt_account_id: references unknown debt account id {charge.debt_account_id}"
             )
 
     for idx, sched in enumerate(result.scheduled_cashflows):
@@ -373,6 +395,7 @@ def _insert_remapped_backup(
     # Delete owned records in strict FK-safe child-to-parent order, strictly scoped to user_id.
     db.execute(delete(CashflowLedger).where(CashflowLedger.user_id == user_id))
     db.execute(delete(ScheduledCashflow).where(ScheduledCashflow.user_id == user_id))
+    db.execute(delete(ScheduledDebtCharge).where(ScheduledDebtCharge.user_id == user_id))
     db.execute(delete(DebtPayment).where(DebtPayment.user_id == user_id))
     db.execute(delete(PayoffPlan).where(PayoffPlan.user_id == user_id))
     db.execute(delete(DebtAccount).where(DebtAccount.user_id == user_id))
@@ -450,6 +473,25 @@ def _insert_remapped_backup(
         db.flush()
         if payment_item.id is not None:
             payment_id_map[payment_item.id] = row.id
+
+    # 3b. Insert scheduled_debt_charges with remapped debt_account_id.
+    for charge_item in validated.scheduled_debt_charges:
+        row = ScheduledDebtCharge(
+            user_id=user_id,
+            debt_account_id=debt_id_map[charge_item.debt_account_id],
+            title=charge_item.title,
+            estimated_amount=charge_item.estimated_amount,
+            frequency=charge_item.frequency.value,
+            next_date=charge_item.next_date,
+            end_date=charge_item.end_date,
+            is_active=charge_item.is_active,
+            note=charge_item.note,
+            last_reconciled_date=charge_item.last_reconciled_date,
+            created_at=charge_item.created_at or now,
+            updated_at=charge_item.updated_at or now,
+        )
+        db.add(row)
+        db.flush()
 
     # 4. Insert scheduled_cashflows with remapped asset & debt FKs.
     scheduled_id_map: dict[int, int] = {}

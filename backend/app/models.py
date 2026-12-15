@@ -44,6 +44,11 @@ class User(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    scheduled_debt_charges: Mapped[list["ScheduledDebtCharge"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
     asset_accounts: Mapped[list["AssetAccount"]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
@@ -133,6 +138,11 @@ class DebtAccount(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    scheduled_charges: Mapped[list["ScheduledDebtCharge"]] = relationship(
+        back_populates="debt_account",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
     linked_scheduled_cashflows: Mapped[list["ScheduledCashflow"]] = relationship(
         back_populates="linked_debt",
         foreign_keys="ScheduledCashflow.linked_debt_id",
@@ -147,7 +157,7 @@ class DebtPayment(Base):
     __tablename__ = "debt_payments"
     __table_args__ = (
         CheckConstraint(
-            "entry_type IN ('payment', 'interest_charge', 'fee', 'adjustment')",
+            "entry_type IN ('payment', 'charge', 'interest_charge', 'fee', 'adjustment')",
             name="ck_debt_payments_entry_type",
         ),
         CheckConstraint(
@@ -208,6 +218,47 @@ class DebtPayment(Base):
     source_asset: Mapped["AssetAccount | None"] = relationship(
         foreign_keys=[source_asset_id],
     )
+
+
+class ScheduledDebtCharge(Base):
+    __tablename__ = "scheduled_debt_charges"
+    __table_args__ = (
+        CheckConstraint(
+            "estimated_amount > 0",
+            name="ck_scheduled_debt_charges_amount_positive",
+        ),
+        CheckConstraint(
+            "frequency IN ('one_time', 'weekly', 'bi_weekly', 'semi_monthly', 'monthly', 'quarterly', 'annually')",
+            name="ck_scheduled_debt_charges_frequency",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    debt_account_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("debt_accounts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String(150), nullable=False)
+    estimated_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    frequency: Mapped[str] = mapped_column(String(32), nullable=False)
+    next_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("1")
+    )
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_reconciled_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    user: Mapped["User"] = relationship(back_populates="scheduled_debt_charges")
+    debt_account: Mapped["DebtAccount"] = relationship(back_populates="scheduled_charges")
 
 
 class AssetAccount(Base):

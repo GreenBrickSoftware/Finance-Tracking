@@ -24,6 +24,8 @@ import type {
   DebtPaymentCreate,
   DebtPaymentResponse,
   DebtPaymentUpdate,
+  DebtReconcileRequest,
+  DebtReconcileResponse,
   DebtSummaryResponse,
   EmailNotificationRunRequest,
   EmailNotificationRunResponse,
@@ -42,6 +44,9 @@ import type {
   ScheduledCashflowCreate,
   ScheduledCashflowResponse,
   ScheduledCashflowUpdate,
+  ScheduledDebtChargeCreate,
+  ScheduledDebtChargeResponse,
+  ScheduledDebtChargeUpdate,
   UserLoginRequest,
   UserRegisterRequest,
   UserResponse,
@@ -235,6 +240,36 @@ export const api = {
   deletePayment: (paymentId: number) =>
     requestJson<MessageResponse | void>(`/api/payments/${paymentId}`, {
       method: "DELETE",
+    }),
+  listDebtCharges: (includeInactive = true, debtAccountId?: number) =>
+    requestJson<ScheduledDebtChargeResponse[]>(
+      `/api/debt-charges${buildQuery({
+        include_inactive: includeInactive,
+        debt_account_id: debtAccountId,
+      })}`
+    ),
+  listDebtAccountCharges: (debtId: number, includeInactive = true) =>
+    requestJson<ScheduledDebtChargeResponse[]>(
+      `/api/debts/${debtId}/charges${buildQuery({ include_inactive: includeInactive })}`
+    ),
+  createDebtCharge: (debtId: number, payload: ScheduledDebtChargeCreate) =>
+    requestJson<ScheduledDebtChargeResponse>(`/api/debts/${debtId}/charges`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateDebtCharge: (chargeId: number, payload: ScheduledDebtChargeUpdate) =>
+    requestJson<ScheduledDebtChargeResponse>(`/api/debt-charges/${chargeId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteDebtCharge: (chargeId: number) =>
+    requestJson<MessageResponse | void>(`/api/debt-charges/${chargeId}`, {
+      method: "DELETE",
+    }),
+  reconcileDebt: (debtId: number, payload: DebtReconcileRequest) =>
+    requestJson<DebtReconcileResponse>(`/api/debts/${debtId}/reconcile`, {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
 
   // Asset Accounts (Checking, Savings, Investments, Property)

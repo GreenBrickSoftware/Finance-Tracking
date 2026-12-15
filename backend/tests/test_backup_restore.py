@@ -287,6 +287,7 @@ def test_full_export_mutate_restore_roundtrip(client: TestClient, db_session: Se
         "asset_accounts": 4,
         "debt_accounts": 2,
         "debt_payments": 2,
+        "scheduled_debt_charges": 0,
         "scheduled_cashflows": 3,
         "cashflow_ledger": 5,
         "payoff_plans": 1,

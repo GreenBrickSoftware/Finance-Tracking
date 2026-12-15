@@ -35,6 +35,8 @@ interface ChartPoint {
   balance: number;
   delta: number;
   events: string[];
+  debtChargesDelta: number;
+  debtChargeEvents: string[];
   isNegative: boolean;
   isLowest: boolean;
 }
@@ -110,6 +112,23 @@ function ForecastTooltip({ active, payload }: CustomTooltipProps) {
           </ul>
         </div>
       )}
+      {point.debtChargeEvents.length > 0 && (
+        <div className="mt-2 border-t border-slate-200 pt-2 dark:border-slate-800">
+          <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-violet-500 dark:text-violet-400">
+            Est. Debt Charges ({formatCurrency(point.debtChargesDelta)})
+          </p>
+          <ul className="space-y-0.5 text-violet-700 dark:text-violet-300">
+            {point.debtChargeEvents.slice(0, 4).map((ev, idx) => (
+              <li key={`${point.date}-dc-${idx}`} className="truncate">
+                • {ev}
+              </li>
+            ))}
+            {point.debtChargeEvents.length > 4 && (
+              <li className="text-slate-400">+{point.debtChargeEvents.length - 4} more</li>
+            )}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
@@ -166,7 +185,14 @@ export function CashflowChart({
     // Aggregate points by projection_date in case multiple accounts are returned per date.
     const byDate = new Map<
       string,
-      { balance: number; delta: number; events: string[]; isNegative: boolean }
+      {
+        balance: number;
+        delta: number;
+        events: string[];
+        debtChargesDelta: number;
+        debtChargeEvents: string[];
+        isNegative: boolean;
+      }
     >();
 
     for (const pt of forecast.points) {
@@ -175,12 +201,18 @@ export function CashflowChart({
         existing.balance += pt.projected_balance;
         existing.delta += pt.delta;
         existing.events.push(...pt.events);
+        existing.debtChargesDelta += pt.debt_charges_delta ?? 0;
+        if (pt.debt_charge_events) {
+          existing.debtChargeEvents.push(...pt.debt_charge_events);
+        }
         existing.isNegative = existing.isNegative || pt.is_negative;
       } else {
         byDate.set(pt.projection_date, {
           balance: pt.projected_balance,
           delta: pt.delta,
           events: [...pt.events],
+          debtChargesDelta: pt.debt_charges_delta ?? 0,
+          debtChargeEvents: [...(pt.debt_charge_events ?? [])],
           isNegative: pt.is_negative,
         });
       }
@@ -207,6 +239,8 @@ export function CashflowChart({
         balance: Number(entry.balance.toFixed(2)),
         delta: Number(entry.delta.toFixed(2)),
         events: entry.events,
+        debtChargesDelta: Number(entry.debtChargesDelta.toFixed(2)),
+        debtChargeEvents: entry.debtChargeEvents,
         isNegative: neg,
         isLowest: date === minDate,
       };
@@ -321,6 +355,26 @@ export function CashflowChart({
           </span>
         </div>
       )}
+
+      {forecast &&
+        ((forecast.projected_debt_charges_total ?? 0) > 0 ||
+          (forecast.estimated_monthly_debt_charges ?? 0) > 0) && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-500/25 bg-violet-50/60 px-3.5 py-2 text-xs text-violet-900 dark:border-violet-500/25 dark:bg-violet-950/30 dark:text-violet-200">
+            <span>
+              Projected est. debt charges ({days}D):{" "}
+              <strong className="tabular-nums">
+                {formatCurrency(forecast.projected_debt_charges_total ?? 0)}
+              </strong>{" "}
+              <span className="text-[11px] text-violet-700/80 dark:text-violet-300/80">
+                (tracked on debt balances; bank cash reflects payments)
+              </span>
+            </span>
+            <span className="font-semibold tabular-nums">
+              {formatCurrency(forecast.estimated_monthly_debt_charges ?? 0)}/mo ·{" "}
+              {formatCurrency((forecast.estimated_monthly_debt_charges ?? 0) * 12)}/yr
+            </span>
+          </div>
+        )}
 
       {loading ? (
         <div className="flex h-72 items-center justify-center text-sm text-slate-500 dark:text-slate-400">

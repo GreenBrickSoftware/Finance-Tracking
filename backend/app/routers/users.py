@@ -25,6 +25,7 @@ from app.models import (
     EmailNotificationSettings,
     PayoffPlan,
     ScheduledCashflow,
+    ScheduledDebtCharge,
     User,
 )
 from app.services.backup_service import restore_user_backup
@@ -41,6 +42,7 @@ from app.schemas import (
     MessageResponse,
     PasswordChangeRequest,
     ScheduledCashflowResponse,
+    ScheduledDebtChargeResponse,
     UserDataExport,
     UserResponse,
 )
@@ -132,6 +134,13 @@ def export_user_data(
             select(DebtPayment).where(DebtPayment.user_id == uid).order_by(DebtPayment.id)
         )
     )
+    scheduled_debt_charges = list(
+        db.scalars(
+            select(ScheduledDebtCharge)
+            .where(ScheduledDebtCharge.user_id == uid)
+            .order_by(ScheduledDebtCharge.id)
+        )
+    )
     asset_accounts = list(
         db.scalars(
             select(AssetAccount).where(AssetAccount.user_id == uid).order_by(AssetAccount.id)
@@ -178,6 +187,9 @@ def export_user_data(
                 for d in debt_accounts
             ],
             debt_payments=[DebtPaymentResponse.model_validate(p) for p in debt_payments],
+            scheduled_debt_charges=[
+                ScheduledDebtChargeResponse.model_validate(c) for c in scheduled_debt_charges
+            ],
             asset_accounts=[AssetAccountResponse.model_validate(a) for a in asset_accounts],
             scheduled_cashflows=[
                 ScheduledCashflowResponse.model_validate(s) for s in scheduled_cashflows
@@ -275,6 +287,37 @@ def export_user_data(
                 "is_active": "",
                 "note": payment.note or "",
                 "timestamp": payment.created_at.isoformat(),
+            }
+        )
+
+    for charge in scheduled_debt_charges:
+        writer.writerow(
+            {
+                "record_type": "scheduled_debt_charge",
+                "id": charge.id,
+                "name_or_title": charge.title,
+                "category_or_type": "estimated_charge",
+                "subtype": "",
+                "account_last4": "",
+                "amount_or_balance": f"{charge.estimated_amount:.2f}",
+                "original_balance": "",
+                "principal_amount": "",
+                "interest_amount": "",
+                "escrow_amount": "",
+                "apr": "",
+                "min_payment": "",
+                "due_day": "",
+                "credit_limit": "",
+                "frequency": charge.frequency,
+                "date": charge.next_date.isoformat(),
+                "end_date": charge.end_date.isoformat() if charge.end_date else "",
+                "asset_account_id": "",
+                "to_asset_account_id": "",
+                "debt_account_id": charge.debt_account_id,
+                "scheduled_id": charge.id,
+                "is_active": str(charge.is_active).lower(),
+                "note": charge.note or "",
+                "timestamp": charge.updated_at.isoformat(),
             }
         )
 

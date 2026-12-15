@@ -8,6 +8,7 @@ from app.schemas.common import (
     ACCOUNT_LAST4_PATTERN,
     ACCOUNT_NOTES_MAX_LENGTH,
     AprDecimal,
+    CashflowFrequency,
     DebtCategory,
     DebtEntryType,
     MoneyDecimal,
@@ -190,6 +191,8 @@ class DebtAccountResponse(DebtAccountBase):
     id: int
     user_id: int
     has_scheduled_payment: bool = False
+    has_scheduled_charge: bool = False
+    estimated_monthly_charge: MoneyDecimal = Decimal("0.00")
     last_transaction_date: date | None = None
     updated_at: datetime
 
@@ -248,3 +251,132 @@ class DebtPaymentResponse(BaseModel):
     payment_date: date
     note: str | None = None
     created_at: datetime
+
+
+class ScheduledDebtChargeBase(BaseModel):
+    title: str = Field(..., min_length=1, max_length=150)
+    estimated_amount: MoneyDecimal = Field(..., gt=Decimal("0.00"))
+    frequency: CashflowFrequency
+    next_date: date
+    end_date: date | None = None
+    is_active: bool = True
+    note: str | None = Field(default=None, max_length=ACCOUNT_NOTES_MAX_LENGTH)
+
+    @field_validator("title")
+    @classmethod
+    def strip_title(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Title cannot be blank")
+        return cleaned
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def validate_note(cls, v: Any) -> str | None:
+        return normalize_account_notes(v)
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> "ScheduledDebtChargeBase":
+        if self.is_active and self.end_date is not None and self.end_date < self.next_date:
+            raise ValueError("end_date cannot be earlier than next_date")
+        return self
+
+
+class ScheduledDebtChargeCreate(ScheduledDebtChargeBase):
+    @model_validator(mode="after")
+    def validate_create_dates(self) -> "ScheduledDebtChargeCreate":
+        if self.end_date is not None and self.end_date < self.next_date:
+            raise ValueError("end_date cannot be earlier than next_date")
+        return self
+
+
+class ScheduledDebtChargeUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=150)
+    estimated_amount: MoneyDecimal | None = Field(default=None, gt=Decimal("0.00"))
+    frequency: CashflowFrequency | None = None
+    next_date: date | None = None
+    end_date: date | None = None
+    is_active: bool | None = None
+    note: str | None = Field(default=None, max_length=ACCOUNT_NOTES_MAX_LENGTH)
+
+    @field_validator("title")
+    @classmethod
+    def strip_optional_title(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Title cannot be blank")
+        return cleaned
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def validate_optional_note(cls, v: Any) -> str | None:
+        return normalize_account_notes(v)
+
+
+class ScheduledDebtChargeResponse(ScheduledDebtChargeBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    user_id: int
+    debt_account_id: int
+    last_reconciled_date: date | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ScheduledChargeEstimateUpdate(BaseModel):
+    charge_id: int = Field(..., ge=1)
+    estimated_amount: MoneyDecimal = Field(..., gt=Decimal("0.00"))
+
+
+class DebtReconcileRequest(BaseModel):
+    statement_balance: MoneyDecimal = Field(..., ge=Decimal("0.00"))
+    reconcile_date: date
+    new_spend_amount: MoneyDecimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
+    interest_amount: MoneyDecimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
+    fee_amount: MoneyDecimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
+    adjustment_amount: MoneyDecimal = Field(default=Decimal("0.00"))
+    payment_amount: MoneyDecimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
+    note: str | None = Field(default=None, max_length=ACCOUNT_NOTES_MAX_LENGTH)
+    reconciled_charge_ids: list[int] = Field(default_factory=list)
+    updated_charge_estimates: list[ScheduledChargeEstimateUpdate] = Field(default_factory=list)
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def validate_note(cls, v: Any) -> str | None:
+        return normalize_account_notes(v)
+
+    @field_validator("reconciled_charge_ids")
+    @classmethod
+    def validate_reconciled_charge_ids(cls, v: list[int]) -> list[int]:
+        deduped: list[int] = []
+        seen: set[int] = set()
+        for item in v:
+            if item < 1:
+                raise ValueError("reconciled_charge_ids must contain positive integers")
+            if item not in seen:
+                seen.add(item)
+                deduped.append(item)
+        return deduped
+
+    @model_validator(mode="after")
+    def validate_estimate_updates(self) -> "DebtReconcileRequest":
+        seen_ids: set[int] = set()
+        for upd in self.updated_charge_estimates:
+            if upd.charge_id in seen_ids:
+                raise ValueError(
+                    f"Duplicate charge_id {upd.charge_id} in updated_charge_estimates"
+                )
+            seen_ids.add(upd.charge_id)
+        return self
+
+
+class DebtReconcileResponse(BaseModel):
+    debt_account: DebtAccountResponse
+    entries: list[DebtPaymentResponse]
+    updated_scheduled_charges: list[ScheduledDebtChargeResponse]
+    previous_balance: MoneyDecimal
+    new_balance: MoneyDecimal
+    balance_delta: MoneyDecimal

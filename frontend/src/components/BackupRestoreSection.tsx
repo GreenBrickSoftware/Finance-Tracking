@@ -25,6 +25,7 @@ const COUNT_ROWS: Array<{
   { key: "asset_accounts", label: "Asset Accounts" },
   { key: "debt_accounts", label: "Debt Accounts" },
   { key: "debt_payments", label: "Debt Payments" },
+  { key: "scheduled_debt_charges", label: "Est. Debt Charges" },
   { key: "payoff_plans", label: "Payoff Plans" },
   { key: "scheduled_cashflows", label: "Scheduled Cashflows" },
   { key: "cashflow_ledger", label: "Ledger Entries" },
@@ -45,10 +46,14 @@ function formatDateTime(iso: string | null | undefined): string | null {
 }
 
 function formatRestoredSummary(counts: BackupRestoreCounts): string {
+  const chargeCount = counts.scheduled_debt_charges ?? 0;
   const parts: string[] = [
     `${counts.asset_accounts} asset ${counts.asset_accounts === 1 ? "account" : "accounts"}`,
     `${counts.debt_accounts} debt ${counts.debt_accounts === 1 ? "account" : "accounts"}`,
     `${counts.debt_payments} ${counts.debt_payments === 1 ? "payment" : "payments"}`,
+    ...(chargeCount > 0
+      ? [`${chargeCount} estimated debt ${chargeCount === 1 ? "charge" : "charges"}`]
+      : []),
     `${counts.payoff_plans} payoff ${counts.payoff_plans === 1 ? "plan" : "plans"}`,
     `${counts.scheduled_cashflows} scheduled ${counts.scheduled_cashflows === 1 ? "cashflow" : "cashflows"}`,
     `${counts.cashflow_ledger} ledger ${counts.cashflow_ledger === 1 ? "entry" : "entries"}`,
@@ -64,6 +69,7 @@ function totalRecords(counts: BackupRestoreCounts): number {
     counts.asset_accounts +
     counts.debt_accounts +
     counts.debt_payments +
+    (counts.scheduled_debt_charges ?? 0) +
     counts.payoff_plans +
     counts.scheduled_cashflows +
     counts.cashflow_ledger +
@@ -326,7 +332,7 @@ export function BackupRestoreSection({ user, onRestored }: BackupRestoreSectionP
           {/* Record counts grid */}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {COUNT_ROWS.map((row) => {
-              const value = preview.counts[row.key];
+              const value = preview.counts[row.key] ?? 0;
               return (
                 <div
                   key={row.key}
@@ -473,8 +479,8 @@ export function BackupRestoreSection({ user, onRestored }: BackupRestoreSectionP
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {COUNT_ROWS.map((row) => {
-                    const currentVal = preview.existing_counts[row.key];
-                    const nextVal = preview.counts[row.key];
+                    const currentVal = preview.existing_counts[row.key] ?? 0;
+                    const nextVal = preview.counts[row.key] ?? 0;
                     return (
                       <tr key={row.key} className="text-slate-700 dark:text-slate-200">
                         <td className="px-3 py-2 font-medium">{row.label}</td>

@@ -1,13 +1,13 @@
 import calendar
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 import json
 from typing import Any, Literal
 
-from app.models import DebtAccount, DebtPayment, PayoffPlan
-from app.services.debt_service import effective_balance_delta
+from app.models import DebtAccount, DebtPayment, PayoffPlan, ScheduledDebtCharge
+from app.services.debt_service import effective_balance_delta, monthly_equivalent_amount
 from app.schemas.analytics import (
     DebtSummaryResponse,
     GoalDateSolution,
@@ -91,13 +91,27 @@ def _to_apr(value: Decimal | int | float | str) -> Decimal:
     return quantize_apr(Decimal(str(value)))
 
 
-def compute_debt_summary(debts: Sequence[DebtAccount]) -> DebtSummaryResponse:
-    """Compute portfolio debt KPIs: total debt, weighted APR, monthly minimums, credit utilization."""
+def compute_debt_summary(
+    debts: Sequence[DebtAccount],
+    scheduled_charges: Sequence[ScheduledDebtCharge] = (),
+) -> DebtSummaryResponse:
+    """Compute portfolio debt KPIs: total debt, weighted APR, monthly minimums, credit utilization, estimated charges."""
     active_debts = [d for d in debts if d.is_active]
+    active_debt_ids = {d.id for d in active_debts}
 
     total_debt = quantize_money(sum((_to_money(d.balance) for d in active_debts), ZERO))
     total_monthly_minimums = quantize_money(
         sum((_to_money(d.min_payment) for d in active_debts if _to_money(d.balance) > ZERO), ZERO)
+    )
+    estimated_monthly_debt_charges = quantize_money(
+        sum(
+            (
+                monthly_equivalent_amount(c.estimated_amount, c.frequency)
+                for c in scheduled_charges
+                if c.is_active and c.debt_account_id in active_debt_ids
+            ),
+            ZERO,
+        )
     )
 
     if total_debt > ZERO:
@@ -134,6 +148,7 @@ def compute_debt_summary(debts: Sequence[DebtAccount]) -> DebtSummaryResponse:
         credit_utilization_pct=credit_utilization_pct,
         active_debt_count=len(active_debts),
         total_debt_count=len(debts),
+        estimated_monthly_debt_charges=estimated_monthly_debt_charges,
     )
 
 
@@ -147,7 +162,34 @@ class _SimDebt:
     min_payment: Decimal
     total_interest: Decimal = ZERO
     total_paid: Decimal = ZERO
+    total_estimated_charges: Decimal = ZERO
     payoff_month: int | None = None
+
+
+def _sum_charges_in_window(
+    charges: Sequence[ScheduledDebtCharge],
+    window_start: date,
+    window_end: date,
+) -> Decimal:
+    """Return total estimated debt charges occurring within [window_start, window_end]."""
+    if not charges:
+        return ZERO
+    from app.services.forecast_engine import iter_cashflow_occurrences
+
+    total = ZERO
+    for charge in charges:
+        if not charge.is_active:
+            continue
+        occurrences = iter_cashflow_occurrences(
+            charge.next_date,
+            charge.frequency,
+            charge.end_date,
+            window_start,
+            window_end,
+        )
+        if occurrences:
+            total = quantize_money(total + (_to_money(charge.estimated_amount) * len(occurrences)))
+    return total
 
 
 def _priority_key(debt: _SimDebt, strategy: PayoffStrategy) -> tuple[Decimal, Decimal, int]:
@@ -174,6 +216,8 @@ def simulate_payoff(
     lump_sum_payment: Decimal = ZERO,
     start_date: date | None = None,
     max_months: int = DEFAULT_MAX_MONTHS,
+    scheduled_charges: Sequence[ScheduledDebtCharge] = (),
+    include_estimated_charges: bool = True,
 ) -> PayoffSimulationResponse:
     """Run a month-by-month Decimal payoff simulation for a single strategy."""
     sim_start = start_date or date.today()
@@ -200,6 +244,8 @@ def simulate_payoff(
             months_to_debt_free=0,
             total_interest=ZERO,
             total_paid=ZERO,
+            total_estimated_charges=ZERO,
+            include_estimated_charges=include_estimated_charges,
             interest_saved_vs_minimums=ZERO,
             months_saved_vs_minimums=0,
             capped_at_max_months=False,
@@ -208,8 +254,16 @@ def simulate_payoff(
             timeline=[],
         )
 
+    charges_by_debt: dict[int, list[ScheduledDebtCharge]] = {}
+    if include_estimated_charges and scheduled_charges:
+        sim_debt_ids = {d.id for d in sim_debts}
+        for charge in scheduled_charges:
+            if charge.is_active and charge.debt_account_id in sim_debt_ids:
+                charges_by_debt.setdefault(charge.debt_account_id, []).append(charge)
+
     cumulative_interest = ZERO
     cumulative_principal = ZERO
+    cumulative_estimated_charges = ZERO
 
     # Apply upfront lump sum before month 1 interest accrues.
     if lump > ZERO:
@@ -232,6 +286,7 @@ def simulate_payoff(
             total_balance=quantize_money(sum((d.balance for d in sim_debts), ZERO)),
             total_interest_paid=cumulative_interest,
             total_principal_paid=cumulative_principal,
+            total_estimated_charges=cumulative_estimated_charges,
             balances_by_debt={d.id: d.balance for d in sim_debts},
         )
     ]
@@ -241,8 +296,10 @@ def simulate_payoff(
 
     months_elapsed = 0
     while any(d.balance > ZERO for d in sim_debts) and months_elapsed < max_months:
+        prev_month_date = sim_start if months_elapsed == 0 else add_months(sim_start, months_elapsed)
         months_elapsed += 1
         month_date = add_months(sim_start, months_elapsed)
+        window_start = sim_start if months_elapsed == 1 else (prev_month_date + timedelta(days=1))
 
         accrued_interest: dict[int, Decimal] = {}
         for d in sim_debts:
@@ -251,6 +308,19 @@ def simulate_payoff(
                 accrued_interest[d.id] = quantize_money(d.balance * monthly_rate)
             else:
                 accrued_interest[d.id] = ZERO
+
+            # Add estimated recurring/one-time charges occurring in this billing window.
+            debt_charges = charges_by_debt.get(d.id)
+            if debt_charges:
+                month_charges = _sum_charges_in_window(debt_charges, window_start, month_date)
+                if month_charges > ZERO:
+                    d.balance = quantize_money(d.balance + month_charges)
+                    d.total_estimated_charges = quantize_money(
+                        d.total_estimated_charges + month_charges
+                    )
+                    cumulative_estimated_charges = quantize_money(
+                        cumulative_estimated_charges + month_charges
+                    )
 
         if strategy == PayoffStrategy.minimums_only:
             for d in sim_debts:
@@ -352,6 +422,11 @@ def simulate_payoff(
                 if unpaid_interest_map[d.id] > ZERO:
                     d.balance = quantize_money(d.balance + unpaid_interest_map[d.id])
 
+        # If new estimated charges left a previously paid-off debt with a carried balance, clear payoff_month.
+        for d in sim_debts:
+            if d.balance > ZERO and d.payoff_month is not None:
+                d.payoff_month = None
+
         timeline.append(
             PayoffSchedulePoint(
                 month_index=months_elapsed,
@@ -359,6 +434,7 @@ def simulate_payoff(
                 total_balance=quantize_money(sum((d.balance for d in sim_debts), ZERO)),
                 total_interest_paid=cumulative_interest,
                 total_principal_paid=cumulative_principal,
+                total_estimated_charges=cumulative_estimated_charges,
                 balances_by_debt={d.id: d.balance for d in sim_debts},
             )
         )
@@ -368,6 +444,9 @@ def simulate_payoff(
 
     total_interest = quantize_money(sum((d.total_interest for d in sim_debts), ZERO))
     total_paid = quantize_money(sum((d.total_paid for d in sim_debts), ZERO))
+    total_estimated_charges = quantize_money(
+        sum((d.total_estimated_charges for d in sim_debts), ZERO)
+    )
 
     account_summaries = [
         PayoffAccountSummary(
@@ -380,6 +459,7 @@ def simulate_payoff(
             months_to_payoff=d.payoff_month if d.payoff_month is not None else months_elapsed,
             total_interest=d.total_interest,
             total_paid=d.total_paid,
+            total_estimated_charges=d.total_estimated_charges,
         )
         for d in sorted(
             sim_debts,
@@ -445,6 +525,8 @@ def simulate_payoff(
         months_to_debt_free=months_elapsed,
         total_interest=total_interest,
         total_paid=total_paid,
+        total_estimated_charges=total_estimated_charges,
+        include_estimated_charges=include_estimated_charges,
         interest_saved_vs_minimums=ZERO,
         months_saved_vs_minimums=0,
         capped_at_max_months=capped,
@@ -462,6 +544,8 @@ def solve_goal_date_payoff(
     lump_sum_payment: Decimal = ZERO,
     start_date: date | None = None,
     max_months: int = DEFAULT_MAX_MONTHS,
+    scheduled_charges: Sequence[ScheduledDebtCharge] = (),
+    include_estimated_charges: bool = True,
 ) -> tuple[GoalDateSolution, PayoffSimulationResponse]:
     """Solve for the minimum extra monthly payment (to $0.01) needed to be debt-free by goal_date."""
     if strategy not in (PayoffStrategy.avalanche, PayoffStrategy.snowball):
@@ -486,6 +570,8 @@ def solve_goal_date_payoff(
             lump_sum_payment=lump_sum_payment,
             start_date=sim_start,
             max_months=max_months,
+            scheduled_charges=scheduled_charges,
+            include_estimated_charges=include_estimated_charges,
         )
         return (
             GoalDateSolution(
@@ -513,6 +599,8 @@ def solve_goal_date_payoff(
         lump_sum_payment=lump_sum_payment,
         start_date=sim_start,
         max_months=effective_cap,
+        scheduled_charges=scheduled_charges,
+        include_estimated_charges=include_estimated_charges,
     )
 
     # Lump sum alone cleared everything immediately at month 0.
@@ -558,14 +646,27 @@ def solve_goal_date_payoff(
         )
 
     # Binary search in integer cents for the smallest extra payment that achieves payoff within effective_cap months.
-    initial_upper_dollars = sum(
-        (
-            _to_money(d.balance)
-            + quantize_money(_to_money(d.balance) * ((_to_apr(d.apr) / HUNDRED) / TWELVE))
-            + Decimal("1.00")
-            for d in active_payable
-        ),
-        ZERO,
+    active_ids = {d.id for d in active_payable}
+    charges_upper = (
+        _sum_charges_in_window(
+            [c for c in scheduled_charges if c.is_active and c.debt_account_id in active_ids],
+            sim_start,
+            add_months(sim_start, effective_cap),
+        )
+        if include_estimated_charges and scheduled_charges
+        else ZERO
+    )
+    initial_upper_dollars = (
+        sum(
+            (
+                _to_money(d.balance)
+                + quantize_money(_to_money(d.balance) * ((_to_apr(d.apr) / HUNDRED) / TWELVE))
+                + Decimal("1.00")
+                for d in active_payable
+            ),
+            ZERO,
+        )
+        + charges_upper
     )
     hi_cents = max(int((initial_upper_dollars * HUNDRED).to_integral_value()), 100)
 
@@ -578,6 +679,8 @@ def solve_goal_date_payoff(
             lump_sum_payment=lump_sum_payment,
             start_date=sim_start,
             max_months=effective_cap,
+            scheduled_charges=scheduled_charges,
+            include_estimated_charges=include_estimated_charges,
         )
         return (not sim.capped_at_max_months) and sim.months_to_debt_free <= effective_cap
 
@@ -608,6 +711,8 @@ def solve_goal_date_payoff(
         lump_sum_payment=lump_sum_payment,
         start_date=sim_start,
         max_months=max_months,
+        scheduled_charges=scheduled_charges,
+        include_estimated_charges=include_estimated_charges,
     )
 
     solution = GoalDateSolution(
@@ -635,6 +740,8 @@ def compare_payoff_strategies(
     start_date: date | None = None,
     goal_date: date | None = None,
     max_months: int = DEFAULT_MAX_MONTHS,
+    scheduled_charges: Sequence[ScheduledDebtCharge] = (),
+    include_estimated_charges: bool = True,
 ) -> PayoffComparisonResponse:
     """Compare Minimums-Only vs. Debt Avalanche vs. Debt Snowball side-by-side."""
     sim_start = start_date or date.today()
@@ -649,6 +756,8 @@ def compare_payoff_strategies(
             lump_sum_payment=lump_sum_payment,
             start_date=sim_start,
             max_months=max_months,
+            scheduled_charges=scheduled_charges,
+            include_estimated_charges=include_estimated_charges,
         )
         effective_extra = goal_solution.required_extra_monthly_payment
 
@@ -659,6 +768,8 @@ def compare_payoff_strategies(
         lump_sum_payment=ZERO,
         start_date=sim_start,
         max_months=max_months,
+        scheduled_charges=scheduled_charges,
+        include_estimated_charges=include_estimated_charges,
     )
     avalanche = simulate_payoff(
         debts,
@@ -667,6 +778,8 @@ def compare_payoff_strategies(
         lump_sum_payment=lump_sum_payment,
         start_date=sim_start,
         max_months=max_months,
+        scheduled_charges=scheduled_charges,
+        include_estimated_charges=include_estimated_charges,
     )
     snowball = simulate_payoff(
         debts,
@@ -675,6 +788,8 @@ def compare_payoff_strategies(
         lump_sum_payment=lump_sum_payment,
         start_date=sim_start,
         max_months=max_months,
+        scheduled_charges=scheduled_charges,
+        include_estimated_charges=include_estimated_charges,
     )
 
     interest_saved_avalanche_vs_minimums = quantize_money(

@@ -119,6 +119,7 @@ export function PayoffSimulator({
     savedPlan?.goal_date ? savedPlan.goal_date.slice(0, 7) : addMonthsToYm(24)
   );
   const [lumpSum, setLumpSum] = useState<number>(0);
+  const [includeEstimatedCharges, setIncludeEstimatedCharges] = useState<boolean>(true);
   const [selectedStrategy, setSelectedStrategy] = useState<PayoffStrategy>(
     () => savedPlan?.strategy ?? "avalanche"
   );
@@ -130,6 +131,15 @@ export function PayoffSimulator({
 
   const hasPayableDebt = useMemo(
     () => activeDebts.some((d) => d.is_active && d.balance > 0),
+    [activeDebts]
+  );
+
+  const totalEstimatedMonthlyCharges = useMemo(
+    () => activeDebts.reduce((sum, d) => sum + (d.estimated_monthly_charge ?? 0), 0),
+    [activeDebts]
+  );
+  const hasAnyScheduledCharges = useMemo(
+    () => activeDebts.some((d) => d.has_scheduled_charge),
     [activeDebts]
   );
 
@@ -160,11 +170,13 @@ export function PayoffSimulator({
                 strategy: selectedStrategy,
                 goal_date: goalMonth,
                 lump_sum_payment: Math.max(0, Number(lumpSum.toFixed(2))),
+                include_estimated_charges: includeEstimatedCharges,
               }
             : {
                 strategy: selectedStrategy,
                 extra_monthly_payment: Math.max(0, Number(extraMonthly.toFixed(2))),
                 lump_sum_payment: Math.max(0, Number(lumpSum.toFixed(2))),
+                include_estimated_charges: includeEstimatedCharges,
               }
         );
         if (!cancelled) {
@@ -187,7 +199,16 @@ export function PayoffSimulator({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [plannerMode, extraMonthly, goalMonth, lumpSum, selectedStrategy, hasPayableDebt, activeDebts]);
+  }, [
+    plannerMode,
+    extraMonthly,
+    goalMonth,
+    lumpSum,
+    includeEstimatedCharges,
+    selectedStrategy,
+    hasPayableDebt,
+    activeDebts,
+  ]);
 
   const chartData = useMemo<MergedPoint[]>(() => {
     if (!comparison) return [];
@@ -256,11 +277,13 @@ export function PayoffSimulator({
               strategy: selectedStrategy,
               goal_date: goalMonth,
               lump_sum_payment: Math.max(0, Number(lumpSum.toFixed(2))),
+              include_estimated_charges: includeEstimatedCharges,
             }
           : {
               strategy: selectedStrategy,
               extra_monthly_payment: Math.max(0, Number(extraMonthly.toFixed(2))),
               lump_sum_payment: Math.max(0, Number(lumpSum.toFixed(2))),
+              include_estimated_charges: includeEstimatedCharges,
             }
       );
       onPlanSaved(plan);
@@ -586,6 +609,35 @@ export function PayoffSimulator({
               <span>$10,000+</span>
             </div>
           </div>
+        </div>
+
+        {/* Estimated Recurring Charges Toggle */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/25 bg-violet-50/50 px-3.5 py-2.5 dark:bg-violet-950/20">
+          <label className="inline-flex cursor-pointer items-center gap-2.5 text-xs font-medium text-slate-700 dark:text-slate-200">
+            <input
+              type="checkbox"
+              checked={includeEstimatedCharges}
+              onChange={(e) => {
+                setIncludeEstimatedCharges(e.target.checked);
+                setSaveSuccessMsg(null);
+              }}
+              className="h-4 w-4 rounded accent-violet-600"
+            />
+            <span>
+              Include scheduled estimated debt charges in payoff projection
+              {hasAnyScheduledCharges && totalEstimatedMonthlyCharges > 0 && (
+                <span className="ml-1.5 font-semibold text-violet-700 dark:text-violet-300">
+                  ({formatCurrency(totalEstimatedMonthlyCharges)}/mo ·{" "}
+                  {formatCurrency(totalEstimatedMonthlyCharges * 12)}/yr)
+                </span>
+              )}
+            </span>
+          </label>
+          {activePlanSim && (activePlanSim.total_estimated_charges ?? 0) > 0 && (
+            <span className="rounded-md bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-violet-800 dark:text-violet-200">
+              +{formatCurrency(activePlanSim.total_estimated_charges ?? 0)} projected charges
+            </span>
+          )}
         </div>
 
         {/* Goal-Date Solver Result Box */}

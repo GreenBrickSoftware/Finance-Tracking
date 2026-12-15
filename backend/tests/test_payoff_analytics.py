@@ -33,6 +33,7 @@ def test_debt_summary_zero_and_populated_portfolio(client: TestClient) -> None:
         "credit_utilization_pct": 0.0,
         "active_debt_count": 0,
         "total_debt_count": 0,
+        "estimated_monthly_debt_charges": 0.0,
     }
 
     # Add two active revolving cards, one active auto loan (no credit limit), and one inactive paid-off card

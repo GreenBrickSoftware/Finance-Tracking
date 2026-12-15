@@ -13,6 +13,7 @@ from app.models import (
     DebtPayment,
     PayoffPlan,
     ScheduledCashflow,
+    ScheduledDebtCharge,
     User,
     utcnow,
 )
@@ -48,7 +49,7 @@ def get_debt_summary(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DebtSummaryResponse:
-    """Return Total Debt, Weighted Average APR, Monthly Minimums, and Aggregate Credit Utilization %."""
+    """Return Total Debt, Weighted Average APR, Monthly Minimums, Credit Utilization %, and Estimated Monthly Debt Charges."""
     debts = list(
         db.scalars(
             select(DebtAccount)
@@ -56,7 +57,14 @@ def get_debt_summary(
             .order_by(DebtAccount.id.asc())
         )
     )
-    return compute_debt_summary(debts)
+    scheduled_charges = list(
+        db.scalars(
+            select(ScheduledDebtCharge)
+            .where(ScheduledDebtCharge.user_id == current_user.id)
+            .order_by(ScheduledDebtCharge.id.asc())
+        )
+    )
+    return compute_debt_summary(debts, scheduled_charges=scheduled_charges)
 
 
 @router.post("/payoff-simulation", response_model=PayoffComparisonResponse)
@@ -73,6 +81,13 @@ def run_payoff_simulation(
             .order_by(DebtAccount.id.asc())
         )
     )
+    scheduled_charges = list(
+        db.scalars(
+            select(ScheduledDebtCharge)
+            .where(ScheduledDebtCharge.user_id == current_user.id)
+            .order_by(ScheduledDebtCharge.id.asc())
+        )
+    )
     try:
         return compare_payoff_strategies(
             debts,
@@ -81,6 +96,8 @@ def run_payoff_simulation(
             lump_sum_payment=payload.lump_sum_payment,
             start_date=payload.start_date,
             goal_date=payload.goal_date,
+            scheduled_charges=scheduled_charges,
+            include_estimated_charges=payload.include_estimated_charges,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -117,6 +134,13 @@ def upsert_active_payoff_plan(
             .order_by(DebtAccount.id.asc())
         )
     )
+    scheduled_charges = list(
+        db.scalars(
+            select(ScheduledDebtCharge)
+            .where(ScheduledDebtCharge.user_id == current_user.id)
+            .order_by(ScheduledDebtCharge.id.asc())
+        )
+    )
     active_payable = [
         d for d in debts if d.is_active and quantize_money(Decimal(str(d.balance))) > ZERO
     ]
@@ -143,6 +167,8 @@ def upsert_active_payoff_plan(
                 goal_date=payload.goal_date,
                 lump_sum_payment=payload.lump_sum_payment,
                 start_date=plan_start,
+                scheduled_charges=scheduled_charges,
+                include_estimated_charges=payload.include_estimated_charges,
             )
         except ValueError as exc:
             raise HTTPException(
@@ -160,6 +186,8 @@ def upsert_active_payoff_plan(
             extra_monthly_payment=extra_monthly,
             lump_sum_payment=payload.lump_sum_payment,
             start_date=plan_start,
+            scheduled_charges=scheduled_charges,
+            include_estimated_charges=payload.include_estimated_charges,
         )
 
     monthly_schedule = build_plan_monthly_schedule(sim)
@@ -290,11 +318,19 @@ def get_cashflow_forecast(
             .order_by(DebtAccount.id.asc())
         )
     )
+    scheduled_charges = list(
+        db.scalars(
+            select(ScheduledDebtCharge)
+            .where(ScheduledDebtCharge.user_id == current_user.id)
+            .order_by(ScheduledDebtCharge.id.asc())
+        )
+    )
 
     return compute_cashflow_forecast(
         assets,
         cashflows,
         debts,
+        scheduled_debt_charges=scheduled_charges,
         days=days,
         start_date=start_date,
         low_balance_threshold=low_balance_threshold,
@@ -330,4 +366,16 @@ def get_dashboard_summary(
             .order_by(ScheduledCashflow.id.asc())
         )
     )
-    return compute_dashboard_summary(assets, debts, cashflows)
+    scheduled_charges = list(
+        db.scalars(
+            select(ScheduledDebtCharge)
+            .where(ScheduledDebtCharge.user_id == current_user.id)
+            .order_by(ScheduledDebtCharge.id.asc())
+        )
+    )
+    return compute_dashboard_summary(
+        assets,
+        debts,
+        cashflows,
+        scheduled_debt_charges=scheduled_charges,
+    )
