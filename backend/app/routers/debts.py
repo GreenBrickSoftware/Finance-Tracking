@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_user
 from app.database import get_db
-from app.models import DebtAccount, DebtPayment, ScheduledCashflow, User, utcnow
+from app.models import AssetAccount, DebtAccount, DebtPayment, ScheduledCashflow, User, utcnow
 from app.schemas.common import CashflowType, DebtCategory, DebtEntryType, MessageResponse
 from app.schemas.debt import (
     DebtAccountCreate,
@@ -19,7 +19,13 @@ from app.schemas.debt import (
 from app.services.debt_service import (
     apply_debt_payment,
     delete_debt_payment,
+    to_money,
     update_debt_payment,
+)
+from app.services.ledger_service import (
+    create_ledger_entry_for_manual_debt_payment,
+    rollback_and_delete_linked_ledger_entries_for_payment,
+    sync_linked_ledger_entries_on_payment_update,
 )
 
 router = APIRouter(tags=["debts"])
@@ -48,6 +54,21 @@ def _get_owned_debt_or_404(db: Session, debt_id: int, user_id: int) -> DebtAccou
             detail="Debt account not found",
         )
     return debt
+
+
+def _get_owned_asset_or_404(db: Session, asset_id: int, user_id: int) -> AssetAccount:
+    asset = db.scalar(
+        select(AssetAccount).where(
+            AssetAccount.id == asset_id,
+            AssetAccount.user_id == user_id,
+        )
+    )
+    if asset is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Source bank account not found",
+        )
+    return asset
 
 
 def _get_owned_payment_or_404(db: Session, payment_id: int, user_id: int) -> DebtPayment:
@@ -264,6 +285,11 @@ def log_debt_payment(
 ) -> DebtPaymentResponse:
     """Atomically apply a payment, interest charge, fee, or adjustment to a debt account."""
     debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
+    source_asset = (
+        _get_owned_asset_or_404(db, payload.source_asset_id, current_user.id)
+        if payload.source_asset_id is not None
+        else None
+    )
     try:
         payment = apply_debt_payment(
             db,
@@ -276,7 +302,17 @@ def log_debt_payment(
             principal_amount=payload.principal_amount,
             interest_amount=payload.interest_amount,
             escrow_amount=payload.escrow_amount,
+            source_asset_id=source_asset.id if source_asset is not None else None,
         )
+        if source_asset is not None:
+            db.flush()
+            create_ledger_entry_for_manual_debt_payment(
+                db,
+                user_id=current_user.id,
+                debt=debt,
+                payment=payment,
+                source_asset=source_asset,
+            )
         db.commit()
         db.refresh(payment)
     except ValueError as exc:
@@ -340,6 +376,7 @@ def edit_payment(
                 detail=f"Field '{non_null_field}' cannot be null",
             )
 
+    old_amount = to_money(payment.amount)
     try:
         update_debt_payment(
             db,
@@ -356,6 +393,14 @@ def edit_payment(
             new_payment_date=updates.get("payment_date"),
             update_note="note" in updates,
             new_note=updates.get("note"),
+        )
+        sync_linked_ledger_entries_on_payment_update(
+            db,
+            user_id=current_user.id,
+            debt=debt,
+            payment=payment,
+            old_amount=old_amount,
+            note_updated="note" in updates,
         )
         db.commit()
         db.refresh(payment)
@@ -377,10 +422,15 @@ def remove_payment(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> MessageResponse:
-    """Atomically delete a debt payment and restore its amount to the parent debt account balance."""
+    """Atomically delete a debt payment and restore its amount to the parent debt and any linked bank account."""
     payment = _get_owned_payment_or_404(db, payment_id, current_user.id)
     debt = _get_owned_debt_or_404(db, payment.debt_account_id, current_user.id)
     try:
+        rollback_and_delete_linked_ledger_entries_for_payment(
+            db,
+            user_id=current_user.id,
+            payment_id=payment.id,
+        )
         delete_debt_payment(db, debt, payment)
         db.commit()
     except Exception:

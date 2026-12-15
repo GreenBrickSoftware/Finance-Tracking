@@ -1,8 +1,13 @@
-import { useState, type FormEvent } from "react";
-import { Calculator, ChevronDown, ChevronRight, DollarSign, X } from "lucide-react";
+import { useMemo, useState, type FormEvent } from "react";
+import { ArrowRight, Calculator, ChevronDown, ChevronRight, DollarSign, Landmark, X } from "lucide-react";
 import { ApiError, api } from "../api/client";
-import type { DebtAccountResponse, DebtPaymentResponse } from "../types/api";
+import type {
+  AssetAccountResponse,
+  DebtAccountResponse,
+  DebtPaymentResponse,
+} from "../types/api";
 import {
+  ASSET_TYPE_LABELS,
   estimatePrincipalInterestSplit,
   formatAccountLabel,
   formatCurrency,
@@ -12,18 +17,54 @@ import {
 
 interface LogPaymentModalProps {
   debt: DebtAccountResponse;
+  assets?: AssetAccountResponse[];
+  defaultSourceAssetId?: number | null;
   onClose: () => void;
   onSuccess: (payment: DebtPaymentResponse) => void;
 }
 
-export function LogPaymentModal({ debt, onClose, onSuccess }: LogPaymentModalProps) {
+export function LogPaymentModal({
+  debt,
+  assets = [],
+  defaultSourceAssetId = null,
+  onClose,
+  onSuccess,
+}: LogPaymentModalProps) {
   const isMortgage = debt.category === "mortgage";
   const defaultAmount = debt.min_payment > 0 ? Math.min(debt.min_payment, debt.balance) : debt.balance;
+
+  const { bankAccounts, otherSelectableAccounts, selectableAssets } = useMemo(() => {
+    const checking = assets.filter((a) => a.account_type === "checking");
+    const savings = assets.filter((a) => a.account_type === "savings");
+    const bank = [...checking, ...savings];
+    const other = assets.filter(
+      (a) =>
+        a.account_type === "investment" ||
+        (a.account_type === "property" && defaultSourceAssetId != null && a.id === defaultSourceAssetId)
+    );
+    return {
+      bankAccounts: bank,
+      otherSelectableAccounts: other,
+      selectableAssets: [...bank, ...other],
+    };
+  }, [assets, defaultSourceAssetId]);
+
+  const initialSourceAssetId = useMemo(() => {
+    if (
+      defaultSourceAssetId != null &&
+      selectableAssets.some((a) => a.id === defaultSourceAssetId)
+    ) {
+      return String(defaultSourceAssetId);
+    }
+    return "";
+  }, [defaultSourceAssetId, selectableAssets]);
+
   const [amount, setAmount] = useState<string>(defaultAmount > 0 ? defaultAmount.toFixed(2) : "");
   const [breakdownOpen, setBreakdownOpen] = useState<boolean>(isMortgage);
   const [principalAmount, setPrincipalAmount] = useState<string>("");
   const [interestAmount, setInterestAmount] = useState<string>("");
   const [escrowAmount, setEscrowAmount] = useState<string>("");
+  const [sourceAssetId, setSourceAssetId] = useState<string>(initialSourceAssetId);
   const [paymentDate, setPaymentDate] = useState<string>(toIsoDate());
   const [note, setNote] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
@@ -68,6 +109,19 @@ export function LogPaymentModal({ debt, onClose, onSuccess }: LogPaymentModalPro
         ? parsedAmount
         : 0;
   const projectedBalance = Math.max(0, debt.balance - validPrincipalReduction);
+
+  const validCashPayment = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 0;
+  const selectedSourceAssetIdNum = sourceAssetId ? Number.parseInt(sourceAssetId, 10) : null;
+  const selectedSourceAsset =
+    selectedSourceAssetIdNum != null && Number.isInteger(selectedSourceAssetIdNum)
+      ? selectableAssets.find((a) => a.id === selectedSourceAssetIdNum) ?? null
+      : null;
+  const projectedBankBalance =
+    selectedSourceAsset != null ? selectedSourceAsset.balance - validCashPayment : null;
+  const isPreselectedFromSchedule =
+    defaultSourceAssetId != null &&
+    selectedSourceAsset != null &&
+    selectedSourceAsset.id === defaultSourceAssetId;
 
   const canEstimateFromApr = debt.balance > 0 && debt.apr >= 0;
 
@@ -188,6 +242,7 @@ export function LogPaymentModal({ debt, onClose, onSuccess }: LogPaymentModalPro
             : {}),
         payment_date: paymentDate,
         note: note.trim() ? note.trim() : null,
+        source_asset_id: selectedSourceAsset ? selectedSourceAsset.id : null,
       });
       onSuccess(payment);
     } catch (err) {
@@ -529,6 +584,92 @@ export function LogPaymentModal({ debt, onClose, onSuccess }: LogPaymentModalPro
               </div>
             </>
           )}
+
+          <div>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label
+                htmlFor="payment-source-asset"
+                className="block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+              >
+                Payment Source (Bank Account)
+              </label>
+              {isPreselectedFromSchedule && (
+                <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  From linked schedule
+                </span>
+              )}
+            </div>
+            <select
+              id="payment-source-asset"
+              value={sourceAssetId}
+              onChange={(e) => setSourceAssetId(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+            >
+              <option value="">None (do not deduct from a bank account)</option>
+              {bankAccounts.length > 0 && otherSelectableAccounts.length > 0 ? (
+                <>
+                  <optgroup label="Bank Accounts">
+                    {bankAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {formatAccountLabel(acc)} ({ASSET_TYPE_LABELS[acc.account_type]} ·{" "}
+                        {formatCurrency(acc.balance)})
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Other Accounts">
+                    {otherSelectableAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {formatAccountLabel(acc)} ({ASSET_TYPE_LABELS[acc.account_type]} ·{" "}
+                        {formatCurrency(acc.balance)})
+                      </option>
+                    ))}
+                  </optgroup>
+                </>
+              ) : (
+                selectableAssets.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {formatAccountLabel(acc)} ({ASSET_TYPE_LABELS[acc.account_type]} ·{" "}
+                    {formatCurrency(acc.balance)})
+                  </option>
+                ))
+              )}
+            </select>
+
+            {selectedSourceAsset && projectedBankBalance !== null ? (
+              <div className="mt-2 rounded-xl border border-sky-500/25 bg-sky-50/70 px-3 py-2 text-xs dark:border-sky-500/30 dark:bg-sky-950/30">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-sky-900 dark:text-sky-200">
+                    <Landmark className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                    {formatAccountLabel(selectedSourceAsset)}
+                  </span>
+                  <span className="inline-flex items-center gap-1 tabular-nums">
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {formatCurrency(selectedSourceAsset.balance)}
+                    </span>
+                    <ArrowRight className="h-3 w-3 text-slate-400" />
+                    <span
+                      className={`font-semibold ${
+                        projectedBankBalance < 0
+                          ? "text-rose-600 dark:text-rose-400"
+                          : "text-slate-900 dark:text-white"
+                      }`}
+                    >
+                      {formatCurrency(projectedBankBalance)}
+                    </span>
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
+                  Debits this account by the full payment and records a one-time entry in its Bank
+                  Register.
+                </p>
+              </div>
+            ) : selectableAssets.length === 0 ? (
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                No bank accounts available yet. Add a checking or savings account on the Banking
+                page to deduct payments automatically.
+              </p>
+            ) : null}
+          </div>
 
           <div>
             <label

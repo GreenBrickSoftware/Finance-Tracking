@@ -255,7 +255,9 @@ def export_user_data(
                 "frequency": "",
                 "date": payment.payment_date.isoformat(),
                 "end_date": "",
-                "asset_account_id": "",
+                "asset_account_id": (
+                    payment.source_asset_id if payment.source_asset_id is not None else ""
+                ),
                 "to_asset_account_id": "",
                 "debt_account_id": payment.debt_account_id,
                 "scheduled_id": "",

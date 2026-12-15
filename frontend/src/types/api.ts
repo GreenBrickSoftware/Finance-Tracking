@@ -129,6 +129,7 @@ export interface DebtPaymentCreate {
   escrow_amount?: number | null;
   payment_date: string;
   note?: string | null;
+  source_asset_id?: number | null;
 }
 
 export interface DebtPaymentUpdate {
@@ -145,6 +146,7 @@ export interface DebtPaymentResponse {
   id: number;
   debt_account_id: number;
   user_id: number;
+  source_asset_id: number | null;
   entry_type: DebtEntryType;
   amount: number;
   principal_amount: number | null;

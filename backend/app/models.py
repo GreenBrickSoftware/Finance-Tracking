@@ -170,6 +170,10 @@ class DebtPayment(Base):
             "entry_type = 'payment' OR (principal_amount IS NULL AND interest_amount IS NULL AND escrow_amount IS NULL)",
             name="ck_debt_payments_breakdown_payment_only",
         ),
+        CheckConstraint(
+            "entry_type = 'payment' OR source_asset_id IS NULL",
+            name="ck_debt_payments_source_asset_payment_only",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -178,6 +182,9 @@ class DebtPayment(Base):
     )
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    source_asset_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("asset_accounts.id", ondelete="SET NULL"), nullable=True, index=True
     )
     entry_type: Mapped[str] = mapped_column(
         String(32),
@@ -198,6 +205,9 @@ class DebtPayment(Base):
 
     debt_account: Mapped["DebtAccount"] = relationship(back_populates="payments")
     user: Mapped["User"] = relationship(back_populates="debt_payments")
+    source_asset: Mapped["AssetAccount | None"] = relationship(
+        foreign_keys=[source_asset_id],
+    )
 
 
 class AssetAccount(Base):

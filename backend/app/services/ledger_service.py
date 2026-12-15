@@ -29,6 +29,151 @@ def _format_debt_payment_note(
     return f"{prefix}: {title}"
 
 
+def format_manual_debt_payment_ledger_title(
+    debt_name: str,
+    note: str | None = None,
+) -> str:
+    """Build a clear, length-safe bank register title for a manual debt payment."""
+    base = f"Debt Payment: {debt_name.strip()}"
+    cleaned_note = note.strip() if note and note.strip() else ""
+    combined = f"{base} — {cleaned_note}" if cleaned_note else base
+    return combined[:150]
+
+
+def find_linked_ledger_entries_for_payment(
+    db: Session,
+    payment_id: int,
+    user_id: int,
+) -> list[CashflowLedger]:
+    """Return active (non-reversed, non-reversal) ledger rows linked to `payment_id`."""
+    stmt = (
+        select(CashflowLedger)
+        .where(
+            CashflowLedger.user_id == user_id,
+            CashflowLedger.linked_payment_id == payment_id,
+            CashflowLedger.is_reversed.is_(False),
+            CashflowLedger.reversed_entry_id.is_(None),
+        )
+        .order_by(CashflowLedger.id.asc())
+    )
+    return list(db.scalars(stmt))
+
+
+def create_ledger_entry_for_manual_debt_payment(
+    db: Session,
+    *,
+    user_id: int,
+    debt: DebtAccount,
+    payment: DebtPayment,
+    source_asset: AssetAccount,
+) -> CashflowLedger:
+    """Debit `source_asset` and stage a non-recurring bank register entry for a manual debt payment."""
+    ledger_title = format_manual_debt_payment_ledger_title(debt.name, payment.note)
+    amt = to_money(payment.amount)
+    apply_ledger_effect(
+        db,
+        user_id=user_id,
+        flow_type=CashflowType.debit.value,
+        amount=amt,
+        posted_date=payment.payment_date,
+        title=ledger_title,
+        source_asset=source_asset,
+        linked_debt=None,
+    )
+    entry = CashflowLedger(
+        user_id=user_id,
+        asset_account_id=source_asset.id,
+        to_asset_account_id=None,
+        linked_debt_id=debt.id,
+        linked_payment_id=payment.id,
+        scheduled_id=None,
+        title=ledger_title,
+        flow_type=CashflowType.debit.value,
+        amount=amt,
+        posted_date=payment.payment_date,
+        is_recurring=False,
+        is_reversed=False,
+        reversed_entry_id=None,
+    )
+    db.add(entry)
+    return entry
+
+
+def sync_linked_ledger_entries_on_payment_update(
+    db: Session,
+    *,
+    user_id: int,
+    debt: DebtAccount,
+    payment: DebtPayment,
+    old_amount: Decimal,
+    note_updated: bool = False,
+) -> None:
+    """Reconcile any active bank register entry linked to an edited DebtPayment."""
+    linked_entries = find_linked_ledger_entries_for_payment(db, payment.id, user_id)
+    if not linked_entries:
+        return
+
+    if payment.entry_type != DebtEntryType.payment.value:
+        for entry in linked_entries:
+            rollback_ledger_effect(
+                db,
+                entry,
+                user_id,
+                rollback_debt_payment=False,
+            )
+            db.delete(entry)
+        payment.source_asset_id = None
+        db.add(payment)
+        return
+
+    new_amount = to_money(payment.amount)
+    delta = quantize_money(new_amount - to_money(old_amount))
+    for entry in linked_entries:
+        if delta != Decimal("0.00"):
+            src_asset = db.scalar(
+                select(AssetAccount).where(
+                    AssetAccount.id == entry.asset_account_id,
+                    AssetAccount.user_id == user_id,
+                )
+            )
+            if src_asset is not None:
+                src_balance = to_money(src_asset.balance)
+                if entry.flow_type == CashflowType.deposit.value:
+                    src_asset.balance = quantize_money(src_balance + delta)
+                else:
+                    src_asset.balance = quantize_money(src_balance - delta)
+                src_asset.updated_at = utcnow()
+                db.add(src_asset)
+
+        entry.amount = new_amount
+        entry.posted_date = payment.payment_date
+        if (
+            note_updated
+            and entry.scheduled_id is None
+            and entry.title.startswith("Debt Payment: ")
+        ):
+            entry.title = format_manual_debt_payment_ledger_title(debt.name, payment.note)
+        db.add(entry)
+
+
+def rollback_and_delete_linked_ledger_entries_for_payment(
+    db: Session,
+    *,
+    user_id: int,
+    payment_id: int,
+) -> None:
+    """Reverse bank balance effects and delete any active ledger entry linked to `payment_id`."""
+    linked_entries = find_linked_ledger_entries_for_payment(db, payment_id, user_id)
+    for entry in linked_entries:
+        rollback_ledger_effect(
+            db,
+            entry,
+            user_id,
+            rollback_debt_payment=False,
+        )
+        db.delete(entry)
+
+
 def find_linked_debt_payment(
     db: Session,
     entry: CashflowLedger,
@@ -128,6 +273,7 @@ def apply_ledger_effect(
             principal_amount=principal_amount,
             interest_amount=interest_amount,
             escrow_amount=escrow_amount,
+            source_asset_id=source_asset.id,
         )
         db.flush()
 
@@ -267,6 +413,8 @@ def update_ledger_entry_atomically(
                 new_flow_type, new_source_asset.name, new_title
             ),
         )
+        existing_payment.source_asset_id = new_source_asset.id
+        db.add(existing_payment)
         entry.linked_payment_id = existing_payment.id
     else:
         new_payment = apply_ledger_effect(
