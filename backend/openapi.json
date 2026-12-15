@@ -4475,6 +4475,18 @@
             "title": "Has Scheduled Payment",
             "default": false
           },
+          "last_transaction_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Transaction Date"
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time",

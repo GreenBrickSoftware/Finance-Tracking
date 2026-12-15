@@ -1302,3 +1302,200 @@ def test_zero_balance_never_auto_deactivates_debt_accounts(client: TestClient) -
     assert react.json()["is_active"] is True
     assert react.json()["balance"] == 0.00
     assert len(client.get("/api/debts?include_inactive=false").json()) == 4
+
+
+def test_debt_last_transaction_date_lifecycle_bulk_and_isolation(client: TestClient) -> None:
+    """FT-30: last_transaction_date aggregates max payment_date across all debt transaction types."""
+    _register_and_login(client, "last_tx_alice", "last_tx_alice@example.com")
+
+    checking = client.post(
+        "/api/assets",
+        json={"name": "Checking", "account_type": "checking", "balance": 5000.00},
+    ).json()
+
+    card_a = client.post(
+        "/api/debts",
+        json={
+            "name": "Card A",
+            "category": "credit_card",
+            "balance": 1500.00,
+            "apr": 21.99,
+            "min_payment": 45.00,
+            "due_day": 15,
+        },
+    ).json()
+    card_b = client.post(
+        "/api/debts",
+        json={
+            "name": "Card B",
+            "category": "personal_loan",
+            "balance": 800.00,
+            "apr": 11.50,
+            "min_payment": 50.00,
+            "due_day": 20,
+        },
+    ).json()
+    card_a_id = card_a["id"]
+    card_b_id = card_b["id"]
+
+    # 1. Newly created debts with no transactions return last_transaction_date == None
+    assert card_a["last_transaction_date"] is None
+    assert card_b["last_transaction_date"] is None
+    assert client.get(f"/api/debts/{card_a_id}").json()["last_transaction_date"] is None
+    assert (
+        client.patch(f"/api/debts/{card_a_id}", json={"notes": "No tx yet"}).json()[
+            "last_transaction_date"
+        ]
+        is None
+    )
+    by_id = {d["id"]: d for d in client.get("/api/debts").json()}
+    assert by_id[card_a_id]["last_transaction_date"] is None
+    assert by_id[card_b_id]["last_transaction_date"] is None
+
+    # 2. Recording a payment sets last_transaction_date
+    p1 = client.post(
+        f"/api/debts/{card_a_id}/payments",
+        json={
+            "entry_type": "payment",
+            "amount": 100.00,
+            "payment_date": "2026-10-10",
+            "note": "October payment",
+        },
+    )
+    assert p1.status_code == 201
+    p1_id = p1.json()["id"]
+    assert client.get(f"/api/debts/{card_a_id}").json()["last_transaction_date"] == "2026-10-10"
+
+    # 3. Recording an interest_charge with a newer date advances last_transaction_date
+    c_int = client.post(
+        f"/api/debts/{card_a_id}/payments",
+        json={
+            "entry_type": "interest_charge",
+            "amount": 22.50,
+            "payment_date": "2026-10-25",
+            "note": "Monthly interest",
+        },
+    )
+    assert c_int.status_code == 201
+    c_int_id = c_int.json()["id"]
+    assert client.get(f"/api/debts/{card_a_id}").json()["last_transaction_date"] == "2026-10-25"
+
+    # 4. Adding an older backdated fee keeps last_transaction_date at the max date (2026-10-25)
+    c_fee = client.post(
+        f"/api/debts/{card_a_id}/payments",
+        json={
+            "entry_type": "fee",
+            "amount": 15.00,
+            "payment_date": "2026-10-05",
+            "note": "Backdated fee",
+        },
+    )
+    assert c_fee.status_code == 201
+    c_fee_id = c_fee.json()["id"]
+    assert client.get(f"/api/debts/{card_a_id}").json()["last_transaction_date"] == "2026-10-25"
+
+    # 5. Recording a reconciliation adjustment with an even newer date advances last_transaction_date
+    adj = client.post(
+        f"/api/debts/{card_a_id}/payments",
+        json={
+            "entry_type": "adjustment",
+            "amount": -12.50,
+            "payment_date": "2026-11-03",
+            "note": "Statement balance reconciliation",
+        },
+    )
+    assert adj.status_code == 201
+    adj_id = adj.json()["id"]
+
+    # Bulk GET /api/debts and single-debt GET / PATCH / PUT all agree (while Card B stays None)
+    by_id = {d["id"]: d for d in client.get("/api/debts").json()}
+    assert by_id[card_a_id]["last_transaction_date"] == "2026-11-03"
+    assert by_id[card_b_id]["last_transaction_date"] is None
+    assert client.get(f"/api/debts/{card_a_id}").json()["last_transaction_date"] == "2026-11-03"
+    assert (
+        client.patch(f"/api/debts/{card_a_id}", json={"notes": "Reconciled"}).json()[
+            "last_transaction_date"
+        ]
+        == "2026-11-03"
+    )
+    assert (
+        client.put(f"/api/debts/{card_a_id}", json={"notes": "Reconciled via PUT"}).json()[
+            "last_transaction_date"
+        ]
+        == "2026-11-03"
+    )
+
+    # 6. Editing the newest transaction's date updates last_transaction_date accurately
+    assert (
+        client.patch(f"/api/payments/{adj_id}", json={"payment_date": "2026-10-20"}).status_code
+        == 200
+    )
+    assert client.get(f"/api/debts/{card_a_id}").json()["last_transaction_date"] == "2026-10-25"
+
+    # 7. Deleting the newest transaction reverts last_transaction_date step-by-step down to None
+    assert client.delete(f"/api/payments/{c_int_id}").status_code == 200
+    assert client.get(f"/api/debts/{card_a_id}").json()["last_transaction_date"] == "2026-10-20"
+
+    assert client.delete(f"/api/payments/{adj_id}").status_code == 200
+    assert client.get(f"/api/debts/{card_a_id}").json()["last_transaction_date"] == "2026-10-10"
+
+    assert client.delete(f"/api/payments/{p1_id}").status_code == 200
+    assert client.get(f"/api/debts/{card_a_id}").json()["last_transaction_date"] == "2026-10-05"
+
+    assert client.delete(f"/api/payments/{c_fee_id}").status_code == 200
+    assert client.get(f"/api/debts/{card_a_id}").json()["last_transaction_date"] is None
+    by_id = {d["id"]: d for d in client.get("/api/debts").json()}
+    assert by_id[card_a_id]["last_transaction_date"] is None
+
+    # 8. Executing a linked scheduled payment updates last_transaction_date; reversing reverts it
+    sched = client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "linked_debt_id": card_b_id,
+            "title": "Loan Autopay",
+            "flow_type": "transfer",
+            "amount": 100.00,
+            "frequency": "monthly",
+            "next_date": "2026-11-15",
+        },
+    ).json()
+    exec_resp = client.post(
+        f"/api/cashflows/{sched['id']}/execute",
+        json={"posted_date": "2026-11-15"},
+    )
+    assert exec_resp.status_code == 200
+    exec_body = exec_resp.json()
+    assert exec_body["debt_account"]["last_transaction_date"] == "2026-11-15"
+    assert client.get(f"/api/debts/{card_b_id}").json()["last_transaction_date"] == "2026-11-15"
+
+    rev_resp = client.post(
+        f"/api/cashflows/ledger/{exec_body['ledger_entry']['id']}/reverse",
+        json={"posted_date": "2026-11-16"},
+    )
+    assert rev_resp.status_code == 200
+    assert rev_resp.json()["debt_account"]["last_transaction_date"] is None
+    assert client.get(f"/api/debts/{card_b_id}").json()["last_transaction_date"] is None
+
+    # 9. Tenant isolation: a second user's debt transactions do not leak across users
+    client.post(
+        f"/api/debts/{card_b_id}/payments",
+        json={"entry_type": "payment", "amount": 50.00, "payment_date": "2026-12-01"},
+    )
+    assert client.get(f"/api/debts/{card_b_id}").json()["last_transaction_date"] == "2026-12-01"
+
+    client.post("/api/auth/logout")
+    _register_and_login(client, "last_tx_bob", "last_tx_bob@example.com")
+    bob_debt = client.post(
+        "/api/debts",
+        json={
+            "name": "Bob Card",
+            "category": "credit_card",
+            "balance": 300.00,
+            "apr": 19.00,
+            "min_payment": 25.00,
+            "due_day": 10,
+        },
+    ).json()
+    assert bob_debt["last_transaction_date"] is None
+    assert client.get("/api/debts").json()[0]["last_transaction_date"] is None

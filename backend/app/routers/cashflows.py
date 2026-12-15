@@ -33,7 +33,7 @@ from app.schemas.debt import (
     DebtPaymentResponse,
     normalize_payment_breakdown,
 )
-from app.services.debt_service import to_money
+from app.services.debt_service import get_last_transaction_dates_by_debt, to_money
 from app.services.forecast_engine import advance_scheduled_cashflow_in_place
 from app.services.ledger_service import (
     apply_ledger_effect,
@@ -422,6 +422,14 @@ def reverse_ledger_entry(
         db.rollback()
         raise
 
+    affected_debt_last_tx = (
+        get_last_transaction_dates_by_debt(db, current_user.id, [affected_debt.id]).get(
+            affected_debt.id
+        )
+        if affected_debt is not None
+        else None
+    )
+
     return CashflowLedgerReverseResponse(
         original_entry=CashflowLedgerResponse.model_validate(entry),
         reversal_entry=CashflowLedgerResponse.model_validate(reversal_entry),
@@ -430,7 +438,11 @@ def reverse_ledger_entry(
             AssetAccountResponse.model_validate(dest_asset) if dest_asset else None
         ),
         debt_account=(
-            DebtAccountResponse.model_validate(affected_debt) if affected_debt else None
+            DebtAccountResponse.model_validate(affected_debt).model_copy(
+                update={"last_transaction_date": affected_debt_last_tx}
+            )
+            if affected_debt
+            else None
         ),
     )
 
@@ -804,6 +816,14 @@ def execute_scheduled_cashflow(
         db.rollback()
         raise
 
+    linked_debt_last_tx = (
+        get_last_transaction_dates_by_debt(db, current_user.id, [linked_debt.id]).get(
+            linked_debt.id
+        )
+        if linked_debt is not None
+        else None
+    )
+
     return CashflowExecuteResponse(
         ledger_entry=CashflowLedgerResponse.model_validate(ledger_entry),
         scheduled_cashflow=ScheduledCashflowResponse.model_validate(cashflow),
@@ -812,5 +832,11 @@ def execute_scheduled_cashflow(
             AssetAccountResponse.model_validate(dest_asset) if dest_asset else None
         ),
         debt_payment=DebtPaymentResponse.model_validate(debt_payment) if debt_payment else None,
-        debt_account=DebtAccountResponse.model_validate(linked_debt) if linked_debt else None,
+        debt_account=(
+            DebtAccountResponse.model_validate(linked_debt).model_copy(
+                update={"last_transaction_date": linked_debt_last_tx}
+            )
+            if linked_debt
+            else None
+        ),
     )

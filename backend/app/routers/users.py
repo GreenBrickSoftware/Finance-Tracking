@@ -1,5 +1,5 @@
 import csv
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import io
 from typing import Literal
 
@@ -161,11 +161,22 @@ def export_user_data(
     )
 
     if format == "json":
+        last_tx_by_debt: dict[int, date] = {}
+        for p in debt_payments:
+            prev_date = last_tx_by_debt.get(p.debt_account_id)
+            if prev_date is None or p.payment_date > prev_date:
+                last_tx_by_debt[p.debt_account_id] = p.payment_date
+
         export_payload = UserDataExport(
             schema_version=BACKUP_SCHEMA_VERSION,
             exported_at=datetime.now(timezone.utc),
             user=UserResponse.model_validate(current_user),
-            debt_accounts=[DebtAccountResponse.model_validate(d) for d in debt_accounts],
+            debt_accounts=[
+                DebtAccountResponse.model_validate(d).model_copy(
+                    update={"last_transaction_date": last_tx_by_debt.get(d.id)}
+                )
+                for d in debt_accounts
+            ],
             debt_payments=[DebtPaymentResponse.model_validate(p) for p in debt_payments],
             asset_accounts=[AssetAccountResponse.model_validate(a) for a in asset_accounts],
             scheduled_cashflows=[

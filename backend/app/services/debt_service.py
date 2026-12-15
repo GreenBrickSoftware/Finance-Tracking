@@ -1,6 +1,8 @@
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import DebtAccount, DebtPayment, utcnow
@@ -238,6 +240,37 @@ def update_debt_payment(
 
     db.add(payment)
     return payment
+
+
+def get_last_transaction_dates_by_debt(
+    db: Session,
+    user_id: int,
+    debt_ids: Sequence[int],
+) -> dict[int, date]:
+    """Return ``{debt_account_id: max(payment_date)}`` across all DebtPayment entries.
+
+    Aggregates every debt transaction type (``payment``, ``interest_charge``, ``fee``,
+    and ``adjustment``) in a single grouped query without N+1 queries. Debts with no
+    recorded entries are omitted from the returned mapping.
+    """
+    if not debt_ids:
+        return {}
+    rows = db.execute(
+        select(
+            DebtPayment.debt_account_id,
+            func.max(DebtPayment.payment_date),
+        )
+        .where(
+            DebtPayment.user_id == user_id,
+            DebtPayment.debt_account_id.in_(debt_ids),
+        )
+        .group_by(DebtPayment.debt_account_id)
+    ).all()
+    return {
+        debt_id: last_date
+        for debt_id, last_date in rows
+        if debt_id is not None and last_date is not None
+    }
 
 
 def delete_debt_payment(
