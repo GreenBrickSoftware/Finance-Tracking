@@ -261,7 +261,10 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
 
   const computedStats = useMemo(() => {
     const totalBalance = activeDebts.reduce((s, d) => s + d.balance, 0);
-    const totalMinPayment = activeDebts.reduce((s, d) => s + d.min_payment, 0);
+    const totalMinPayment = activeDebts.reduce(
+      (s, d) => s + (d.balance > 0 ? d.min_payment : 0),
+      0
+    );
     const weightedApr =
       totalBalance > 0
         ? activeDebts.reduce((s, d) => s + d.balance * d.apr, 0) / totalBalance
@@ -1038,6 +1041,13 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                           type="button"
                           disabled={!debt.is_active || debt.balance <= 0}
                           onClick={() => setLogPaymentDebt(debt)}
+                          title={
+                            !debt.is_active
+                              ? "Reactivate account to log payments"
+                              : debt.balance <= 0
+                                ? "Balance is already $0.00"
+                                : "Log payment"
+                          }
                           className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
                         >
                           <DollarSign className="h-3.5 w-3.5" />
@@ -1270,7 +1280,13 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                 disabled={!debt.is_active || debt.balance <= 0}
                                 onClick={() => setLogPaymentDebt(debt)}
                                 aria-label={`Pay ${formatAccountLabel(debt)}`}
-                                title="Log payment"
+                                title={
+                                  !debt.is_active
+                                    ? "Reactivate account to log payments"
+                                    : debt.balance <= 0
+                                      ? "Balance is already $0.00"
+                                      : "Log payment"
+                                }
                                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
                               >
                                 <DollarSign className="h-3 w-3" />

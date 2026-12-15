@@ -157,7 +157,7 @@ def test_atomic_payment_logging_edit_delete_flooring_and_deactivation(client: Te
     assert client.put(f"/api/payments/{p1_id}", json={"amount": None}).status_code == 422
     assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 600.00
 
-    # Overpayment floors balance at 0.00 and auto-deactivates debt
+    # Overpayment floors balance at 0.00 and keeps debt active (deactivation is strictly manual)
     p2 = client.post(
         f"/api/debts/{debt_id}/payments",
         json={"amount": 750.00, "payment_date": "2026-11-15", "note": "Payoff"},
@@ -166,17 +166,17 @@ def test_atomic_payment_logging_edit_delete_flooring_and_deactivation(client: Te
     p2_id = p2.json()["id"]
     debt_after_payoff = client.get(f"/api/debts/{debt_id}").json()
     assert debt_after_payoff["balance"] == 0.00
-    assert debt_after_payoff["is_active"] is False
+    assert debt_after_payoff["is_active"] is True
 
-    # Edit p2 downward: 750.00 -> 500.00 (delta -250.00 -> balance restored to 250.00, reactivated!)
+    # Edit p2 downward: 750.00 -> 500.00 (delta -250.00 -> balance restored to 250.00, stays active)
     p2_edit = client.put(f"/api/payments/{p2_id}", json={"amount": 500.00, "note": None})
     assert p2_edit.status_code == 200
     assert p2_edit.json()["note"] is None
-    debt_reactivated = client.get(f"/api/debts/{debt_id}").json()
-    assert debt_reactivated["balance"] == 250.00
-    assert debt_reactivated["is_active"] is True
+    debt_restored = client.get(f"/api/debts/{debt_id}").json()
+    assert debt_restored["balance"] == 250.00
+    assert debt_restored["is_active"] is True
 
-    # Pay off exact remaining 250.00 -> balance 0.00, is_active=False
+    # Pay off exact remaining 250.00 -> balance 0.00, is_active stays True
     p3 = client.post(
         f"/api/debts/{debt_id}/payments",
         json={"amount": 250.00, "payment_date": "2026-11-20"},
@@ -184,9 +184,9 @@ def test_atomic_payment_logging_edit_delete_flooring_and_deactivation(client: Te
     assert p3.status_code == 201
     p3_id = p3.json()["id"]
     assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 0.00
-    assert client.get(f"/api/debts/{debt_id}").json()["is_active"] is False
+    assert client.get(f"/api/debts/{debt_id}").json()["is_active"] is True
 
-    # Delete p3 -> atomically restores 250.00 and reactivates is_active=True
+    # Delete p3 -> atomically restores 250.00 and keeps is_active=True
     del_p3 = client.delete(f"/api/payments/{p3_id}")
     assert del_p3.status_code == 200
     debt_after_del = client.get(f"/api/debts/{debt_id}").json()
@@ -297,12 +297,12 @@ def test_payment_edit_upward_flooring_note_only_edit_and_debt_delete_cascade(
     assert restored["balance"] == 99.99
     assert restored["is_active"] is True
 
-    # Edit p1 upward past remaining balance (0.01 -> 200.00) -> floors at 0.00 and auto-deactivates
+    # Edit p1 upward past remaining balance (0.01 -> 200.00) -> floors at 0.00 without auto-deactivating
     up_edit = client.patch(f"/api/payments/{p1['id']}", json={"amount": 200.00})
     assert up_edit.status_code == 200
     floored = client.get(f"/api/debts/{debt_id}").json()
     assert floored["balance"] == 0.00
-    assert floored["is_active"] is False
+    assert floored["is_active"] is True
 
     # Deleting the debt cascades and removes its payment history
     assert client.delete(f"/api/debts/{debt_id}").status_code == 200
@@ -655,7 +655,7 @@ def test_mortgage_payment_pie_breakdown_create_edit_delete_and_validation(
     assert split_resp.status_code == 200
     assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 348050.00
 
-    # 9. Payoff via principal deactivates mortgage; deleting restores balance & reactivates
+    # 9. Payoff via principal floors balance at 0.00 without auto-deactivating; deleting restores balance
     payoff_mortgage = client.post(
         "/api/debts",
         json={
@@ -681,7 +681,7 @@ def test_mortgage_payment_pie_breakdown_create_edit_delete_and_validation(
     assert final_pmt.status_code == 201
     after_payoff = client.get(f"/api/debts/{payoff_mortgage['id']}").json()
     assert after_payoff["balance"] == 0.00
-    assert after_payoff["is_active"] is False
+    assert after_payoff["is_active"] is True
 
     assert client.delete(f"/api/payments/{final_pmt.json()['id']}").status_code == 200
     restored = client.get(f"/api/debts/{payoff_mortgage['id']}").json()
@@ -983,7 +983,8 @@ def test_debt_interest_charge_fee_and_adjustment_lifecycle_and_validation(
     assert client.delete(f"/api/payments/{adj_neg.json()['id']}").status_code == 200
     assert client.get(f"/api/debts/{debt_id}").json()["balance"] == 975.50
 
-    # 9. Logging interest_charge on an inactive $0.00 debt reactivates it; deleting deactivates it again
+    # 9. Logging interest_charge on an inactive $0.00 debt reactivates it; deleting returns balance
+    # to $0.00 without auto-deactivating (deactivation is strictly manual)
     paid_off_card = client.post(
         "/api/debts",
         json={
@@ -1013,7 +1014,7 @@ def test_debt_interest_charge_fee_and_adjustment_lifecycle_and_validation(
     assert client.delete(f"/api/payments/{trailing_int.json()['id']}").status_code == 200
     back_to_zero = client.get(f"/api/debts/{paid_off_card['id']}").json()
     assert back_to_zero["balance"] == 0.00
-    assert back_to_zero["is_active"] is False
+    assert back_to_zero["is_active"] is True
 
 
 def test_debt_has_scheduled_payment_flag_lifecycle_and_isolation(client: TestClient) -> None:
@@ -1146,3 +1147,158 @@ def test_debt_has_scheduled_payment_flag_lifecycle_and_isolation(client: TestCli
     ).json()
     assert bob_card["has_scheduled_payment"] is False
     assert client.get("/api/debts").json()[0]["has_scheduled_payment"] is False
+
+
+def test_zero_balance_never_auto_deactivates_debt_accounts(client: TestClient) -> None:
+    """Regression: reaching $0 via manual payment, scheduled execution, or reconciliation keeps is_active=True."""
+    _register_and_login(client, "no_autodeact", "no_autodeact@example.com")
+
+    checking = client.post(
+        "/api/assets",
+        json={"name": "Checking", "account_type": "checking", "balance": 5000.00},
+    ).json()
+
+    # 1. Manual payment bringing balance to $0 keeps is_active == True
+    manual_card = client.post(
+        "/api/debts",
+        json={
+            "name": "Manual Payoff Card",
+            "category": "credit_card",
+            "balance": 350.00,
+            "apr": 19.99,
+            "min_payment": 35.00,
+            "due_day": 15,
+            "credit_limit": 5000.00,
+        },
+    ).json()
+    pmt_res = client.post(
+        f"/api/debts/{manual_card['id']}/payments",
+        json={"amount": 350.00, "payment_date": "2026-12-01", "note": "Paid in full"},
+    )
+    assert pmt_res.status_code == 201
+    manual_after = client.get(f"/api/debts/{manual_card['id']}").json()
+    assert manual_after["balance"] == 0.00
+    assert manual_after["is_active"] is True
+
+    # 2. Scheduled payment execution bringing balance to $0 keeps is_active == True
+    sched_loan = client.post(
+        "/api/debts",
+        json={
+            "name": "Scheduled Payoff Loan",
+            "category": "auto_loan",
+            "balance": 425.00,
+            "apr": 6.25,
+            "min_payment": 200.00,
+            "due_day": 20,
+        },
+    ).json()
+    sched_cf = client.post(
+        "/api/cashflows",
+        json={
+            "asset_account_id": checking["id"],
+            "linked_debt_id": sched_loan["id"],
+            "title": "Final Auto Payment",
+            "flow_type": "transfer",
+            "amount": 425.00,
+            "frequency": "monthly",
+            "next_date": "2026-12-05",
+        },
+    ).json()
+    exec_res = client.post(
+        f"/api/cashflows/{sched_cf['id']}/execute",
+        json={"posted_date": "2026-12-05"},
+    )
+    assert exec_res.status_code == 200
+    exec_body = exec_res.json()
+    assert exec_body["debt_account"]["balance"] == 0.00
+    assert exec_body["debt_account"]["is_active"] is True
+    assert client.get(f"/api/debts/{sched_loan['id']}").json()["is_active"] is True
+
+    # 3. Reconciling balance to $0 via negative adjustment keeps is_active == True
+    reconcile_card = client.post(
+        "/api/debts",
+        json={
+            "name": "Reconciled Card",
+            "category": "credit_card",
+            "balance": 120.00,
+            "apr": 22.00,
+            "min_payment": 25.00,
+            "due_day": 10,
+            "credit_limit": 2000.00,
+        },
+    ).json()
+    adj_res = client.post(
+        f"/api/debts/{reconcile_card['id']}/payments",
+        json={
+            "entry_type": "adjustment",
+            "amount": -120.00,
+            "payment_date": "2026-12-06",
+            "note": "Statement balance reconciliation",
+        },
+    )
+    assert adj_res.status_code == 201
+    reconcile_after = client.get(f"/api/debts/{reconcile_card['id']}").json()
+    assert reconcile_after["balance"] == 0.00
+    assert reconcile_after["is_active"] is True
+
+    # 4. Reconciling/editing balance directly to $0 via PATCH keeps is_active == True
+    patch_card = client.post(
+        "/api/debts",
+        json={
+            "name": "Direct Patch Card",
+            "category": "credit_card",
+            "balance": 75.00,
+            "apr": 18.00,
+            "min_payment": 25.00,
+            "due_day": 12,
+        },
+    ).json()
+    patch_bal = client.patch(f"/api/debts/{patch_card['id']}", json={"balance": 0.00})
+    assert patch_bal.status_code == 200
+    assert patch_bal.json()["balance"] == 0.00
+    assert patch_bal.json()["is_active"] is True
+
+    # All 4 active $0 debts remain visible in the default active-only list
+    active_list = client.get("/api/debts?include_inactive=false").json()
+    assert len(active_list) == 4
+    assert all(d["balance"] == 0.00 and d["is_active"] is True for d in active_list)
+
+    # 5. Downstream analytics/projections handle all-zero active debts cleanly (no div-by-zero)
+    summary = client.get("/api/analytics/debt-summary").json()
+    assert summary["total_debt"] == 0.00
+    assert summary["weighted_avg_apr"] == 0.000
+    assert summary["total_monthly_minimums"] == 0.00
+    assert summary["total_credit_limit"] == 7000.00
+    assert summary["credit_utilization_pct"] == 0.00
+    assert summary["active_debt_count"] == 4
+
+    sim = client.post("/api/analytics/payoff-simulation", json={"extra_monthly_payment": 100.00})
+    assert sim.status_code == 200
+    sim_body = sim.json()
+    assert sim_body["avalanche"]["months_to_debt_free"] == 0
+    assert sim_body["avalanche"]["accounts"] == []
+
+    forecast = client.get("/api/analytics/cashflow-forecast?days=30&start_date=2026-12-01")
+    assert forecast.status_code == 200
+    # Unlinked active $0 debts must not project phantom minimum-payment outflows
+    all_events = [evt for pt in forecast.json()["points"] for evt in pt["events"]]
+    assert not any("min payment due" in evt for evt in all_events)
+
+    dashboard = client.get("/api/analytics/dashboard")
+    assert dashboard.status_code == 200
+    assert dashboard.json()["total_debt"] == 0.00
+    assert dashboard.json()["total_min_monthly_debt_payment"] == 0.00
+    assert dashboard.json()["active_debt_count"] == 4
+
+    # 6. Manual deactivation via PATCH still sets is_active == False (and reactivation still works)
+    deact = client.patch(f"/api/debts/{manual_card['id']}", json={"is_active": False})
+    assert deact.status_code == 200
+    assert deact.json()["is_active"] is False
+    assert deact.json()["balance"] == 0.00
+    assert len(client.get("/api/debts?include_inactive=false").json()) == 3
+
+    react = client.patch(f"/api/debts/{manual_card['id']}", json={"is_active": True})
+    assert react.status_code == 200
+    assert react.json()["is_active"] is True
+    assert react.json()["balance"] == 0.00
+    assert len(client.get("/api/debts?include_inactive=false").json()) == 4

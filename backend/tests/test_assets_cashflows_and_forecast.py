@@ -388,7 +388,7 @@ def test_scheduled_cashflow_crud_execute_now_deactivation_and_linked_debt(
     assert debit_body["scheduled_cashflow"]["is_active"] is False  # one_time auto-deactivates
     assert debit_body["debt_payment"]["amount"] == 400.00
     assert debit_body["debt_account"]["balance"] == 0.00
-    assert debit_body["debt_account"]["is_active"] is False
+    assert debit_body["debt_account"]["is_active"] is True
 
     # Ledger contains both posted entries
     ledger = client.get("/api/cashflows/ledger").json()
@@ -1134,7 +1134,7 @@ def test_transfer_validation_execute_asset_to_asset_and_asset_to_debt(client: Te
     assert savings_ledger[0]["to_asset_account_id"] == savings["id"]
 
     # B. Asset -> Debt/Mortgage Transfer (Checking -> Mortgage, $1600 one_time overpayment)
-    # Deducts Checking (4500 - 1600 = 2900), floors Mortgage at 0.00 & deactivates it,
+    # Deducts Checking (4500 - 1600 = 2900), floors Mortgage at 0.00 while keeping it active,
     # inserts DebtPayment ($1600), logs CashflowLedger with linked_debt_id, deactivates one_time schedule!
     a2d = client.post(
         "/api/cashflows",
@@ -1161,7 +1161,7 @@ def test_transfer_validation_execute_asset_to_asset_and_asset_to_debt(client: Te
     assert a2d_res["destination_asset_account"] is None
     assert a2d_res["debt_account"]["id"] == mortgage["id"]
     assert a2d_res["debt_account"]["balance"] == 0.00
-    assert a2d_res["debt_account"]["is_active"] is False
+    assert a2d_res["debt_account"]["is_active"] is True
     assert a2d_res["debt_payment"]["amount"] == 1600.00
     assert a2d_res["debt_payment"]["debt_account_id"] == mortgage["id"]
     assert a2d_res["ledger_entry"]["flow_type"] == "transfer"

@@ -846,7 +846,7 @@
           "debts"
         ],
         "summary": "Edit Payment",
-        "description": "Atomically update a debt payment and recalculate the parent debt account balance & is_active.",
+        "description": "Atomically update a debt payment and recalculate the parent debt account balance.",
         "operationId": "edit_payment_api_payments__payment_id__put",
         "parameters": [
           {
@@ -897,7 +897,7 @@
           "debts"
         ],
         "summary": "Edit Payment",
-        "description": "Atomically update a debt payment and recalculate the parent debt account balance & is_active.",
+        "description": "Atomically update a debt payment and recalculate the parent debt account balance.",
         "operationId": "edit_payment_api_payments__payment_id__patch",
         "parameters": [
           {
