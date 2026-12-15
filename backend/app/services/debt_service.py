@@ -78,10 +78,12 @@ def apply_debt_payment(
     """Stage an atomic debt entry (payment, interest charge, fee, or adjustment) and balance update.
 
     - ``payment``: reduces ``debt.balance`` by ``principal_amount`` (when split) or ``amount``,
-      floored at ``0.00`` with automatic deactivation when balance reaches ``0.00``.
+      floored at ``0.00``. Reaching ``0.00`` leaves ``debt.is_active`` unchanged (deactivation
+      is strictly manual).
     - ``interest_charge`` / ``fee`` / positive ``adjustment``: increases ``debt.balance`` by
       ``amount`` and reactivates ``is_active = True`` when balance becomes ``> 0.00``.
-    - negative ``adjustment``: reduces ``debt.balance`` by ``abs(amount)`` without counting as a payment.
+    - negative ``adjustment``: reduces ``debt.balance`` by ``abs(amount)`` without counting as a
+      payment, floored at ``0.00`` without changing ``debt.is_active``.
 
     Caller commits the session so multi-table operations stay in a single transaction.
     """
@@ -101,9 +103,7 @@ def apply_debt_payment(
     new_balance = max(ZERO, quantize_money(current_balance + balance_delta))
 
     debt.balance = new_balance
-    if new_balance == ZERO:
-        debt.is_active = False
-    elif balance_delta > ZERO and new_balance > ZERO:
+    if balance_delta > ZERO and new_balance > ZERO:
         debt.is_active = True
     debt.updated_at = utcnow()
 
@@ -140,7 +140,7 @@ def update_debt_payment(
     update_note: bool = False,
     new_note: str | None = None,
 ) -> DebtPayment:
-    """Stage an atomic debt entry update and accurately recalculate debt balance & is_active."""
+    """Stage an atomic debt entry update and accurately recalculate debt balance without auto-deactivating."""
     old_delta = effective_balance_delta(payment)
     old_has_breakdown = payment_has_breakdown(
         payment.principal_amount,
@@ -213,9 +213,7 @@ def update_debt_payment(
         current_balance = to_money(debt.balance)
         new_balance = max(ZERO, quantize_money(current_balance + net_change))
         debt.balance = new_balance
-        if new_balance == ZERO:
-            debt.is_active = False
-        elif current_balance == ZERO and new_balance > ZERO:
+        if current_balance == ZERO and new_balance > ZERO:
             debt.is_active = True
         debt.updated_at = utcnow()
         db.add(debt)
@@ -241,15 +239,13 @@ def delete_debt_payment(
     debt: DebtAccount,
     payment: DebtPayment,
 ) -> None:
-    """Stage an atomic debt entry deletion and reverse its balance impact on the debt account."""
+    """Stage an atomic debt entry deletion and reverse its balance impact without auto-deactivating."""
     current_balance = to_money(debt.balance)
     old_delta = effective_balance_delta(payment)
     new_balance = max(ZERO, quantize_money(current_balance - old_delta))
 
     debt.balance = new_balance
-    if new_balance == ZERO:
-        debt.is_active = False
-    elif current_balance == ZERO and new_balance > ZERO:
+    if current_balance == ZERO and new_balance > ZERO:
         debt.is_active = True
     debt.updated_at = utcnow()
 

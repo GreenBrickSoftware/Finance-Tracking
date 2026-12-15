@@ -252,7 +252,7 @@ def test_patch_ledger_entry_deposit_debit_asset_transfer_and_debt_transfer(
     assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 1900.00
     assert client.get(f"/api/assets/{savings['id']}").json()["balance"] == 1250.00
 
-    # D. ASSET -> DEBT TRANSFER: Checking -> Debt A $500 (pays off Debt A to 0.00 & is_active=False; Chk 1400)
+    # D. ASSET -> DEBT TRANSFER: Checking -> Debt A $500 (pays off Debt A to 0.00, stays active; Chk 1400)
     a2d = client.post(
         "/api/cashflows/ledger",
         json={
@@ -269,10 +269,10 @@ def test_patch_ledger_entry_deposit_debit_asset_transfer_and_debt_transfer(
     assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 1400.00
     debt_a_after = client.get(f"/api/debts/{debt_a['id']}").json()
     assert debt_a_after["balance"] == 0.00
-    assert debt_a_after["is_active"] is False
+    assert debt_a_after["is_active"] is True
 
     # Edit same debt transfer amount down from $500 -> $200:
-    # Checking -> 1700, Debt A -> 300 & reactivated (is_active=True), same payment updated!
+    # Checking -> 1700, Debt A -> 300 & remains active (is_active=True), same payment updated!
     a2d_edit1 = client.patch(
         f"/api/cashflows/ledger/{a2d['id']}",
         json={"amount": 200.00, "posted_date": "2026-12-06"},
@@ -394,7 +394,7 @@ def test_reverse_ledger_entry_double_reverse_rejection_and_edit_lock(
     assert rev_a2a_body["reversal_entry"]["asset_account_id"] == savings["id"]
     assert rev_a2a_body["reversal_entry"]["to_asset_account_id"] == checking["id"]
 
-    # 3. Reverse an asset->debt transfer that paid off the debt to $0 (deactivated)
+    # 3. Reverse an asset->debt transfer that paid off the debt to $0 (stays active)
     a2d = client.post(
         "/api/cashflows/ledger",
         json={
@@ -408,7 +408,7 @@ def test_reverse_ledger_entry_double_reverse_rejection_and_edit_lock(
     ).json()
     assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 2600.00
     assert client.get(f"/api/debts/{loan['id']}").json()["balance"] == 0.00
-    assert client.get(f"/api/debts/{loan['id']}").json()["is_active"] is False
+    assert client.get(f"/api/debts/{loan['id']}").json()["is_active"] is True
     assert len(client.get(f"/api/debts/{loan['id']}/payments").json()) == 1
 
     rev_a2d = client.post(f"/api/cashflows/ledger/{a2d['id']}/reverse")
@@ -477,7 +477,7 @@ def test_delete_ledger_entry_rollback_and_no_double_rollback_when_reversed(
     ).json()
     assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 1500.00
     assert client.get(f"/api/debts/{debt['id']}").json()["balance"] == 0.00
-    assert client.get(f"/api/debts/{debt['id']}").json()["is_active"] is False
+    assert client.get(f"/api/debts/{debt['id']}").json()["is_active"] is True
 
     assert client.delete(f"/api/cashflows/ledger/{a2d['id']}").status_code == 200
     assert client.get(f"/api/assets/{checking['id']}").json()["balance"] == 2000.00

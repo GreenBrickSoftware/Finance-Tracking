@@ -328,7 +328,7 @@ def edit_payment(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DebtPaymentResponse:
-    """Atomically update a debt payment and recalculate the parent debt account balance & is_active."""
+    """Atomically update a debt payment and recalculate the parent debt account balance."""
     payment = _get_owned_payment_or_404(db, payment_id, current_user.id)
     debt = _get_owned_debt_or_404(db, payment.debt_account_id, current_user.id)
     updates = payload.model_dump(exclude_unset=True)

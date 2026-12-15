@@ -58,7 +58,10 @@ export function PayoffPlanPage({ onNavigate }: PayoffPlanPageProps) {
 
   const computedStats = useMemo(() => {
     const totalBalance = activeDebts.reduce((s, d) => s + d.balance, 0);
-    const totalMinPayment = activeDebts.reduce((s, d) => s + d.min_payment, 0);
+    const totalMinPayment = activeDebts.reduce(
+      (s, d) => s + (d.balance > 0 ? d.min_payment : 0),
+      0
+    );
     const weightedApr =
       totalBalance > 0
         ? activeDebts.reduce((s, d) => s + d.balance * d.apr, 0) / totalBalance
