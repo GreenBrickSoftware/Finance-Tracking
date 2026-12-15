@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     APP_VERSION: str = "0.1.0"
 
     DATABASE_PATH: str = "/data/finance.db"
+    SQLITE_JOURNAL_MODE: str | None = None
+    SQLITE_BUSY_TIMEOUT_MS: int = 30000
 
     SECRET_KEY: str = "change-me-in-production-use-a-long-random-secret-key"
     JWT_ALGORITHM: str = "HS256"

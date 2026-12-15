@@ -241,6 +241,11 @@ async def send_test_notification_email(
         timeout_seconds=app_settings.SMTP_TIMEOUT_SECONDS,
     )
 
+    user_id = current_user.id
+    setting_id = setting.id if setting is not None else None
+    # Release any open SQLite read transaction before awaiting outbound SMTP I/O.
+    db.rollback()
+
     now = utcnow()
     try:
         await send_email(
@@ -251,7 +256,7 @@ async def send_test_notification_email(
             html_body=html_body,
         )
         log_entry = EmailNotificationLog(
-            user_id=current_user.id,
+            user_id=user_id,
             notification_type=NotificationType.test.value,
             dedupe_key=None,
             subject=subject,
@@ -261,10 +266,11 @@ async def send_test_notification_email(
             sent_at=now,
         )
         db.add(log_entry)
-        if setting is not None:
-            setting.last_sent_at = now
-            setting.last_error = None
-            db.add(setting)
+        active_setting = db.get(EmailNotificationSettings, setting_id) if setting_id is not None else None
+        if active_setting is not None:
+            active_setting.last_sent_at = now
+            active_setting.last_error = None
+            db.add(active_setting)
         db.commit()
         db.refresh(log_entry)
         return EmailNotificationTestResponse(
@@ -277,7 +283,7 @@ async def send_test_notification_email(
     except EmailDeliveryError as exc:
         err_msg = str(exc)
         log_entry = EmailNotificationLog(
-            user_id=current_user.id,
+            user_id=user_id,
             notification_type=NotificationType.test.value,
             dedupe_key=None,
             subject=subject,
@@ -287,9 +293,10 @@ async def send_test_notification_email(
             sent_at=now,
         )
         db.add(log_entry)
-        if setting is not None:
-            setting.last_error = err_msg
-            db.add(setting)
+        active_setting = db.get(EmailNotificationSettings, setting_id) if setting_id is not None else None
+        if active_setting is not None:
+            active_setting.last_error = err_msg
+            db.add(active_setting)
         db.commit()
         db.refresh(log_entry)
         return EmailNotificationTestResponse(

@@ -1,8 +1,10 @@
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
+import logging
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,7 +14,15 @@ from pydantic.json_schema import models_json_schema
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.database import check_db_connection, get_db, init_db
+from app.database import (
+    check_db_connection,
+    engine,
+    get_db,
+    get_engine_sqlite_config,
+    init_db,
+    is_transient_sqlite_error,
+    should_serialize_sqlite_writes,
+)
 from app.routers.analytics import router as analytics_router
 from app.routers.assets import router as assets_router
 from app.routers.auth import router as auth_router
@@ -23,7 +33,91 @@ from app.routers.users import router as users_router
 from app.schemas import CANONICAL_OPENAPI_SCHEMAS, HealthResponse
 from app.services.notification_service import email_notification_scheduler_loop
 
+logger = logging.getLogger(__name__)
+
 RESERVED_BACKEND_PREFIXES = frozenset({"api", "health", "openapi.json", "docs", "redoc"})
+_SQLITE_READ_RETRY_DELAYS: tuple[float, ...] = (0.05, 0.15)
+_MUTATING_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+class SqliteResilienceMiddleware:
+    """Pure ASGI middleware providing transient SQLite I/O read retries and optional FUSE write serialization."""
+
+    def __init__(
+        self,
+        app_asgi: Any,
+        *,
+        serialize_writes_predicate: Callable[[], bool] = should_serialize_sqlite_writes,
+        retry_delays: tuple[float, ...] = _SQLITE_READ_RETRY_DELAYS,
+    ) -> None:
+        self.app = app_asgi
+        self._serialize_writes_predicate = serialize_writes_predicate
+        self._retry_delays = retry_delays
+        self._write_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+            WeakKeyDictionary()
+        )
+
+    def _get_write_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lock = self._write_locks.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._write_locks[loop] = lock
+        return lock
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = str(scope.get("method", "")).upper()
+        path = str(scope.get("path", ""))
+
+        if method in ("GET", "HEAD") and (path.startswith("/api/") or path == "/health"):
+            max_attempts = len(self._retry_delays) + 1
+            for attempt in range(max_attempts):
+                response_started = False
+
+                async def send_wrapper(message: dict[str, Any]) -> None:
+                    nonlocal response_started
+                    if message.get("type") == "http.response.start":
+                        response_started = True
+                    await send(message)
+
+                try:
+                    await self.app(scope, receive, send_wrapper)
+                    return
+                except Exception as exc:
+                    if (
+                        not response_started
+                        and attempt < len(self._retry_delays)
+                        and is_transient_sqlite_error(exc)
+                    ):
+                        delay = self._retry_delays[attempt]
+                        logger.warning(
+                            "Transient SQLite error on %s %s (attempt %d/%d): %s; retrying in %.2fs",
+                            method,
+                            path,
+                            attempt + 1,
+                            max_attempts,
+                            exc,
+                            delay,
+                        )
+                        await asyncio.sleep(delay)
+                        continue
+                    raise
+            return
+
+        if (
+            method in _MUTATING_HTTP_METHODS
+            and path.startswith("/api/")
+            and self._serialize_writes_predicate()
+        ):
+            async with self._get_write_lock():
+                await self.app(scope, receive, send)
+            return
+
+        await self.app(scope, receive, send)
 
 
 def _resolve_static_dir(explicit_dir: Path | str | None, configured_dir: str | None) -> Path:
@@ -45,6 +139,14 @@ def _is_reserved_backend_path(normalized_path: str) -> bool:
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     """Initialize SQLite schema idempotently and run the optional email scheduler."""
     init_db()
+    sqlite_cfg = get_engine_sqlite_config(engine)
+    logger.info(
+        "SQLite initialized (path=%s, journal_mode=%s, pool=%s, busy_timeout_ms=%s)",
+        sqlite_cfg.get("sqlite_database_path", engine.url.database),
+        sqlite_cfg.get("sqlite_journal_mode", "WAL"),
+        "NullPool" if sqlite_cfg.get("sqlite_use_null_pool") else type(engine.pool).__name__,
+        sqlite_cfg.get("sqlite_busy_timeout_ms", 30000),
+    )
     settings_provider = application.dependency_overrides.get(get_settings, get_settings)
     active_settings = settings_provider()
 
@@ -76,6 +178,7 @@ def create_app(static_dir: Path | str | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    application.add_middleware(SqliteResilienceMiddleware)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=app_settings.cors_origins_list,

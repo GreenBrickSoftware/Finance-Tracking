@@ -813,6 +813,11 @@ async def run_notifications_for_user(
         timeout_seconds=app_settings.SMTP_TIMEOUT_SECONDS,
     )
 
+    user_id = user.id
+    setting_id = setting.id
+    # Release any open SQLite read transaction before awaiting outbound SMTP I/O.
+    db.rollback()
+
     try:
         await send_email(
             relay,
@@ -822,7 +827,7 @@ async def run_notifications_for_user(
             html_body=html_body,
         )
         log_entry = EmailNotificationLog(
-            user_id=user.id,
+            user_id=user_id,
             notification_type=notif_type.value,
             dedupe_key=dedupe_key,
             subject=subject,
@@ -831,10 +836,13 @@ async def run_notifications_for_user(
             error_message=None,
             sent_at=now,
         )
-        setting.last_evaluated_at = now
-        setting.last_sent_at = now
-        setting.last_error = None
-        db.add_all([log_entry, setting])
+        db.add(log_entry)
+        active_setting = db.get(EmailNotificationSettings, setting_id)
+        if active_setting is not None:
+            active_setting.last_evaluated_at = now
+            active_setting.last_sent_at = now
+            active_setting.last_error = None
+            db.add(active_setting)
         db.commit()
         db.refresh(log_entry)
         return EmailNotificationRunResponse(
@@ -856,7 +864,7 @@ async def run_notifications_for_user(
     except EmailDeliveryError as exc:
         err_msg = str(exc)
         log_entry = EmailNotificationLog(
-            user_id=user.id,
+            user_id=user_id,
             notification_type=notif_type.value,
             dedupe_key=dedupe_key,
             subject=subject,
@@ -865,9 +873,12 @@ async def run_notifications_for_user(
             error_message=err_msg,
             sent_at=now,
         )
-        setting.last_evaluated_at = now
-        setting.last_error = err_msg
-        db.add_all([log_entry, setting])
+        db.add(log_entry)
+        active_setting = db.get(EmailNotificationSettings, setting_id)
+        if active_setting is not None:
+            active_setting.last_evaluated_at = now
+            active_setting.last_error = err_msg
+            db.add(active_setting)
         db.commit()
         db.refresh(log_entry)
         return EmailNotificationRunResponse(

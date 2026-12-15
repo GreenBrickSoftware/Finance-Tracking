@@ -5,10 +5,15 @@
 SQLite stored at `DATABASE_PATH` (default `/data/finance.db`). Every SQLite connection enforces:
 
 ```sql
-PRAGMA journal_mode=WAL;
+PRAGMA busy_timeout=30000;
 PRAGMA foreign_keys=ON;
-PRAGMA busy_timeout=5000;
+PRAGMA temp_store=MEMORY;
+PRAGMA journal_mode=WAL;    -- auto-switches to DELETE on Cloud Run / FUSE mounts
 ```
+
+- **Local filesystems (Docker Compose / self-hosted):** Uses `PRAGMA journal_mode=WAL;` with pooled connections (`pool_pre_ping=True`).
+- **Google Cloud Run & FUSE / network mounts (e.g., GCS FUSE `/data`):** Automatically detects Cloud Run (`K_SERVICE` / `K_REVISION`) or FUSE/network filesystems via `/proc/mounts` (`fuse*`, `gcsfuse`, `nfs*`, `cifs`, `smb3`, `9p`), switches to `PRAGMA journal_mode=DELETE;` (avoiding `-shm` mmap / POSIX lock `disk I/O error`), checkpoints and converts any existing WAL-mode database on startup using `PRAGMA locking_mode=EXCLUSIVE` without touching `-shm`, disables long-lived connection pooling (`NullPool`) so GCS object replacements cannot leave stale file descriptors (`ESTALE`), serializes mutating `/api/*` requests in-process, and retries transient SQLite I/O or lock errors on read-only `GET`/`HEAD` requests.
+- Set `SQLITE_JOURNAL_MODE` (`WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY`, `OFF`) or `SQLITE_BUSY_TIMEOUT_MS` (default `30000`) to override defaults explicitly. On Cloud Run with GCS FUSE, deploy with `--max-instances=1` to preserve single-writer SQLite safety.
 
 ## Canonical Schema (9 Tables)
 

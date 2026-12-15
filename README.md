@@ -61,6 +61,8 @@ A self-hosted, privacy-first personal finance web application for tracking debt 
    | `APP_PORT` | `8000` | Host port mapped to container port `8000`. |
    | `ALLOW_REGISTRATION` | `true` | Controls whether new user signups are allowed. Set to `false` after creating your initial account(s); `POST /api/auth/register` returns `403 Forbidden` when disabled. |
    | `DATABASE_PATH` | `/data/finance.db` | SQLite database path inside the container (persisted on the host via `./data:/data`). |
+   | `SQLITE_JOURNAL_MODE` | *(auto)* | Optional override (`WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY`, `OFF`). Defaults to `WAL` on local filesystems and `DELETE` on Cloud Run / FUSE mounts (e.g., GCS FUSE). |
+   | `SQLITE_BUSY_TIMEOUT_MS` | `30000` | SQLite busy-wait timeout in milliseconds. |
    | `FORWARDED_ALLOW_IPS` | `*` | Proxy IPs/CIDRs trusted by Uvicorn `--proxy-headers`. Keep `*` behind Cloudflare Tunnel or dynamic Docker proxy networks, or restrict to specific proxy CIDRs (e.g. `127.0.0.1,172.16.0.0/12`). |
    | `ACCESS_TOKEN_EXPIRE_MINUTES` | `10080` | Session cookie lifetime in minutes (default: 7 days). |
    | `COOKIE_NAME` | `finance_session` | Name of the HTTP-only session cookie. |
