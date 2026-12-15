@@ -78,6 +78,7 @@ def _table_needs_migration(
             or "interest_amount" not in existing_columns
             or "escrow_amount" not in existing_columns
             or "entry_type" not in existing_columns
+            or "source_asset_id" not in existing_columns
             or "'interest_charge'" not in create_sql
         )
     if table_name == "asset_accounts":
@@ -237,6 +238,32 @@ def _migrate_sqlite_schema_if_needed(active_engine: Engine) -> None:
                                 WHERE sc.id = cashflow_ledger.scheduled_id
                                   AND sc.frequency != 'one_time'
                               );
+                            """
+                        )
+
+                rebuilt_map = dict(tables_to_rebuild)
+                if (
+                    "debt_payments" in rebuilt_map
+                    and "source_asset_id" not in rebuilt_map["debt_payments"]
+                ):
+                    ledger_cols = {
+                        row[1]
+                        for row in cursor.execute('PRAGMA table_info("cashflow_ledger");').fetchall()
+                    }
+                    if "linked_payment_id" in ledger_cols and "is_reversed" in ledger_cols:
+                        cursor.execute(
+                            """
+                            UPDATE debt_payments
+                            SET source_asset_id = (
+                                SELECT cl.asset_account_id
+                                FROM cashflow_ledger cl
+                                WHERE cl.linked_payment_id = debt_payments.id
+                                  AND cl.is_reversed = 0
+                                ORDER BY cl.id DESC
+                                LIMIT 1
+                            )
+                            WHERE entry_type = 'payment'
+                              AND source_asset_id IS NULL;
                             """
                         )
 

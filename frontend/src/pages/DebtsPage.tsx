@@ -11,6 +11,7 @@ import {
   DollarSign,
   Edit3,
   History,
+  Landmark,
   LayoutGrid,
   Plus,
   Power,
@@ -27,6 +28,7 @@ import { LogChargeModal } from "../components/LogChargeModal";
 import { LogPaymentModal } from "../components/LogPaymentModal";
 import { ReconcileBalanceModal } from "../components/ReconcileBalanceModal";
 import type {
+  AssetAccountResponse,
   DebtAccountCreate,
   DebtAccountResponse,
   DebtCategory,
@@ -162,6 +164,7 @@ const EMPTY_DEBT_FORM: DebtFormState = {
 
 export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [debts, setDebts] = useState<DebtAccountResponse[]>([]);
+  const [assets, setAssets] = useState<AssetAccountResponse[]>([]);
   const [activeCashflows, setActiveCashflows] = useState<ScheduledCashflowResponse[]>([]);
   const [summary, setSummary] = useState<DebtSummaryResponse | null>(null);
   const [includeInactive, setIncludeInactive] = useState(false);
@@ -205,14 +208,16 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [list, sum, cashflows] = await Promise.all([
+      const [list, sum, cashflows, assetList] = await Promise.all([
         api.listDebts(includeInactive),
         api.getDebtSummary().catch(() => null),
         api.listCashflows(false).catch(() => [] as ScheduledCashflowResponse[]),
+        api.listAssets().catch(() => [] as AssetAccountResponse[]),
       ]);
       setDebts(list);
       setSummary(sum);
       setActiveCashflows(cashflows);
+      setAssets(assetList);
       setHistoryDebt((prev) =>
         prev ? (list.find((d) => d.id === prev.id) ?? prev) : null
       );
@@ -226,6 +231,8 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   useEffect(() => {
     void loadDebts();
   }, [loadDebts]);
+
+  const assetsById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
 
   const scheduledPaymentsByDebt = useMemo(() => {
     const map = new Map<number, ScheduledCashflowResponse[]>();
@@ -649,14 +656,21 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     }
   }
 
-  async function handleDeletePayment(paymentId: number) {
-    if (!window.confirm("Delete this entry and reverse its effect on the balance?")) {
+  async function handleDeletePayment(payment: DebtPaymentResponse) {
+    const hasLinkedBank = payment.source_asset_id != null;
+    if (
+      !window.confirm(
+        hasLinkedBank
+          ? "Delete this entry and reverse its effect on both the debt balance and linked bank account?"
+          : "Delete this entry and reverse its effect on the balance?"
+      )
+    ) {
       return;
     }
-    setSavingPaymentId(paymentId);
+    setSavingPaymentId(payment.id);
     setErrorMsg(null);
     try {
-      await api.deletePayment(paymentId);
+      await api.deletePayment(payment.id);
       if (historyDebt) {
         const [updatedPayments] = await Promise.all([
           api.listDebtPayments(historyDebt.id),
@@ -664,7 +678,11 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
         ]);
         setPayments(updatedPayments);
       }
-      setStatusMsg("Entry deleted and balance adjusted.");
+      setStatusMsg(
+        hasLinkedBank
+          ? "Entry deleted and debt & bank balances adjusted."
+          : "Entry deleted and balance adjusted."
+      );
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete entry.");
     } finally {
@@ -1660,10 +1678,18 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       {logPaymentDebt && (
         <LogPaymentModal
           debt={logPaymentDebt}
+          assets={assets}
+          defaultSourceAssetId={
+            scheduledPaymentsByDebt.get(logPaymentDebt.id)?.[0]?.asset_account_id ?? null
+          }
           onClose={() => setLogPaymentDebt(null)}
           onSuccess={(payment) => {
+            const sourceAsset =
+              payment.source_asset_id != null ? assetsById.get(payment.source_asset_id) : undefined;
             setStatusMsg(
-              `Logged ${formatCurrency(payment.amount)} payment toward ${formatAccountLabel(logPaymentDebt)}.`
+              `Logged ${formatCurrency(payment.amount)} payment toward ${formatAccountLabel(logPaymentDebt)}${
+                sourceAsset ? ` from ${formatAccountLabel(sourceAsset)}` : ""
+              }.`
             );
             setLogPaymentDebt(null);
             void loadDebts();
@@ -1759,6 +1785,10 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                         payment.escrow_amount != null);
                     const showEscrowBadge =
                       isMortgageHistory || (payment.escrow_amount ?? 0) > 0;
+                    const sourceAsset =
+                      payment.source_asset_id != null
+                        ? assetsById.get(payment.source_asset_id)
+                        : undefined;
 
                     const badgeStyle =
                       entryType === "payment"
@@ -1973,6 +2003,15 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                               />
                             </div>
+                            {payment.source_asset_id != null && (
+                              <p className="text-[11px] text-sky-700 dark:text-sky-300">
+                                Linked to{" "}
+                                {sourceAsset
+                                  ? formatAccountLabel(sourceAsset)
+                                  : `Account #${payment.source_asset_id}`}
+                                . Saving changes also updates its Bank Register entry.
+                              </p>
+                            )}
                             <div className="flex justify-end gap-2">
                               <button
                                 type="button"
@@ -2009,6 +2048,15 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                 <span className="text-xs text-slate-500 dark:text-slate-400">
                                   on {formatDate(payment.payment_date)}
                                 </span>
+                                {payment.source_asset_id != null && (
+                                  <span className="inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                                    <Landmark className="h-2.5 w-2.5" />
+                                    Paid from{" "}
+                                    {sourceAsset
+                                      ? formatAccountLabel(sourceAsset)
+                                      : `Account #${payment.source_asset_id}`}
+                                  </span>
+                                )}
                               </div>
                               {hasBreakdown && (
                                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-medium tabular-nums">
@@ -2045,7 +2093,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                               <button
                                 type="button"
                                 disabled={isBusy}
-                                onClick={() => void handleDeletePayment(payment.id)}
+                                onClick={() => void handleDeletePayment(payment)}
                                 aria-label="Delete entry"
                                 className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-950/60"
                               >

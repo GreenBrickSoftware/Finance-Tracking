@@ -109,6 +109,16 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
   );
   const assetsById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const debtsById = useMemo(() => new Map(debts.map((d) => [d.id, d])), [debts]);
+  const defaultPaymentSourceAssetId = useMemo(() => {
+    if (!paymentModalDebt) return null;
+    const matched = cashflows.find(
+      (cf) =>
+        cf.is_active &&
+        cf.linked_debt_id === paymentModalDebt.id &&
+        (cf.flow_type === "debit" || cf.flow_type === "transfer")
+    );
+    return matched?.asset_account_id ?? null;
+  }, [paymentModalDebt, cashflows]);
 
   const upcomingItems = useMemo(() => {
     const serverItems = summary?.upcoming_obligations;
@@ -384,12 +394,18 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
       {paymentModalDebt && (
         <LogPaymentModal
           debt={paymentModalDebt}
+          assets={assets}
+          defaultSourceAssetId={defaultPaymentSourceAssetId}
           onClose={() => setPaymentModalDebt(null)}
           onSuccess={(payment) => {
             const debtName = formatAccountLabel(paymentModalDebt);
+            const sourceAsset =
+              payment.source_asset_id != null ? assetsById.get(payment.source_asset_id) : undefined;
             setPaymentModalDebt(null);
             setStatusMsg(
-              `Logged ${formatCurrency(payment.amount)} payment for ${debtName}.`
+              `Logged ${formatCurrency(payment.amount)} payment for ${debtName}${
+                sourceAsset ? ` from ${formatAccountLabel(sourceAsset)}` : ""
+              }.`
             );
             void Promise.all([loadCoreData(), loadForecast(days, selectedAccountId)]);
           }}

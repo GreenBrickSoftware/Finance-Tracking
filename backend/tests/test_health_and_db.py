@@ -42,6 +42,7 @@ EXPECTED_TABLES = {
         "id",
         "debt_account_id",
         "user_id",
+        "source_asset_id",
         "entry_type",
         "amount",
         "principal_amount",

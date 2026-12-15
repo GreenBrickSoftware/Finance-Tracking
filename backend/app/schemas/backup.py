@@ -127,6 +127,7 @@ class BackupDebtPaymentItem(BaseModel):
     id: int | None = None
     debt_account_id: int
     user_id: int | None = None
+    source_asset_id: int | None = None
     entry_type: DebtEntryType = DebtEntryType.payment
     amount: MoneyDecimal
     principal_amount: MoneyDecimal | None = Field(default=None, ge=Decimal("0.00"))
@@ -138,6 +139,8 @@ class BackupDebtPaymentItem(BaseModel):
 
     @model_validator(mode="after")
     def validate_breakdown(self) -> "BackupDebtPaymentItem":
+        if self.source_asset_id is not None and self.entry_type != DebtEntryType.payment:
+            raise ValueError("source_asset_id is only valid when entry_type is 'payment'")
         resolved_amt, p, i, e = validate_debt_entry_amount_and_breakdown(
             self.entry_type,
             self.amount,

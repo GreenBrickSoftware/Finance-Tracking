@@ -948,7 +948,7 @@
           "debts"
         ],
         "summary": "Remove Payment",
-        "description": "Atomically delete a debt payment and restore its amount to the parent debt account balance.",
+        "description": "Atomically delete a debt payment and restore its amount to the parent debt and any linked bank account.",
         "operationId": "remove_payment_api_payments__payment_id__delete",
         "parameters": [
           {
@@ -4785,6 +4785,18 @@
               }
             ],
             "title": "Note"
+          },
+          "source_asset_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Asset Id"
           }
         },
         "type": "object",
@@ -4806,6 +4818,17 @@
           "user_id": {
             "type": "integer",
             "title": "User Id"
+          },
+          "source_asset_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Asset Id"
           },
           "entry_type": {
             "$ref": "#/components/schemas/DebtEntryType",
@@ -7603,6 +7626,18 @@
             ],
             "default": null,
             "title": "User Id"
+          },
+          "source_asset_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source Asset Id"
           },
           "entry_type": {
             "$ref": "#/components/schemas/DebtEntryType",

@@ -301,6 +301,10 @@ def validate_backup_payload(
             result.errors.append(
                 f"debt_payments[{idx}].debt_account_id: references unknown debt account id {payment.debt_account_id}"
             )
+        if payment.source_asset_id is not None and payment.source_asset_id not in asset_ids:
+            result.errors.append(
+                f"debt_payments[{idx}].source_asset_id: references unknown asset account id {payment.source_asset_id}"
+            )
 
     for idx, sched in enumerate(result.scheduled_cashflows):
         if sched.asset_account_id not in asset_ids:
@@ -422,12 +426,17 @@ def _insert_remapped_backup(
         if debt_item.id is not None:
             debt_id_map[debt_item.id] = row.id
 
-    # 3. Insert debt_payments with remapped debt_account_id.
+    # 3. Insert debt_payments with remapped debt_account_id and optional source_asset_id.
     payment_id_map: dict[int, int] = {}
     for payment_item in validated.debt_payments:
         row = DebtPayment(
             debt_account_id=debt_id_map[payment_item.debt_account_id],
             user_id=user_id,
+            source_asset_id=(
+                asset_id_map[payment_item.source_asset_id]
+                if payment_item.source_asset_id is not None
+                else None
+            ),
             entry_type=payment_item.entry_type.value,
             amount=payment_item.amount,
             principal_amount=payment_item.principal_amount,

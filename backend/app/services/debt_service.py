@@ -74,6 +74,7 @@ def apply_debt_payment(
     principal_amount: Decimal | None = None,
     interest_amount: Decimal | None = None,
     escrow_amount: Decimal | None = None,
+    source_asset_id: int | None = None,
 ) -> DebtPayment:
     """Stage an atomic debt entry (payment, interest charge, fee, or adjustment) and balance update.
 
@@ -86,6 +87,8 @@ def apply_debt_payment(
     Caller commits the session so multi-table operations stay in a single transaction.
     """
     et = entry_type.value if isinstance(entry_type, DebtEntryType) else str(entry_type)
+    if source_asset_id is not None and et != DebtEntryType.payment.value:
+        raise ValueError("source_asset_id is only valid when entry_type is 'payment'")
     resolved_amount, resolved_p, resolved_i, resolved_e = validate_debt_entry_amount_and_breakdown(
         et,
         to_money(amount) if amount is not None else None,
@@ -110,6 +113,7 @@ def apply_debt_payment(
     payment = DebtPayment(
         debt_account_id=debt.id,
         user_id=user_id,
+        source_asset_id=source_asset_id,
         entry_type=et,
         amount=resolved_amount,
         principal_amount=resolved_p,
@@ -221,6 +225,8 @@ def update_debt_payment(
         db.add(debt)
 
     payment.entry_type = target_entry_type
+    if target_entry_type != DebtEntryType.payment.value:
+        payment.source_asset_id = None
     payment.amount = resolved_amount
     payment.principal_amount = resolved_p
     payment.interest_amount = resolved_i
