@@ -1,9 +1,7 @@
 import type { DebtAccountResponse } from "../types/api";
-import { DEBT_CATEGORY_LABELS } from "./format";
 
 export type DebtSortKey =
   | "account"
-  | "category"
   | "balance"
   | "apr"
   | "min_payment"
@@ -26,7 +24,6 @@ export const DEFAULT_DEBT_TABLE_SORT: DebtSortState = {
 
 export const DEBT_SORT_DEFAULT_DIRECTIONS: Record<DebtSortKey, SortDirection> = {
   account: "asc",
-  category: "asc",
   balance: "desc",
   apr: "desc",
   min_payment: "desc",
@@ -174,12 +171,6 @@ function compareDebtByKey(
   switch (key) {
     case "account":
       return compareText(a.name, b.name, direction);
-    case "category":
-      return compareText(
-        DEBT_CATEGORY_LABELS[a.category] ?? a.category,
-        DEBT_CATEGORY_LABELS[b.category] ?? b.category,
-        direction
-      );
     case "balance":
       return compareNumber(a.balance, b.balance, direction);
     case "apr":

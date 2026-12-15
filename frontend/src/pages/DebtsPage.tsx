@@ -103,42 +103,41 @@ const DEBT_TABLE_COLUMNS: ReadonlyArray<{
   align: "left" | "right";
   thClassName: string;
 }> = [
-  { key: "account", label: "Account", align: "left", thClassName: "px-5 py-3" },
   {
-    key: "category",
-    label: "Category",
+    key: "account",
+    label: "Account",
     align: "left",
-    thClassName: "whitespace-nowrap px-4 py-3",
+    thClassName: "w-full min-w-[140px] lg:min-w-0 px-2.5 py-1.5",
   },
   {
     key: "balance",
     label: "Balance",
     align: "right",
-    thClassName: "whitespace-nowrap px-4 py-3 text-right",
+    thClassName: "w-px whitespace-nowrap px-2 py-1.5 text-right",
   },
   {
     key: "apr",
     label: "APR",
     align: "right",
-    thClassName: "whitespace-nowrap px-4 py-3 text-right",
+    thClassName: "w-px whitespace-nowrap px-2 py-1.5 text-right",
   },
   {
     key: "min_payment",
-    label: "Min Payment",
+    label: "Min $",
     align: "right",
-    thClassName: "whitespace-nowrap px-4 py-3 text-right",
+    thClassName: "w-px whitespace-nowrap px-2 py-1.5 text-right",
   },
   {
     key: "due_day",
     label: "Due",
     align: "left",
-    thClassName: "whitespace-nowrap px-4 py-3",
+    thClassName: "w-px whitespace-nowrap px-2 py-1.5",
   },
   {
     key: "last_transaction_date",
-    label: "Last Transaction",
+    label: "Last Update",
     align: "left",
-    thClassName: "whitespace-nowrap px-4 py-3",
+    thClassName: "w-px whitespace-nowrap px-2 py-1.5",
   },
 ];
 
@@ -1188,7 +1187,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-sm">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-400">
+                    <tr className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-normal text-slate-500 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-400">
                       {DEBT_TABLE_COLUMNS.map((col) => {
                         const isSorted = tableSort.key === col.key;
                         const ariaSort = isSorted
@@ -1215,7 +1214,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                               type="button"
                               onClick={() => handleSortTable(col.key)}
                               aria-label={`Sort by ${col.label} (${nextDirectionLabel})`}
-                              className={`group -mx-1 inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 uppercase tracking-wide transition hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:hover:text-white ${
+                              className={`group -mx-0.5 inline-flex cursor-pointer items-center gap-0.5 rounded px-0.5 py-0.25 uppercase tracking-normal transition hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 dark:hover:text-white ${
                                 col.align === "right" ? "ml-auto justify-end" : ""
                               } ${
                                 isSorted
@@ -1228,25 +1227,25 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                 tableSort.direction === "asc" ? (
                                   <ArrowUp
                                     aria-hidden="true"
-                                    className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                                    className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400"
                                   />
                                 ) : (
                                   <ArrowDown
                                     aria-hidden="true"
-                                    className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                                    className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400"
                                   />
                                 )
                               ) : (
                                 <ArrowUpDown
                                   aria-hidden="true"
-                                  className="h-3.5 w-3.5 shrink-0 opacity-50 transition-opacity group-hover:opacity-100"
+                                  className="h-3 w-3 shrink-0 opacity-50 transition-opacity group-hover:opacity-100"
                                 />
                               )}
                             </button>
                           </th>
                         );
                       })}
-                      <th scope="col" className="whitespace-nowrap px-5 py-3 text-right">
+                      <th scope="col" className="w-px whitespace-nowrap px-2.5 py-1.5 text-right">
                         Actions
                       </th>
                     </tr>
@@ -1285,79 +1284,80 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                             debt.is_active ? "" : "opacity-70"
                           }`}
                         >
-                          <td className="px-5 py-3.5">
+                          <td className="w-full max-w-0 px-2.5 py-1.75">
                             <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-semibold text-slate-900 dark:text-white">
+                              <div className="flex min-w-0 items-center gap-1">
+                                <span
+                                  title={formatAccountLabel(debt)}
+                                  className="truncate font-semibold text-slate-900 dark:text-white"
+                                >
                                   {debt.name}
                                 </span>
                                 {formatAccountLast4(debt.account_last4) && (
-                                  <span className="font-mono text-xs font-medium text-slate-500 dark:text-slate-400">
+                                  <span className="shrink-0 font-mono text-[11px] font-medium text-slate-500 dark:text-slate-400">
                                     {formatAccountLast4(debt.account_last4)}
                                   </span>
                                 )}
-                                {hasScheduledPayment && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setScheduleDebt(debt)}
-                                    aria-label={`Manage scheduled payment for ${formatAccountLabel(debt)}`}
-                                    title={`${scheduledTooltip} — Click to manage`}
-                                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
-                                  >
-                                    <CalendarSync className="h-2.5 w-2.5" />
-                                    Scheduled Payment
-                                  </button>
-                                )}
+                              </div>
+                              <div className="mt-0.5 flex min-w-0 items-center gap-1">
+                                <span className="shrink-0 rounded bg-slate-100 px-1 py-0.25 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                  {DEBT_CATEGORY_LABELS[debt.category]}
+                                </span>
                                 {!debt.is_active && (
-                                  <span className="rounded-md bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                                  <span className="shrink-0 rounded bg-slate-200 px-0.75 py-0.25 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
                                     Inactive
                                   </span>
                                 )}
+                                {(utilPct !== null || paidOffPct !== null || debt.notes) && (
+                                  <span
+                                    title={
+                                      utilPct !== null
+                                        ? `${formatPercent(utilPct, 1)} of ${formatCurrency(debt.credit_limit!)} limit`
+                                        : paidOffPct !== null
+                                          ? `${formatPercent(paidOffPct, 1)} paid off of ${formatCurrency(debt.original_balance!)}`
+                                          : (debt.notes ?? undefined)
+                                    }
+                                    className="min-w-0 truncate text-[11px] text-slate-500 dark:text-slate-400"
+                                  >
+                                    {utilPct !== null
+                                      ? `${formatPercent(utilPct, 1)} of ${formatCurrency(debt.credit_limit!)} limit`
+                                      : paidOffPct !== null
+                                        ? `${formatPercent(paidOffPct, 1)} paid off of ${formatCurrency(debt.original_balance!)}`
+                                        : debt.notes}
+                                  </span>
+                                )}
                               </div>
-                              {(utilPct !== null || paidOffPct !== null || debt.notes) && (
-                                <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-                                  {utilPct !== null
-                                    ? `${formatPercent(utilPct, 1)} of ${formatCurrency(debt.credit_limit!)} limit`
-                                    : paidOffPct !== null
-                                      ? `${formatPercent(paidOffPct, 1)} paid off of ${formatCurrency(debt.original_balance!)}`
-                                      : debt.notes}
-                                </p>
-                              )}
                             </div>
                           </td>
 
-                          <td className="whitespace-nowrap px-4 py-3.5">
-                            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                              {DEBT_CATEGORY_LABELS[debt.category]}
-                            </span>
-                          </td>
-
-                          <td className="whitespace-nowrap px-4 py-3.5 text-right font-bold tabular-nums text-slate-900 dark:text-white">
+                          <td className="w-px whitespace-nowrap px-2 py-1.75 text-right font-bold tabular-nums text-slate-900 dark:text-white">
                             {formatCurrency(debt.balance)}
                           </td>
 
-                          <td className="whitespace-nowrap px-4 py-3.5 text-right">
-                            <span className="rounded-lg bg-rose-500/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-rose-700 dark:text-rose-300">
+                          <td className="w-px whitespace-nowrap px-2 py-1.75 text-right">
+                            <span className="rounded-md bg-rose-500/10 px-1 py-0.25 text-xs font-semibold tabular-nums text-rose-700 dark:text-rose-300">
                               {formatPercent(debt.apr, 2)}
                             </span>
                           </td>
 
-                          <td className="whitespace-nowrap px-4 py-3.5 text-right text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                          <td className="w-px whitespace-nowrap px-2 py-1.75 text-right text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200">
                             {formatCurrency(debt.min_payment)}
                             <span className="font-normal text-slate-400 dark:text-slate-500">
-                              {" "}
-                              / mo
+                              /mo
                             </span>
                           </td>
 
-                          <td className="whitespace-nowrap px-4 py-3.5">
-                            <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                          <td className="w-px whitespace-nowrap px-2 py-1.75">
+                            <span
+                              title={`Due on the ${ordinalDay(debt.due_day)} of each month`}
+                              className="inline-flex items-center gap-0.5 rounded-md border border-amber-500/30 bg-amber-500/10 px-1 py-0.25 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+                            >
                               <Calendar className="h-3 w-3" />
-                              Due {ordinalDay(debt.due_day)}
+                              {ordinalDay(debt.due_day)}
                             </span>
                           </td>
 
-                          <td className="whitespace-nowrap px-4 py-3.5 text-xs tabular-nums">
+                          <td className="w-px whitespace-nowrap px-2 py-1.75 text-xs tabular-nums">
                             <span
                               className={
                                 debt.last_transaction_date
@@ -1369,8 +1369,8 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                             </span>
                           </td>
 
-                          <td className="whitespace-nowrap px-5 py-3.5 text-right">
-                            <div className="inline-flex items-center justify-end gap-1.5">
+                          <td className="w-px whitespace-nowrap px-2.5 py-1.75 text-right">
+                            <div className="inline-flex items-center justify-end gap-0.5 xl:gap-1">
                               <button
                                 type="button"
                                 disabled={!debt.is_active || debt.balance <= 0}
@@ -1383,7 +1383,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                       ? "Balance is already $0.00"
                                       : "Log payment"
                                 }
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                                className="inline-flex h-6 items-center gap-0.5 rounded-md bg-emerald-600 px-1.25 py-0.75 text-[11px] font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
                               >
                                 <DollarSign className="h-3 w-3" />
                                 Pay
@@ -1394,9 +1394,9 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                 onClick={() => setLogChargeDebt(debt)}
                                 aria-label={`Log charge on ${formatAccountLabel(debt)}`}
                                 title="Log interest charge, fee, or adjustment"
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-50 text-amber-800 transition hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/70"
+                                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-amber-500/40 bg-amber-50 text-amber-800 transition hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/70"
                               >
-                                <TrendingUp className="h-3.5 w-3.5" />
+                                <TrendingUp className="h-3 w-3" />
                               </button>
 
                               <button
@@ -1404,10 +1404,10 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                 onClick={() => setReconcileDebt(debt)}
                                 aria-label={`Reconcile ${formatAccountLabel(debt)}`}
                                 title="Reconcile against statement balance"
-                                className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-50 px-2 py-1.5 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/70"
+                                className="inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-md border border-sky-500/40 bg-sky-50 px-1 py-0.75 text-[11px] font-semibold text-sky-800 transition hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/70"
                               >
                                 <Scale className="h-3 w-3" />
-                                Reconcile
+                                <span className="hidden xl:inline">Reconcile</span>
                               </button>
 
                               <button
@@ -1416,17 +1416,17 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                 aria-label={`Schedule recurring payment for ${formatAccountLabel(debt)}`}
                                 title={
                                   hasScheduledPayment
-                                    ? "Manage scheduled recurring payments"
+                                    ? `${scheduledTooltip} — Click to manage`
                                     : "Schedule recurring payment"
                                 }
-                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
+                                className={`inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-md border px-1 py-0.75 text-[11px] font-medium transition ${
                                   hasScheduledPayment
                                     ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:border-emerald-500/30 dark:text-emerald-300"
                                     : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                                 }`}
                               >
                                 <CalendarClock className="h-3 w-3" />
-                                Schedule
+                                <span className="hidden xl:inline">Schedule</span>
                               </button>
 
                               <button
@@ -1434,9 +1434,9 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                 onClick={() => void openHistoryModal(debt)}
                                 aria-label={`History for ${formatAccountLabel(debt)}`}
                                 title="Payment & balance history"
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                               >
-                                <History className="h-3.5 w-3.5" />
+                                <History className="h-3 w-3" />
                               </button>
 
                               <button
@@ -1444,10 +1444,10 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                 onClick={() => openEditModal(debt)}
                                 aria-label={`Edit ${formatAccountLabel(debt)}`}
                                 title="Edit debt, status, or delete"
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                                className="inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 px-1 py-0.75 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                               >
                                 <Edit3 className="h-3 w-3" />
-                                Edit
+                                <span className="hidden xl:inline">Edit</span>
                               </button>
                             </div>
                           </td>
