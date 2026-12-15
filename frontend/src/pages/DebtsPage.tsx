@@ -5,6 +5,7 @@ import {
   ArrowUpDown,
   Calculator,
   Calendar,
+  CalendarClock,
   CalendarSync,
   Check,
   CreditCard,
@@ -27,6 +28,7 @@ import type { NavSection } from "../components/Layout";
 import { LogChargeModal } from "../components/LogChargeModal";
 import { LogPaymentModal } from "../components/LogPaymentModal";
 import { ReconcileBalanceModal } from "../components/ReconcileBalanceModal";
+import { ScheduleDebtPaymentModal } from "../components/ScheduleDebtPaymentModal";
 import type {
   AssetAccountResponse,
   DebtAccountCreate,
@@ -165,7 +167,7 @@ const EMPTY_DEBT_FORM: DebtFormState = {
 export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [debts, setDebts] = useState<DebtAccountResponse[]>([]);
   const [assets, setAssets] = useState<AssetAccountResponse[]>([]);
-  const [activeCashflows, setActiveCashflows] = useState<ScheduledCashflowResponse[]>([]);
+  const [cashflows, setCashflows] = useState<ScheduledCashflowResponse[]>([]);
   const [summary, setSummary] = useState<DebtSummaryResponse | null>(null);
   const [includeInactive, setIncludeInactive] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<DebtCategory | "all">("all");
@@ -183,10 +185,11 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [savingDebt, setSavingDebt] = useState(false);
   const [deletingDebt, setDeletingDebt] = useState(false);
 
-  // Log Payment, Charge, and Reconcile modal state
+  // Log Payment, Charge, Reconcile, and Schedule Payment modal state
   const [logPaymentDebt, setLogPaymentDebt] = useState<DebtAccountResponse | null>(null);
   const [logChargeDebt, setLogChargeDebt] = useState<DebtAccountResponse | null>(null);
   const [reconcileDebt, setReconcileDebt] = useState<DebtAccountResponse | null>(null);
+  const [scheduleDebt, setScheduleDebt] = useState<DebtAccountResponse | null>(null);
 
   // Payment History modal state
   const [historyDebt, setHistoryDebt] = useState<DebtAccountResponse | null>(null);
@@ -204,27 +207,34 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [editPayNote, setEditPayNote] = useState("");
   const [savingPaymentId, setSavingPaymentId] = useState<number | null>(null);
 
-  const loadDebts = useCallback(async () => {
-    setLoading(true);
+  const loadDebts = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+    }
     setErrorMsg(null);
     try {
-      const [list, sum, cashflows, assetList] = await Promise.all([
+      const [list, sum, allCashflows, assetList] = await Promise.all([
         api.listDebts(includeInactive),
         api.getDebtSummary().catch(() => null),
-        api.listCashflows(false).catch(() => [] as ScheduledCashflowResponse[]),
+        api.listCashflows(true).catch(() => [] as ScheduledCashflowResponse[]),
         api.listAssets().catch(() => [] as AssetAccountResponse[]),
       ]);
       setDebts(list);
       setSummary(sum);
-      setActiveCashflows(cashflows);
+      setCashflows(allCashflows);
       setAssets(assetList);
       setHistoryDebt((prev) =>
+        prev ? (list.find((d) => d.id === prev.id) ?? prev) : null
+      );
+      setScheduleDebt((prev) =>
         prev ? (list.find((d) => d.id === prev.id) ?? prev) : null
       );
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to load debt accounts.");
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, [includeInactive]);
 
@@ -234,11 +244,10 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
 
   const assetsById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
 
-  const scheduledPaymentsByDebt = useMemo(() => {
+  const allScheduledPaymentsByDebt = useMemo(() => {
     const map = new Map<number, ScheduledCashflowResponse[]>();
-    for (const cf of activeCashflows) {
+    for (const cf of cashflows) {
       if (
-        !cf.is_active ||
         cf.linked_debt_id == null ||
         (cf.flow_type !== "debit" && cf.flow_type !== "transfer")
       ) {
@@ -252,7 +261,18 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       }
     }
     return map;
-  }, [activeCashflows]);
+  }, [cashflows]);
+
+  const scheduledPaymentsByDebt = useMemo(() => {
+    const map = new Map<number, ScheduledCashflowResponse[]>();
+    for (const [debtId, list] of allScheduledPaymentsByDebt.entries()) {
+      const activeOnly = list.filter((cf) => cf.is_active);
+      if (activeOnly.length > 0) {
+        map.set(debtId, activeOnly);
+      }
+    }
+    return map;
+  }, [allScheduledPaymentsByDebt]);
 
   const activeDebts = useMemo(() => debts.filter((d) => d.is_active), [debts]);
 
@@ -467,6 +487,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       setDebtModalOpen(false);
       setEditingDebt(null);
       setHistoryDebt((prev) => (prev?.id === debt.id ? null : prev));
+      setScheduleDebt((prev) => (prev?.id === debt.id ? null : prev));
       setStatusMsg(`Deleted "${label}".`);
       await loadDebts();
     } catch (err) {
@@ -949,13 +970,16 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                               {DEBT_CATEGORY_LABELS[debt.category]}
                             </span>
                             {hasScheduledPayment && (
-                              <span
-                                title={scheduledTooltip}
-                                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                              <button
+                                type="button"
+                                onClick={() => setScheduleDebt(debt)}
+                                aria-label={`Manage scheduled payment for ${formatAccountLabel(debt)}`}
+                                title={`${scheduledTooltip} — Click to manage`}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
                               >
                                 <CalendarSync className="h-3 w-3" />
                                 Scheduled Payment
-                              </span>
+                              </button>
                             )}
                             {!debt.is_active && (
                               <span className="rounded-md bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
@@ -1096,6 +1120,25 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
+                          onClick={() => setScheduleDebt(debt)}
+                          aria-label={`Schedule recurring payment for ${formatAccountLabel(debt)}`}
+                          title={
+                            hasScheduledPayment
+                              ? "Manage scheduled recurring payments"
+                              : "Schedule recurring payment"
+                          }
+                          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+                            hasScheduledPayment
+                              ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:border-emerald-500/30 dark:text-emerald-300"
+                              : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                          }`}
+                        >
+                          <CalendarClock className="h-3.5 w-3.5" />
+                          Schedule
+                        </button>
+
+                        <button
+                          type="button"
                           onClick={() => void openHistoryModal(debt)}
                           title="Payment & balance history"
                           className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
@@ -1234,13 +1277,16 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                   </span>
                                 )}
                                 {hasScheduledPayment && (
-                                  <span
-                                    title={scheduledTooltip}
-                                    className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                  <button
+                                    type="button"
+                                    onClick={() => setScheduleDebt(debt)}
+                                    aria-label={`Manage scheduled payment for ${formatAccountLabel(debt)}`}
+                                    title={`${scheduledTooltip} — Click to manage`}
+                                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
                                   >
                                     <CalendarSync className="h-2.5 w-2.5" />
                                     Scheduled Payment
-                                  </span>
+                                  </button>
                                 )}
                                 {!debt.is_active && (
                                   <span className="rounded-md bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
@@ -1330,6 +1376,25 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                               >
                                 <Scale className="h-3 w-3" />
                                 Reconcile
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setScheduleDebt(debt)}
+                                aria-label={`Schedule recurring payment for ${formatAccountLabel(debt)}`}
+                                title={
+                                  hasScheduledPayment
+                                    ? "Manage scheduled recurring payments"
+                                    : "Schedule recurring payment"
+                                }
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
+                                  hasScheduledPayment
+                                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:border-emerald-500/30 dark:text-emerald-300"
+                                    : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                                }`}
+                              >
+                                <CalendarClock className="h-3 w-3" />
+                                Schedule
                               </button>
 
                               <button
@@ -1741,6 +1806,21 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
             );
             setReconcileDebt(null);
             void loadDebts();
+          }}
+        />
+      )}
+
+      {/* Schedule Recurring Payment Modal */}
+      {scheduleDebt && (
+        <ScheduleDebtPaymentModal
+          debt={scheduleDebt}
+          assets={assets}
+          existingSchedules={allScheduledPaymentsByDebt.get(scheduleDebt.id) ?? []}
+          onClose={() => setScheduleDebt(null)}
+          onNavigate={onNavigate}
+          onChanged={async (msg) => {
+            setStatusMsg(msg);
+            await loadDebts(true);
           }}
         />
       )}

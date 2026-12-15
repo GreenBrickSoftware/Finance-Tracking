@@ -118,6 +118,16 @@ export function getNextDueDateForDay(dueDay: number, fromDate: Date = new Date()
   return toIsoDate(candidate);
 }
 
+export function getDefaultNextPaymentDate(
+  dueDay: number | null | undefined,
+  fromDate: Date = new Date()
+): string {
+  if (typeof dueDay === "number" && Number.isInteger(dueDay) && dueDay >= 1 && dueDay <= 31) {
+    return getNextDueDateForDay(dueDay, fromDate);
+  }
+  return toIsoDate(fromDate);
+}
+
 export const DEBT_CATEGORY_LABELS: Record<DebtCategory, string> = {
   credit_card: "Credit Card",
   personal_loan: "Personal Loan",
