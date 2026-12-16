@@ -4,6 +4,18 @@ All notable changes to the **GreenBrickSoftware Debt & Cashflow Tracker** (`Fina
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.2] - 2026-12-16
+
+### Fixed
+
+- **Docker Container Healthcheck Compatibility (FT-35):** Moved the inline `Dockerfile` `HEALTHCHECK` Python one-liner into a dedicated stdlib-only script (`backend/scripts/healthcheck.py`) invoked via `CMD python /app/scripts/healthcheck.py`, avoiding `CMD-SHELL` quote-stripping failures in Dockhand/Traefik container configurations.
+
+## [1.1.1] - 2026-12-16
+
+### Added
+
+- **GHCR Release Publishing & Production Compose (FT-34):** Added a GitHub Actions workflow (`.github/workflows/docker-publish.yml`) to build and publish `linux/amd64` Docker images to GitHub Container Registry (`ghcr.io/greenbricksoftware/finance-tracking`) on `v*.*.*` release tags (and manual dispatch), along with `docker-compose.prod.yml` for Dockhand deployments.
+
 ## [1.1.0] - 2026-12-15
 
 ### Added
@@ -81,5 +93,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Ledger Confirmation & Lifecycle Controls:** Confirm-Before-Post transaction modal and Edit, Reverse, and Delete lifecycle management for recorded cashflow ledger entries.
 - **Containerization & Verification (GRE-14, GRE-15, GRE-16):** Multi-stage Dockerfile, SPA fallback serving, Docker Compose configuration, Cloudflare reverse-proxy hardening, expanded `pytest` edge-case coverage, and a live container smoke/persistence verification suite.
 
+[1.1.2]: https://github.com/GreenBrickSoftware/Finance-Tracking/compare/v1.1.1...v1.1.2
+[1.1.1]: https://github.com/GreenBrickSoftware/Finance-Tracking/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/GreenBrickSoftware/Finance-Tracking/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/GreenBrickSoftware/Finance-Tracking/releases/tag/v1.0.0
