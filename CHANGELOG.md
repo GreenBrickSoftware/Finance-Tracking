@@ -4,6 +4,23 @@ All notable changes to the **GreenBrickSoftware Debt & Cashflow Tracker** (`Fina
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-16
+
+### Added
+
+- **External PostgreSQL Database Support via `DATABASE_URL` (FT-36):**
+  - Added optional external PostgreSQL support via `psycopg[binary]`, with automatic `postgres://`/`postgresql://` → `postgresql+psycopg://` URL normalization, `QueuePool` connection pooling (`pool_pre_ping=True`, `pool_recycle=1800`), credential-masked startup logs, and preserved SQLite default behavior when `DATABASE_URL` is unset or blank.
+  - Wired `DATABASE_URL` into `docker-compose.yml`, `docker-compose.prod.yml`, and `.env.example`, and added PostgreSQL and Dockhand deployment documentation across `README.md`, `docs/architecture.md`, and `docs/data-model.md`.
+  - Added PostgreSQL configuration, engine/pooling, middleware, and ORM compatibility tests in `backend/tests/test_database_postgres.py`.
+
+### Changed
+
+- **Dialect-Agnostic Schema Inspection & Middleware Handling (FT-36):** Replaced SQLite-only `PRAGMA`/`sqlite_master` schema inspection with dialect-agnostic SQLAlchemy `inspect(conn)`, and bypassed `SqliteResilienceMiddleware` write serialization and retries when running on PostgreSQL.
+
+### Fixed
+
+- **Portable ORM Check Constraints & Boolean Defaults (FT-36):** Replaced SQLite-specific `GLOB` check constraints and `0`/`1` boolean server defaults in ORM models with portable SQLAlchemy expressions compatible with both SQLite and PostgreSQL.
+
 ## [1.1.2] - 2026-12-16
 
 ### Fixed
@@ -93,6 +110,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Ledger Confirmation & Lifecycle Controls:** Confirm-Before-Post transaction modal and Edit, Reverse, and Delete lifecycle management for recorded cashflow ledger entries.
 - **Containerization & Verification (GRE-14, GRE-15, GRE-16):** Multi-stage Dockerfile, SPA fallback serving, Docker Compose configuration, Cloudflare reverse-proxy hardening, expanded `pytest` edge-case coverage, and a live container smoke/persistence verification suite.
 
+[1.2.0]: https://github.com/GreenBrickSoftware/Finance-Tracking/compare/v1.1.2...v1.2.0
 [1.1.2]: https://github.com/GreenBrickSoftware/Finance-Tracking/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/GreenBrickSoftware/Finance-Tracking/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/GreenBrickSoftware/Finance-Tracking/compare/v1.0.0...v1.1.0
