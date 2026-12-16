@@ -3,7 +3,7 @@
 > [!NOTE]
 > **AI Assistance Disclosure:** Portions of this project—including boilerplate generation, debugging, and documentation—were developed with the assistance of AI tools. All code has been reviewed, tested, and validated by a human maintainer.
 
-A self-hosted, privacy-first personal finance web application for tracking debt balances, payments, asset accounts, net worth, payoff plans, and scheduled cashflow forecasts—built with **FastAPI**, **SQLite (WAL)**, and **React + TypeScript** in a single Docker container.
+A self-hosted, privacy-first personal finance web application for tracking debt balances, payments, asset accounts, net worth, payoff plans, and scheduled cashflow forecasts—built with **FastAPI**, **SQLite (WAL)** or external **PostgreSQL**, and **React + TypeScript** in a single Docker container.
 
 ## Privacy Model (Manual Entry Only)
 
@@ -12,7 +12,7 @@ A self-hosted, privacy-first personal finance web application for tracking debt 
 - **No third-party bank-syncing APIs** (no Plaid, Yodlee, Finicity, or MX integrations).
 - **No receipt OCR** or external document-scanning services.
 - **No granular transaction/spending categorization.**
-- All data stays on your own machine in a local SQLite database with full per-user isolation and one-click JSON/CSV export.
+- All data stays on your own infrastructure (a local SQLite file by default, or your own external PostgreSQL database) with full per-user isolation and one-click JSON/CSV export.
 
 ## Features
 
@@ -60,7 +60,8 @@ A self-hosted, privacy-first personal finance web application for tracking debt 
    | `SECRET_KEY` | *(required in prod)* | Secret key used to sign HS256 JWT session cookies. Generate a 32+ byte random hex string. |
    | `APP_PORT` | `8000` | Host port mapped to container port `8000`. |
    | `ALLOW_REGISTRATION` | `true` | Controls whether new user signups are allowed. Set to `false` after creating your initial account(s); `POST /api/auth/register` returns `403 Forbidden` when disabled. |
-   | `DATABASE_PATH` | `/data/finance.db` | SQLite database path inside the container (persisted on the host via `./data:/data`). |
+   | `DATABASE_URL` | *(unset)* | Optional external PostgreSQL connection URL (e.g., `postgresql://finance:password@postgres:5432/finance_tracking`). Takes precedence over `DATABASE_PATH`. Leave unset or blank to use SQLite. |
+   | `DATABASE_PATH` | `/data/finance.db` | SQLite database path inside the container (persisted on the host via `./data:/data`; ignored when `DATABASE_URL` points to PostgreSQL). |
    | `SQLITE_JOURNAL_MODE` | *(auto)* | Optional override (`WAL`, `DELETE`, `TRUNCATE`, `PERSIST`, `MEMORY`, `OFF`). Defaults to `WAL` on local filesystems and `DELETE` on Cloud Run / FUSE mounts (e.g., GCS FUSE). |
    | `SQLITE_BUSY_TIMEOUT_MS` | `30000` | SQLite busy-wait timeout in milliseconds. |
    | `FORWARDED_ALLOW_IPS` | `*` | Proxy IPs/CIDRs trusted by Uvicorn `--proxy-headers`. Keep `*` behind Cloudflare Tunnel or dynamic Docker proxy networks, or restrict to specific proxy CIDRs (e.g. `127.0.0.1,172.16.0.0/12`). |
@@ -106,8 +107,32 @@ For production or homelab deployments using prebuilt images (such as [Dockhand](
 2. **Configure stack environment variables:**
    - **Required:** `SECRET_KEY` — generate a random 32+ byte secret with `openssl rand -hex 32`. `docker-compose.prod.yml` intentionally refuses to start if `SECRET_KEY` is unset so production instances never boot with a placeholder key.
    - **Recommended after initial setup:** set `ALLOW_REGISTRATION=false` once your initial account(s) are created, and optionally override `APP_PORT` or `FORWARDED_ALLOW_IPS` as needed.
-3. **Persistence:** `docker-compose.prod.yml` mounts the named Docker volume `finance_tracking_data` at `/data` (`/data/finance.db`), keeping your SQLite database intact across container updates and Dockhand stack recreations.
+3. **Persistence:** By default, `docker-compose.prod.yml` mounts the named Docker volume `finance_tracking_data` at `/data` (`/data/finance.db`), keeping your SQLite database intact across container updates and Dockhand stack recreations. If you configure `DATABASE_URL` for an external PostgreSQL database, `/data` persistence is optional and no SQLite file is created.
 4. **Release images & GHCR visibility:** Pushing a semver release tag (`v*.*.*`) automatically builds and publishes a `linux/amd64` image to `ghcr.io/greenbricksoftware/finance-tracking` (tagged with the version, `major.minor`, and `latest` for non-prerelease tags; manual `workflow_dispatch` runs are also supported). On first publish, ensure the `finance-tracking` package visibility in GitHub Packages is set to **Public** so Dockhand can pull `:latest` without registry authentication.
+
+### Using an External PostgreSQL Database (Docker / Dockhand)
+
+To store data in an existing PostgreSQL container (for example, `postgres:16-alpine`) instead of embedded SQLite:
+
+1. **Create a dedicated database and user** in your PostgreSQL instance:
+
+   ```sql
+   CREATE USER finance WITH PASSWORD 'replace-with-strong-password';
+   CREATE DATABASE finance_tracking OWNER finance;
+   ```
+
+2. **Attach both containers to a shared Docker network**:
+   - Ensure the `Finance-Tracking` container and your PostgreSQL container share a Docker bridge network (in Dockhand, add your existing Postgres network to the stack or attach the container to that network) so the Postgres container hostname (e.g., `postgres`) resolves over Docker DNS.
+3. **Set `DATABASE_URL` in your stack/environment**:
+
+   ```env
+   DATABASE_URL=postgresql://finance:replace-with-strong-password@postgres:5432/finance_tracking
+   ```
+
+   - Both `postgresql://` and `postgres://` URLs are automatically normalized to `postgresql+psycopg://` (psycopg v3 binary driver).
+   - Startup logs automatically mask the password (for example, `PostgreSQL initialized (url=postgresql+psycopg://finance:***@postgres:5432/finance_tracking, pool=QueuePool)`).
+   - Tables, indexes, and constraints are initialized idempotently on startup (`init_db()`), with connection health checks (`pool_pre_ping=True`) and periodic connection recycling (`pool_recycle=1800`) so the app recovers cleanly across PostgreSQL restarts.
+   - Because all state lives in PostgreSQL, the `/data` volume mount is optional when `DATABASE_URL` is configured.
 
 ## Reverse Proxy & Cloudflare Tunnel
 
@@ -127,7 +152,7 @@ The container is preconfigured for TLS-terminating reverse proxies (Cloudflare T
 
 ## Tech Stack
 
-- **Backend**: Python 3.12+, FastAPI, SQLAlchemy 2.x, Pydantic v2, Uvicorn, Argon2id (`argon2-cffi`), PyJWT, SQLite (WAL)
+- **Backend**: Python 3.12+, FastAPI, SQLAlchemy 2.x, Pydantic v2, Uvicorn, Argon2id (`argon2-cffi`), PyJWT, SQLite (WAL) / PostgreSQL (`psycopg` v3)
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Recharts, Lucide React
 - **Runtime**: Single multi-stage Docker container serving the compiled SPA and `/api/*` from port `8000`
 

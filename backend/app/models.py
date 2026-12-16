@@ -11,7 +11,9 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    false,
     text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -21,6 +23,17 @@ from app.database import Base
 def utcnow() -> datetime:
     """Return a timezone-aware UTC timestamp."""
     return datetime.now(timezone.utc)
+
+
+_ACCOUNT_LAST4_CHECK_SQL = (
+    "account_last4 IS NULL OR ("
+    "length(account_last4) = 4 "
+    "AND substr(account_last4, 1, 1) IN ('0', '1', '2', '3', '4', '5', '6', '7', '8', '9') "
+    "AND substr(account_last4, 2, 1) IN ('0', '1', '2', '3', '4', '5', '6', '7', '8', '9') "
+    "AND substr(account_last4, 3, 1) IN ('0', '1', '2', '3', '4', '5', '6', '7', '8', '9') "
+    "AND substr(account_last4, 4, 1) IN ('0', '1', '2', '3', '4', '5', '6', '7', '8', '9')"
+    ")"
+)
 
 
 class User(Base):
@@ -102,7 +115,7 @@ class DebtAccount(Base):
             name="ck_debt_accounts_original_balance_non_negative",
         ),
         CheckConstraint(
-            "account_last4 IS NULL OR (length(account_last4) = 4 AND account_last4 GLOB '[0-9][0-9][0-9][0-9]')",
+            _ACCOUNT_LAST4_CHECK_SQL,
             name="ck_debt_accounts_account_last4",
         ),
     )
@@ -246,7 +259,7 @@ class ScheduledDebtCharge(Base):
     next_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     is_active: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("1")
+        Boolean, nullable=False, default=True, server_default=true()
     )
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_reconciled_date: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -273,7 +286,7 @@ class AssetAccount(Base):
             name="ck_asset_accounts_subtype",
         ),
         CheckConstraint(
-            "account_last4 IS NULL OR (length(account_last4) = 4 AND account_last4 GLOB '[0-9][0-9][0-9][0-9]')",
+            _ACCOUNT_LAST4_CHECK_SQL,
             name="ck_asset_accounts_account_last4",
         ),
     )
@@ -407,10 +420,10 @@ class CashflowLedger(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     posted_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     is_recurring: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("0")
+        Boolean, nullable=False, default=False, server_default=false()
     )
     is_reversed: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("0")
+        Boolean, nullable=False, default=False, server_default=false()
     )
     reversed_entry_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
 
@@ -515,7 +528,7 @@ class EmailNotificationSettings(Base):
         index=True,
     )
     enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("0")
+        Boolean, nullable=False, default=False, server_default=false()
     )
     smtp_host: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     smtp_port: Mapped[int] = mapped_column(Integer, nullable=False, default=587)
@@ -528,11 +541,11 @@ class EmailNotificationSettings(Base):
     )
     to_email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     upcoming_enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("1")
+        Boolean, nullable=False, default=True, server_default=true()
     )
     upcoming_days: Mapped[str] = mapped_column(String(64), nullable=False, default="[1, 3, 7]")
     low_balance_enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("1")
+        Boolean, nullable=False, default=True, server_default=true()
     )
     low_balance_days: Mapped[str] = mapped_column(
         String(64), nullable=False, default="[7, 14, 21, 30]"
@@ -541,7 +554,7 @@ class EmailNotificationSettings(Base):
         Numeric(12, 2), nullable=False, default=Decimal("0.00")
     )
     missed_items_enabled: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("1")
+        Boolean, nullable=False, default=True, server_default=true()
     )
     digest_hour_utc: Mapped[int] = mapped_column(Integer, nullable=False, default=13)
     last_evaluated_at: Mapped[datetime | None] = mapped_column(

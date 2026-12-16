@@ -4,6 +4,7 @@ services:
     ports:
       - "${APP_PORT:-8000}:8000"
     environment:
+      DATABASE_URL: ${DATABASE_URL:-}
       DATABASE_PATH: ${DATABASE_PATH:-/data/finance.db}
       SQLITE_JOURNAL_MODE: ${SQLITE_JOURNAL_MODE:-}
       SQLITE_BUSY_TIMEOUT_MS: ${SQLITE_BUSY_TIMEOUT_MS:-30000}

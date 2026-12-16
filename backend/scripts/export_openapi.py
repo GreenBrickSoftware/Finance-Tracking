@@ -9,7 +9,8 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-# Use in-memory DB during static OpenAPI generation so no local file is touched.
+# Use in-memory DB during static OpenAPI generation so no local file or external DB is touched.
+os.environ["DATABASE_URL"] = ""
 os.environ.setdefault("DATABASE_PATH", ":memory:")
 os.environ.setdefault("EMAIL_SCHEDULER_ENABLED", "false")
 

@@ -2,7 +2,21 @@
 
 ## Storage Engine
 
-SQLite stored at `DATABASE_PATH` (default `/data/finance.db`). Every SQLite connection enforces:
+`Finance-Tracking` supports both embedded **SQLite** (default) and external **PostgreSQL** via SQLAlchemy 2.x:
+
+### PostgreSQL (Optional via `DATABASE_URL`)
+
+When `DATABASE_URL` is set to a non-empty value, it takes precedence over `DATABASE_PATH`:
+
+- **URL Normalization:** `postgres://...` and `postgresql://...` are automatically normalized to `postgresql+psycopg://...` (using the `psycopg[binary]` v3 driver). Explicit driver URLs (such as `postgresql+psycopg://...`) are preserved verbatim. Blank or whitespace-only `DATABASE_URL` values fall back cleanly to SQLite.
+- **Connection Pooling & Recovery:** Uses SQLAlchemy `QueuePool` with `pool_pre_ping=True` and `pool_recycle=1800` (configurable via `DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW`, `DATABASE_POOL_RECYCLE_SECONDS`) so connections recover cleanly after external PostgreSQL restarts or idle drops.
+- **Isolation from SQLite Paths:** SQLite `connect_args`, `PRAGMA` event listeners, `/data` directory creation, and `SqliteResilienceMiddleware` retries/write-serialization are all skipped automatically when running against PostgreSQL. Startup logs redact credentials using SQLAlchemy's `render_as_string(hide_password=True)`.
+- **Dockhand / Docker Network Setup:** Attach the app container to the same Docker network as your PostgreSQL container (e.g., `postgres:16-alpine`), create a database and user, and set `DATABASE_URL=postgresql://<user>:<password>@<postgres-host>:5432/<dbname>`. The `/data` volume mount is optional when using PostgreSQL.
+- **Idempotent Schema Initialization (`init_db()`):** Creates all 10 tables, indexes, foreign keys, and portable CHECK constraints via `Base.metadata.create_all()`, then inspects existing tables with SQLAlchemy `inspect(conn)` (zero `PRAGMA` or `sqlite_master` calls) to add any missing columns or indexes using PostgreSQL-native DDL.
+
+### SQLite (Default via `DATABASE_PATH`)
+
+When `DATABASE_URL` is unset or blank, data is stored in SQLite at `DATABASE_PATH` (default `/data/finance.db`). Every SQLite connection enforces:
 
 ```sql
 PRAGMA busy_timeout=30000;
@@ -61,7 +75,7 @@ PRAGMA journal_mode=WAL;    -- auto-switches to DELETE on Cloud Run / FUSE mount
 
 ## Cascading Deletion
 
-Deleting a `users` row cascades across all 9 child tables via both SQLite `ON DELETE CASCADE` (`PRAGMA foreign_keys=ON`) and SQLAlchemy ORM cascades, preserving complete isolation for all other users.
+Deleting a `users` row cascades across all 9 child tables via both database-level `ON DELETE CASCADE` foreign keys (enforced natively in PostgreSQL and via `PRAGMA foreign_keys=ON` in SQLite) and SQLAlchemy ORM cascades, preserving complete isolation for all other users.
 
 ## JSON Backup Export & Atomic Restore
 

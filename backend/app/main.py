@@ -17,9 +17,12 @@ from app.config import get_settings
 from app.database import (
     check_db_connection,
     engine,
+    format_safe_database_url,
     get_db,
     get_engine_sqlite_config,
     init_db,
+    is_postgresql_engine,
+    is_sqlite_engine,
     is_transient_sqlite_error,
     should_serialize_sqlite_writes,
 )
@@ -47,10 +50,12 @@ class SqliteResilienceMiddleware:
         self,
         app_asgi: Any,
         *,
+        enabled_predicate: Callable[[], bool] = is_sqlite_engine,
         serialize_writes_predicate: Callable[[], bool] = should_serialize_sqlite_writes,
         retry_delays: tuple[float, ...] = _SQLITE_READ_RETRY_DELAYS,
     ) -> None:
         self.app = app_asgi
+        self._enabled_predicate = enabled_predicate
         self._serialize_writes_predicate = serialize_writes_predicate
         self._retry_delays = retry_delays
         self._write_locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
@@ -66,7 +71,7 @@ class SqliteResilienceMiddleware:
         return lock
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope.get("type") != "http":
+        if scope.get("type") != "http" or not self._enabled_predicate():
             await self.app(scope, receive, send)
             return
 
@@ -137,16 +142,25 @@ def _is_reserved_backend_path(normalized_path: str) -> bool:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    """Initialize SQLite schema idempotently and run the optional email scheduler."""
+    """Initialize database schema idempotently and run the optional email scheduler."""
     init_db()
-    sqlite_cfg = get_engine_sqlite_config(engine)
-    logger.info(
-        "SQLite initialized (path=%s, journal_mode=%s, pool=%s, busy_timeout_ms=%s)",
-        sqlite_cfg.get("sqlite_database_path", engine.url.database),
-        sqlite_cfg.get("sqlite_journal_mode", "WAL"),
-        "NullPool" if sqlite_cfg.get("sqlite_use_null_pool") else type(engine.pool).__name__,
-        sqlite_cfg.get("sqlite_busy_timeout_ms", 30000),
-    )
+    if is_sqlite_engine(engine):
+        sqlite_cfg = get_engine_sqlite_config(engine)
+        logger.info(
+            "SQLite initialized (path=%s, journal_mode=%s, pool=%s, busy_timeout_ms=%s)",
+            sqlite_cfg.get("sqlite_database_path", engine.url.database),
+            sqlite_cfg.get("sqlite_journal_mode", "WAL"),
+            "NullPool" if sqlite_cfg.get("sqlite_use_null_pool") else type(engine.pool).__name__,
+            sqlite_cfg.get("sqlite_busy_timeout_ms", 30000),
+        )
+    else:
+        backend_label = "PostgreSQL" if is_postgresql_engine(engine) else engine.dialect.name
+        logger.info(
+            "%s initialized (url=%s, pool=%s)",
+            backend_label,
+            format_safe_database_url(engine),
+            type(engine.pool).__name__,
+        )
     settings_provider = application.dependency_overrides.get(get_settings, get_settings)
     active_settings = settings_provider()
 

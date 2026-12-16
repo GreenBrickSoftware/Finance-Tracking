@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,7 +16,11 @@ class Settings(BaseSettings):
     APP_NAME: str = "Debt & Cashflow Tracker"
     APP_VERSION: str = "0.1.0"
 
+    DATABASE_URL: str | None = None
     DATABASE_PATH: str = "/data/finance.db"
+    DATABASE_POOL_SIZE: int = 5
+    DATABASE_MAX_OVERFLOW: int = 10
+    DATABASE_POOL_RECYCLE_SECONDS: int = 1800
     SQLITE_JOURNAL_MODE: str | None = None
     SQLITE_BUSY_TIMEOUT_MS: int = 30000
 
@@ -35,6 +40,16 @@ class Settings(BaseSettings):
     EMAIL_SCHEDULER_ENABLED: bool = True
     EMAIL_SCHEDULER_INTERVAL_MINUTES: int = 60
     SMTP_TIMEOUT_SECONDS: int = 15
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def _normalize_empty_database_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned if cleaned else None
+        return value
 
     @property
     def cors_origins_list(self) -> list[str]:

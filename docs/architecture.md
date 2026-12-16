@@ -2,7 +2,7 @@
 
 ## Stack
 
-- **Backend**: Python 3.12+, FastAPI, SQLAlchemy 2.x, Pydantic v2, Uvicorn, SQLite (WAL mode).
+- **Backend**: Python 3.12+, FastAPI, SQLAlchemy 2.x, Pydantic v2, Uvicorn, SQLite (WAL mode) or external PostgreSQL (`psycopg` v3).
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Recharts, Lucide React.
 - **Containerization**: Single multi-stage Docker container (root `Dockerfile` + `docker-compose.yml`), exposing port `8000` and mounting `./data:/data` for persistent `/data/finance.db` storage.
 
@@ -21,8 +21,8 @@
 ## Codebase Map
 
 - `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `.env.example` — Multi-stage full-stack container build, runtime volume/env wiring, and reverse-proxy defaults.
-- `backend/app/config.py` — Environment-driven settings (`DATABASE_PATH`, `SQLITE_JOURNAL_MODE`, `SQLITE_BUSY_TIMEOUT_MS`, `SECRET_KEY`, `ALLOW_REGISTRATION`, `FORWARDED_ALLOW_IPS`, `STATIC_DIR`, `EMAIL_SCHEDULER_ENABLED`, `EMAIL_SCHEDULER_INTERVAL_MINUTES`, `SMTP_TIMEOUT_SECONDS`, etc.).
-- `backend/app/database.py` — SQLite engine/session with per-connection `PRAGMA busy_timeout`, `PRAGMA foreign_keys=ON`, `PRAGMA temp_store=MEMORY`, environment-aware journal mode (`WAL` on local disks, automatic `DELETE` + `NullPool` + startup WAL-to-DELETE checkpoint transition on Cloud Run / FUSE mounts, overridable via `SQLITE_JOURNAL_MODE`), and idempotent `init_db()`.
+- `backend/app/config.py` — Environment-driven settings (`DATABASE_URL`, `DATABASE_PATH`, `DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW`, `DATABASE_POOL_RECYCLE_SECONDS`, `SQLITE_JOURNAL_MODE`, `SQLITE_BUSY_TIMEOUT_MS`, `SECRET_KEY`, `ALLOW_REGISTRATION`, `FORWARDED_ALLOW_IPS`, `STATIC_DIR`, `EMAIL_SCHEDULER_ENABLED`, `EMAIL_SCHEDULER_INTERVAL_MINUTES`, `SMTP_TIMEOUT_SECONDS`, etc.).
+- `backend/app/database.py` — Dialect-aware SQLAlchemy engine/session supporting external PostgreSQL (`DATABASE_URL`, `psycopg` v3, `QueuePool` with `pool_pre_ping=True` & `pool_recycle=1800`, credential-masked logging) and embedded SQLite (`DATABASE_PATH`, per-connection `PRAGMA busy_timeout`, `PRAGMA foreign_keys=ON`, `PRAGMA temp_store=MEMORY`, environment-aware journal mode `WAL` on local disks / `DELETE` + `NullPool` on Cloud Run / FUSE), plus dialect-agnostic idempotent `init_db()`.
 - `backend/app/models.py` — 9-table ORM schema (including `payoff_plans`, `email_notification_settings`, and `email_notification_logs`).
 - `backend/app/schemas/` — Locked Pydantic v2 request/response, analytics, and email notification contracts.
 - `backend/app/auth.py` — Argon2id hashing, PyJWT tokens, Cloudflare/reverse-proxy-aware cookies and client IP extraction, login rate limiter, and `get_current_user` dependency.

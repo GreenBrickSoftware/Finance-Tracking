@@ -6,6 +6,7 @@ services:
     ports:
       - "${APP_PORT:-8000}:8000"
     environment:
+      DATABASE_URL: ${DATABASE_URL:-}
       DATABASE_PATH: ${DATABASE_PATH:-/data/finance.db}
       SECRET_KEY: ${SECRET_KEY:-dev-insecure-change-me-in-production-32bytes}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-10080}

@@ -7,7 +7,8 @@ import sqlite3
 from typing import Any
 from weakref import WeakKeyDictionary
 
-from sqlalchemy import Engine, create_engine, event, text
+from sqlalchemy import Engine, create_engine, event, inspect, text
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import OperationalError as SQLAlchemyOperationalError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import NullPool, StaticPool
@@ -345,27 +346,137 @@ def _transition_wal_to_rollback_if_needed(
                 logger.warning("Could not remove stale SQLite -shm file %s: %s", shm_file, exc)
 
 
-def build_sqlite_url(database_path: str) -> str:
+def build_sqlite_url(database_path: str, *, create_parent_dir: bool = True) -> str:
     """Convert a filesystem path or :memory: into a SQLAlchemy SQLite URL."""
     if database_path == ":memory:":
         return "sqlite:///:memory:"
     db_file = Path(database_path)
-    db_file.parent.mkdir(parents=True, exist_ok=True)
+    if create_parent_dir:
+        db_file.parent.mkdir(parents=True, exist_ok=True)
     return f"sqlite:///{db_file.as_posix()}"
 
 
-def create_db_engine(
-    database_path: str,
+def normalize_database_url(database_url: str | None) -> str | None:
+    """Normalize an explicit DATABASE_URL for SQLAlchemy + psycopg v3.
+
+    Empty or whitespace-only values return None so callers cleanly fall back to SQLite.
+    ``postgres://`` and ``postgresql://`` are normalized to ``postgresql+psycopg://``,
+    while explicit driver URLs (e.g., ``postgresql+psycopg://`` or ``sqlite:///``) are
+    preserved intact.
+    """
+    if database_url is None:
+        return None
+    cleaned = database_url.strip()
+    if not cleaned:
+        return None
+    lower = cleaned.lower()
+    if lower.startswith("postgres://"):
+        return "postgresql+psycopg://" + cleaned[len("postgres://") :]
+    if lower.startswith("postgresql://"):
+        return "postgresql+psycopg://" + cleaned[len("postgresql://") :]
+    return cleaned
+
+
+def resolve_database_url(
     *,
+    database_url: str | None = None,
+    database_path: str | None = None,
+    create_sqlite_parent_dir: bool = True,
+) -> str:
+    """Resolve the effective SQLAlchemy database URL (non-empty DATABASE_URL > DATABASE_PATH)."""
+    normalized_url = normalize_database_url(database_url)
+    if normalized_url is not None:
+        parsed = make_url(normalized_url)
+        if (
+            create_sqlite_parent_dir
+            and parsed.get_backend_name() == "sqlite"
+            and parsed.database
+            and parsed.database != ":memory:"
+        ):
+            Path(parsed.database).parent.mkdir(parents=True, exist_ok=True)
+        return normalized_url
+
+    effective_path = database_path if database_path is not None else get_settings().DATABASE_PATH
+    return build_sqlite_url(effective_path, create_parent_dir=create_sqlite_parent_dir)
+
+
+def format_safe_database_url(url_or_engine: Engine | URL | str) -> str:
+    """Format a database URL with credentials masked so passwords are never logged."""
+    if isinstance(url_or_engine, Engine):
+        url_obj = url_or_engine.url
+    elif isinstance(url_or_engine, URL):
+        url_obj = url_or_engine
+    else:
+        url_obj = make_url(url_or_engine)
+    return url_obj.render_as_string(hide_password=True)
+
+
+def create_db_engine(
+    database_path: str | None = None,
+    *,
+    database_url: str | None = None,
     journal_mode: str | None = None,
     busy_timeout_ms: int | None = None,
     use_null_pool: bool | None = None,
     proc_mounts_path: Path = Path("/proc/mounts"),
+    pool_size: int | None = None,
+    max_overflow: int | None = None,
+    pool_recycle: int | None = None,
 ) -> Engine:
-    """Create a SQLite SQLAlchemy engine with environment-safe pooling and PRAGMA enforcement."""
-    url = build_sqlite_url(database_path)
+    """Create a SQLAlchemy engine for PostgreSQL (via DATABASE_URL) or SQLite (via DATABASE_PATH)."""
+    effective_url_input = database_url
+    effective_path_input = database_path
+    if effective_url_input is None and effective_path_input is None:
+        app_settings = get_settings()
+        effective_url_input = app_settings.DATABASE_URL
+        effective_path_input = app_settings.DATABASE_PATH
+
+    resolved_url = resolve_database_url(
+        database_url=effective_url_input,
+        database_path=effective_path_input,
+        create_sqlite_parent_dir=True,
+    )
+    parsed_url = make_url(resolved_url)
+    backend_name = parsed_url.get_backend_name()
+
+    if backend_name != "sqlite":
+        app_settings = get_settings()
+        engine_kwargs: dict[str, Any] = {
+            "future": True,
+            "pool_pre_ping": True,
+        }
+        if use_null_pool:
+            engine_kwargs["poolclass"] = NullPool
+        else:
+            effective_pool_size = max(
+                1,
+                int(pool_size if pool_size is not None else app_settings.DATABASE_POOL_SIZE),
+            )
+            effective_max_overflow = max(
+                0,
+                int(
+                    max_overflow
+                    if max_overflow is not None
+                    else app_settings.DATABASE_MAX_OVERFLOW
+                ),
+            )
+            effective_pool_recycle = int(
+                pool_recycle
+                if pool_recycle is not None
+                else app_settings.DATABASE_POOL_RECYCLE_SECONDS
+            )
+            engine_kwargs["pool_size"] = effective_pool_size
+            engine_kwargs["max_overflow"] = effective_max_overflow
+            engine_kwargs["pool_recycle"] = effective_pool_recycle
+        return create_engine(resolved_url, **engine_kwargs)
+
+    effective_sqlite_path = (
+        effective_path_input
+        if normalize_database_url(effective_url_input) is None and effective_path_input is not None
+        else (parsed_url.database or ":memory:")
+    )
     effective_journal_mode = resolve_sqlite_journal_mode(
-        database_path,
+        effective_sqlite_path,
         configured_mode=journal_mode,
         proc_mounts_path=proc_mounts_path,
     )
@@ -378,34 +489,37 @@ def create_db_engine(
         ),
     )
     is_fuse_or_cloud_run = is_fuse_or_cloud_run_sqlite(
-        database_path,
+        effective_sqlite_path,
         proc_mounts_path=proc_mounts_path,
     )
     effective_null_pool = (
         use_null_pool
         if use_null_pool is not None
-        else (database_path != ":memory:" and (is_fuse_or_cloud_run or effective_journal_mode != "WAL"))
+        else (
+            effective_sqlite_path != ":memory:"
+            and (is_fuse_or_cloud_run or effective_journal_mode != "WAL")
+        )
     )
 
-    engine_kwargs: dict[str, Any] = {
+    sqlite_engine_kwargs: dict[str, Any] = {
         "connect_args": {
             "check_same_thread": False,
             "timeout": max(1.0, effective_busy_timeout / 1000.0),
         },
         "future": True,
     }
-    if database_path == ":memory:":
-        engine_kwargs["poolclass"] = StaticPool
+    if effective_sqlite_path == ":memory:":
+        sqlite_engine_kwargs["poolclass"] = StaticPool
     elif effective_null_pool:
         # On Cloud Run / GCS FUSE, NullPool closes file handles after each request so
         # GCS object replacements on write never leave stale open fds (ESTALE -> disk I/O error).
-        engine_kwargs["poolclass"] = NullPool
+        sqlite_engine_kwargs["poolclass"] = NullPool
     else:
-        engine_kwargs["pool_pre_ping"] = True
+        sqlite_engine_kwargs["pool_pre_ping"] = True
 
-    db_engine = create_engine(url, **engine_kwargs)
+    db_engine = create_engine(resolved_url, **sqlite_engine_kwargs)
     _ENGINE_SQLITE_CONFIG[db_engine] = {
-        "sqlite_database_path": database_path,
+        "sqlite_database_path": effective_sqlite_path,
         "sqlite_journal_mode": effective_journal_mode,
         "sqlite_busy_timeout_ms": effective_busy_timeout,
         "sqlite_use_null_pool": effective_null_pool,
@@ -424,13 +538,32 @@ def create_db_engine(
     return db_engine
 
 
+def is_sqlite_engine(target_engine: Engine | None = None) -> bool:
+    """Return True if the active engine uses the SQLite dialect."""
+    active_engine = target_engine or engine
+    return active_engine.dialect.name == "sqlite"
+
+
+def is_postgresql_engine(target_engine: Engine | None = None) -> bool:
+    """Return True if the active engine uses the PostgreSQL dialect."""
+    active_engine = target_engine or engine
+    return active_engine.dialect.name == "postgresql"
+
+
 def get_engine_sqlite_config(target_engine: Engine | None = None) -> dict[str, Any]:
     """Return resolved SQLite runtime configuration metadata for the given engine."""
     active_engine = target_engine or engine
     return dict(_ENGINE_SQLITE_CONFIG.get(active_engine, {}))
 
 
-engine: Engine = create_db_engine(get_settings().DATABASE_PATH)
+_startup_settings = get_settings()
+engine: Engine = create_db_engine(
+    database_path=_startup_settings.DATABASE_PATH,
+    database_url=_startup_settings.DATABASE_URL,
+    pool_size=_startup_settings.DATABASE_POOL_SIZE,
+    max_overflow=_startup_settings.DATABASE_MAX_OVERFLOW,
+    pool_recycle=_startup_settings.DATABASE_POOL_RECYCLE_SECONDS,
+)
 SessionLocal = sessionmaker(
     bind=engine,
     autocommit=False,
@@ -440,7 +573,9 @@ SessionLocal = sessionmaker(
 
 
 def should_serialize_sqlite_writes(target_engine: Engine | None = None) -> bool:
-    """Return True when the active engine targets Cloud Run / FUSE and benefits from write serialization."""
+    """Return True when the active engine targets Cloud Run / FUSE SQLite and benefits from write serialization."""
+    if not is_sqlite_engine(target_engine):
+        return False
     cfg = get_engine_sqlite_config(target_engine)
     return bool(cfg.get("sqlite_is_fuse_or_cloud_run") or cfg.get("sqlite_use_null_pool"))
 
@@ -565,20 +700,21 @@ def _migrate_sqlite_schema_if_needed(active_engine: Engine) -> None:
         "email_notification_logs",
     )
 
+    existing_columns_by_table: dict[str, set[str]] = {}
     with active_engine.connect() as conn:
-        master_rows = dict(
-            conn.execute(
-                text("SELECT name, sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL")
-            ).fetchall()
-        )
+        inspector = inspect(conn)
+        existing_tables = set(inspector.get_table_names())
         tables_to_rebuild: list[tuple[str, list[str]]] = []
         for table_name in migratable_tables:
-            create_sql = master_rows.get(table_name)
-            if not create_sql:
+            if table_name not in existing_tables:
                 continue
-            col_rows = conn.execute(text(f'PRAGMA table_info("{table_name}");')).fetchall()
-            existing_col_list = [row[1] for row in col_rows]
-            if _table_needs_migration(table_name, create_sql, set(existing_col_list)):
+            existing_col_list = [col["name"] for col in inspector.get_columns(table_name)]
+            existing_columns_by_table[table_name] = set(existing_col_list)
+            check_constraints_sql = " ".join(
+                str(ck.get("sqltext") or "")
+                for ck in inspector.get_check_constraints(table_name)
+            )
+            if _table_needs_migration(table_name, check_constraints_sql, set(existing_col_list)):
                 tables_to_rebuild.append((table_name, existing_col_list))
 
     if not tables_to_rebuild:
@@ -653,10 +789,11 @@ def _migrate_sqlite_schema_if_needed(active_engine: Engine) -> None:
                     "debt_payments" in rebuilt_map
                     and "source_asset_id" not in rebuilt_map["debt_payments"]
                 ):
-                    ledger_cols = {
-                        row[1]
-                        for row in cursor.execute('PRAGMA table_info("cashflow_ledger");').fetchall()
-                    }
+                    ledger_cols = (
+                        {col.name for col in Base.metadata.tables["cashflow_ledger"].columns}
+                        if "cashflow_ledger" in rebuilt_map
+                        else existing_columns_by_table.get("cashflow_ledger", set())
+                    )
                     if "linked_payment_id" in ledger_cols and "is_reversed" in ledger_cols:
                         cursor.execute(
                             """
@@ -694,6 +831,64 @@ def _migrate_sqlite_schema_if_needed(active_engine: Engine) -> None:
         raw_conn.close()
 
 
+def _compile_add_column_ddl(table_name: str, column: Any, dialect: Any) -> str:
+    """Compile a dialect-aware ALTER TABLE ... ADD COLUMN DDL statement."""
+    preparer = dialect.identifier_preparer
+    quoted_table = preparer.quote(table_name)
+    quoted_col = preparer.quote(column.name)
+    col_type = column.type.compile(dialect=dialect)
+
+    parts = [f"ALTER TABLE {quoted_table} ADD COLUMN {quoted_col} {col_type}"]
+    if column.server_default is not None:
+        default_arg = column.server_default.arg
+        if isinstance(default_arg, str):
+            default_sql = default_arg
+        else:
+            default_sql = str(
+                default_arg.compile(
+                    dialect=dialect,
+                    compile_kwargs={"literal_binds": True},
+                )
+            )
+        parts.append(f"DEFAULT {default_sql}")
+
+    if not column.nullable and column.server_default is not None:
+        parts.append("NOT NULL")
+    return " ".join(parts)
+
+
+def _migrate_non_sqlite_schema_if_needed(active_engine: Engine) -> None:
+    """Idempotently add missing columns and indexes on PostgreSQL / non-SQLite dialects."""
+    with active_engine.begin() as conn:
+        inspector = inspect(conn)
+        existing_tables = set(inspector.get_table_names())
+
+        for table_obj in Base.metadata.sorted_tables:
+            table_name = table_obj.name
+            if table_name not in existing_tables:
+                continue
+
+            existing_columns = {col["name"] for col in inspector.get_columns(table_name)}
+            for column in table_obj.columns:
+                if column.name not in existing_columns:
+                    ddl = _compile_add_column_ddl(table_name, column, active_engine.dialect)
+                    conn.execute(text(ddl))
+
+            existing_indexes = {
+                idx["name"]
+                for idx in inspector.get_indexes(table_name)
+                if idx.get("name")
+            }
+            for idx in table_obj.indexes:
+                if idx.name and idx.name not in existing_indexes:
+                    idx_ddl = str(
+                        CreateIndex(idx, if_not_exists=True).compile(
+                            dialect=active_engine.dialect
+                        )
+                    )
+                    conn.execute(text(idx_ddl))
+
+
 def init_db(target_engine: Engine | None = None) -> None:
     """Idempotently create and migrate all database tables."""
     # Ensure ORM models are imported and registered on Base.metadata.
@@ -715,7 +910,10 @@ def init_db(target_engine: Engine | None = None) -> None:
             )
 
     Base.metadata.create_all(bind=active_engine)
-    _migrate_sqlite_schema_if_needed(active_engine)
+    if active_engine.dialect.name == "sqlite":
+        _migrate_sqlite_schema_if_needed(active_engine)
+    else:
+        _migrate_non_sqlite_schema_if_needed(active_engine)
 
 
 def get_db() -> Generator[Session, None, None]:
