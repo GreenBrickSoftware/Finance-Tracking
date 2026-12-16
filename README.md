@@ -95,6 +95,20 @@ Pull the latest changes and rebuild the container—your SQLite data in `./data`
 git pull && docker compose up -d --build
 ```
 
+## Dockhand / Production Docker Compose
+
+For production or homelab deployments using prebuilt images (such as [Dockhand](https://dockhand.pro/) Git Stacks), use [`docker-compose.prod.yml`](docker-compose.prod.yml) instead of building locally:
+
+1. **Create a Git Stack in Dockhand** pointing at this repository:
+   - **Repository URL:** `https://github.com/GreenBrickSoftware/Finance-Tracking`
+   - **Branch:** `main`
+   - **Compose file:** `docker-compose.prod.yml`
+2. **Configure stack environment variables:**
+   - **Required:** `SECRET_KEY` — generate a random 32+ byte secret with `openssl rand -hex 32`. `docker-compose.prod.yml` intentionally refuses to start if `SECRET_KEY` is unset so production instances never boot with a placeholder key.
+   - **Recommended after initial setup:** set `ALLOW_REGISTRATION=false` once your initial account(s) are created, and optionally override `APP_PORT` or `FORWARDED_ALLOW_IPS` as needed.
+3. **Persistence:** `docker-compose.prod.yml` mounts the named Docker volume `finance_tracking_data` at `/data` (`/data/finance.db`), keeping your SQLite database intact across container updates and Dockhand stack recreations.
+4. **Release images & GHCR visibility:** Pushing a semver release tag (`v*.*.*`) automatically builds and publishes a `linux/amd64` image to `ghcr.io/greenbricksoftware/finance-tracking` (tagged with the version, `major.minor`, and `latest` for non-prerelease tags; manual `workflow_dispatch` runs are also supported). On first publish, ensure the `finance-tracking` package visibility in GitHub Packages is set to **Public** so Dockhand can pull `:latest` without registry authentication.
+
 ## Reverse Proxy & Cloudflare Tunnel
 
 The container is preconfigured for TLS-terminating reverse proxies (Cloudflare Tunnel, Cloudflare Proxy, Nginx, Caddy, Traefik):
