@@ -4,12 +4,13 @@ from contextlib import asynccontextmanager, suppress
 import logging
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from weakref import WeakKeyDictionary
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic.json_schema import models_json_schema
 from sqlalchemy.orm import Session
 
@@ -201,9 +202,39 @@ def create_app(static_dir: Path | str | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
+    def _origin_matches_request(origin_header: str, request: Request) -> bool:
+        parsed_origin = urlsplit(origin_header)
+        if not parsed_origin.scheme or not parsed_origin.netloc:
+            return False
+        norm_origin = f"{parsed_origin.scheme.lower()}://{parsed_origin.netloc.lower()}"
+        allowed = {o.rstrip("/").lower() for o in app_settings.cors_origins_list}
+        if norm_origin in allowed:
+            return True
+        req_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip().lower()
+        if req_host and parsed_origin.netloc.lower() == req_host:
+            return True
+        return False
+
     @application.middleware("http")
     async def add_security_headers(request: Request, call_next: Any) -> Response:
-        """Attach baseline security headers without introducing HTTPS redirect loops."""
+        """Attach baseline security headers and enforce Origin/Referer CSRF check on cookie mutations."""
+        if (
+            request.method.upper() in _MUTATING_HTTP_METHODS
+            and request.url.path.startswith("/api/")
+            and request.cookies.get(app_settings.COOKIE_NAME)
+        ):
+            source_origin = request.headers.get("origin")
+            if not source_origin:
+                ref = request.headers.get("referer")
+                if ref:
+                    rp = urlsplit(ref)
+                    if rp.scheme and rp.netloc:
+                        source_origin = f"{rp.scheme}://{rp.netloc}"
+            if source_origin and not _origin_matches_request(source_origin, request):
+                return JSONResponse(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    content={"detail": "Cross-origin request rejected"},
+                )
         response: Response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")

@@ -30,21 +30,22 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: int, settings: Settings) -> str:
-    """Create a signed JWT session token for the given user ID."""
+def create_access_token(user_id: int, settings: Settings, token_version: int = 1) -> str:
+    """Create a signed JWT session token bound to the user's token_version."""
     now = datetime.now(timezone.utc)
     expires = now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     payload = {
         "sub": str(user_id),
         "type": "access",
+        "tv": int(token_version),
         "iat": int(now.timestamp()),
         "exp": int(expires.timestamp()),
     }
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
-def decode_access_token(token: str, settings: Settings) -> int | None:
-    """Decode and validate a JWT session token, returning user_id or None."""
+def decode_access_token_claims(token: str, settings: Settings) -> tuple[int, int] | None:
+    """Decode JWT claims returning (user_id, token_version) or None."""
     try:
         payload = jwt.decode(
             token,
@@ -61,7 +62,17 @@ def decode_access_token(token: str, settings: Settings) -> int | None:
     sub = payload.get("sub")
     if not isinstance(sub, str) or not sub.isdigit():
         return None
-    return int(sub)
+
+    raw_tv = payload.get("tv", 1)
+    if not isinstance(raw_tv, int) or isinstance(raw_tv, bool) or raw_tv < 1:
+        return None
+    return int(sub), raw_tv
+
+
+def decode_access_token(token: str, settings: Settings) -> int | None:
+    """Decode and validate a JWT session token, returning user_id or None."""
+    claims = decode_access_token_claims(token, settings)
+    return claims[0] if claims is not None else None
 
 
 def get_client_ip(request: Request) -> str:
@@ -196,17 +207,23 @@ def get_current_user(
             detail="Not authenticated",
         )
 
-    user_id = decode_access_token(token, settings)
-    if user_id is None:
+    claims = decode_access_token_claims(token, settings)
+    if claims is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired session",
         )
+    user_id, token_version = claims
 
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found",
+        )
+    if int(user.token_version or 1) != token_version:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has been revoked",
         )
     return user
