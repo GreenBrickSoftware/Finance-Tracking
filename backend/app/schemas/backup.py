@@ -291,8 +291,8 @@ class BackupPayoffPlanItem(BaseModel):
     projected_months_to_debt_free: int = Field(default=0, ge=0)
     projected_total_interest: MoneyDecimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
     projected_total_paid: MoneyDecimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
-    payoff_order: list[PayoffOrderStep] = Field(default_factory=list)
-    monthly_schedule: list[PayoffPlanSchedulePoint] = Field(default_factory=list)
+    payoff_order: list[PayoffOrderStep] = Field(default_factory=list, max_length=500)
+    monthly_schedule: list[PayoffPlanSchedulePoint] = Field(default_factory=list, max_length=1200)
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -387,13 +387,13 @@ class BackupPayload(BaseModel):
     schema_version: int | None = None
     exported_at: datetime | None = None
     user: dict[str, Any] | None = None
-    asset_accounts: list[BackupAssetAccountItem] = Field(default_factory=list)
-    debt_accounts: list[BackupDebtAccountItem] = Field(default_factory=list)
-    debt_payments: list[BackupDebtPaymentItem] = Field(default_factory=list)
-    scheduled_debt_charges: list[BackupScheduledDebtChargeItem] = Field(default_factory=list)
-    scheduled_cashflows: list[BackupScheduledCashflowItem] = Field(default_factory=list)
-    cashflow_ledger: list[BackupCashflowLedgerItem] = Field(default_factory=list)
-    payoff_plans: list[BackupPayoffPlanItem] = Field(default_factory=list)
+    asset_accounts: list[BackupAssetAccountItem] = Field(default_factory=list, max_length=500)
+    debt_accounts: list[BackupDebtAccountItem] = Field(default_factory=list, max_length=500)
+    debt_payments: list[BackupDebtPaymentItem] = Field(default_factory=list, max_length=20000)
+    scheduled_debt_charges: list[BackupScheduledDebtChargeItem] = Field(default_factory=list, max_length=2000)
+    scheduled_cashflows: list[BackupScheduledCashflowItem] = Field(default_factory=list, max_length=2000)
+    cashflow_ledger: list[BackupCashflowLedgerItem] = Field(default_factory=list, max_length=50000)
+    payoff_plans: list[BackupPayoffPlanItem] = Field(default_factory=list, max_length=100)
     email_notification_settings: BackupEmailNotificationSettingsItem | None = None
 
 

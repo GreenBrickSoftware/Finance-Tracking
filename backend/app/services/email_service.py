@@ -190,10 +190,12 @@ def send_email_sync(
                     server.login(relay.username, relay.password or "")
                 server.send_message(message)
         elif security == "none":
+            if relay.username or relay.password:
+                raise EmailDeliveryError(
+                    "Refusing to send SMTP credentials over an unencrypted connection. Use STARTTLS or SSL/TLS."
+                )
             with smtplib.SMTP(relay.host, relay.port, timeout=timeout) as server:
                 server.ehlo()
-                if relay.username:
-                    server.login(relay.username, relay.password or "")
                 server.send_message(message)
         else:
             raise EmailDeliveryError(f"Unsupported SMTP security mode: {relay.security}")

@@ -298,8 +298,10 @@ def validate_backup_payload(
                         if (
                             existing_email is not None
                             and existing_email.smtp_password_encrypted
-                            and existing_email.smtp_host == email_item.smtp_host
-                            and existing_email.smtp_username == email_item.smtp_username
+                            and (existing_email.smtp_host or "").strip().lower() == email_item.smtp_host.strip().lower()
+                            and int(existing_email.smtp_port) == int(email_item.smtp_port)
+                            and existing_email.smtp_security == email_item.smtp_security.value
+                            and (existing_email.smtp_username or "") == email_item.smtp_username
                         ):
                             result.preserve_existing_smtp_password = True
                         else:

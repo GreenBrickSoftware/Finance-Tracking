@@ -99,33 +99,41 @@ def iter_cashflow_occurrences(
         CashflowFrequency.quarterly.value: 3,
         CashflowFrequency.annually.value: 12,
     }
+    max_iterations = 5000
     if freq in month_steps:
         step = month_steps[freq]
         k = 0
-        while True:
+        if anchor_date < window_start:
+            month_diff = (window_start.year - anchor_date.year) * 12 + (window_start.month - anchor_date.month)
+            k = max(0, (month_diff // step) - 1)
+        iters = 0
+        while iters < max_iterations:
             occ = add_months(anchor_date, k * step)
             if occ > effective_end:
                 break
             if occ >= window_start:
                 occurrences.append(occ)
             k += 1
+            iters += 1
         return occurrences
 
     occ = anchor_date
-    while occ <= effective_end:
+    iters = 0
+    while occ <= effective_end and iters < max_iterations:
         if occ >= window_start:
             occurrences.append(occ)
         next_occ = advance_cashflow_date(occ, freq)
         if next_occ is None or next_occ <= occ:
             break
         occ = next_occ
+        iters += 1
     return occurrences
 
 
 def _iter_year_months(start_date: date, end_date: date) -> list[tuple[int, int]]:
     months: list[tuple[int, int]] = []
     year, month = start_date.year, start_date.month
-    while (year, month) <= (end_date.year, end_date.month):
+    while (year, month) <= (end_date.year, end_date.month) and len(months) < 1200:
         months.append((year, month))
         if month == 12:
             year += 1
