@@ -120,6 +120,22 @@ def upsert_notification_settings(
         setting.smtp_port = payload.smtp_port
         setting.smtp_security = payload.smtp_security.value
         setting.smtp_username = payload.smtp_username
+        connection_changed = (
+            payload.smtp_host.strip().lower() != (setting.smtp_host or "").strip().lower()
+            or int(payload.smtp_port) != int(setting.smtp_port)
+            or payload.smtp_security.value != setting.smtp_security
+            or payload.smtp_username != (setting.smtp_username or "")
+        )
+        if (
+            connection_changed
+            and setting.smtp_password_encrypted
+            and not payload.smtp_password
+            and not payload.clear_smtp_password
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Re-enter or clear the SMTP password when changing host, port, security mode, or username.",
+            )
         if payload.clear_smtp_password:
             setting.smtp_password_encrypted = None
         elif payload.smtp_password:
@@ -210,6 +226,23 @@ async def send_test_notification_email(
             detail="From email address is required to send a test email.",
         )
 
+    connection_overridden = setting is not None and (
+        smtp_host.strip().lower() != (setting.smtp_host or "").strip().lower()
+        or int(smtp_port) != int(setting.smtp_port)
+        or smtp_security != setting.smtp_security
+        or smtp_username != (setting.smtp_username or "")
+    )
+    if (
+        connection_overridden
+        and setting is not None
+        and setting.smtp_password_encrypted
+        and not payload.smtp_password
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Re-enter the SMTP password when testing a different host, port, security mode, or username.",
+        )
+
     smtp_password: str | None = None
     if payload.smtp_password:
         smtp_password = payload.smtp_password
@@ -239,6 +272,8 @@ async def send_test_notification_email(
         from_email=from_email,
         from_name=from_name,
         timeout_seconds=app_settings.SMTP_TIMEOUT_SECONDS,
+        allow_private_hosts=app_settings.SMTP_ALLOW_PRIVATE_HOSTS,
+        allowed_ports=app_settings.smtp_allowed_ports_set,
     )
 
     user_id = current_user.id

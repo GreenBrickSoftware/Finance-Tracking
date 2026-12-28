@@ -1,6 +1,8 @@
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
+import ipaddress
 import json
+import threading
 import time
 
 from argon2 import PasswordHasher
@@ -64,21 +66,54 @@ def decode_access_token(token: str, settings: Settings) -> int | None:
     return int(sub)
 
 
-def get_client_ip(request: Request) -> str:
-    """Resolve the originating client IP behind Cloudflare or standard reverse proxies."""
+def _parse_ip(value: str) -> str | None:
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        return None
+
+
+def _is_trusted_proxy(peer_host: str, trusted_entries: list[str]) -> bool:
+    if not trusted_entries:
+        return False
+    if "*" in trusted_entries:
+        return True
+    try:
+        peer_ip = ipaddress.ip_address(peer_host)
+    except ValueError:
+        return False
+    for entry in trusted_entries:
+        try:
+            if "/" in entry:
+                if peer_ip in ipaddress.ip_network(entry, strict=False):
+                    return True
+            elif peer_ip == ipaddress.ip_address(entry):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def get_client_ip(request: Request, app_settings: Settings | None = None) -> str:
+    """Resolve client IP, trusting proxy headers only from configured trusted proxies."""
+    peer_host = request.client.host if request.client else "unknown"
+    active_settings = app_settings or get_settings()
+    if not _is_trusted_proxy(peer_host, active_settings.trusted_proxy_cidrs):
+        return peer_host
+
     cf_connecting_ip = request.headers.get("cf-connecting-ip")
     if cf_connecting_ip:
-        ip = cf_connecting_ip.strip()
-        if ip:
-            return ip
+        parsed = _parse_ip(cf_connecting_ip)
+        if parsed is not None:
+            return parsed
 
     forwarded_for = request.headers.get("x-forwarded-for")
     if forwarded_for:
-        first_ip = forwarded_for.split(",")[0].strip()
-        if first_ip:
+        first_ip = _parse_ip(forwarded_for.split(",")[0])
+        if first_ip is not None:
             return first_ip
 
-    return request.client.host if request.client else "unknown"
+    return peer_host
 
 
 def is_secure_request(request: Request) -> bool:
@@ -141,43 +176,75 @@ def clear_session_cookie(
 
 
 class LoginRateLimiter:
-    """In-memory sliding-window rate limiter for login brute-force protection."""
+    """Bounded, thread-safe in-memory sliding-window rate limiter for login protection."""
 
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self._failures: dict[str, deque[float]] = defaultdict(deque)
 
-    def _client_key(self, request: Request) -> str:
-        return get_client_ip(request)
+    def _client_key(self, request: Request, settings: Settings | None = None) -> str:
+        return get_client_ip(request, settings)
 
     def _prune(self, bucket: deque[float], window_seconds: int, now: float) -> None:
         cutoff = now - window_seconds
         while bucket and bucket[0] < cutoff:
             bucket.popleft()
 
+    def _prune_stale_keys(self, window_seconds: int, now: float, max_keys: int) -> None:
+        stale = [
+            key for key, bucket in self._failures.items()
+            if not bucket or bucket[-1] < now - window_seconds
+        ]
+        for key in stale:
+            self._failures.pop(key, None)
+        if len(self._failures) >= max_keys:
+            overflow = len(self._failures) - max_keys + 1
+            oldest = sorted(
+                self._failures.items(),
+                key=lambda item: item[1][-1] if item[1] else 0.0,
+            )[:overflow]
+            for key, _ in oldest:
+                self._failures.pop(key, None)
+
     def check(self, request: Request, settings: Settings) -> None:
-        key = self._client_key(request)
+        key = self._client_key(request, settings)
         now = time.monotonic()
-        bucket = self._failures[key]
-        self._prune(bucket, settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS, now)
-        if len(bucket) >= settings.LOGIN_RATE_LIMIT_ATTEMPTS:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many failed login attempts. Please try again later.",
-            )
+        with self._lock:
+            bucket = self._failures.get(key)
+            if bucket is None:
+                return
+            self._prune(bucket, settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS, now)
+            if not bucket:
+                self._failures.pop(key, None)
+                return
+            if len(bucket) >= settings.LOGIN_RATE_LIMIT_ATTEMPTS:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many failed login attempts. Please try again later.",
+                )
 
     def record_failure(self, request: Request, settings: Settings) -> None:
-        key = self._client_key(request)
+        key = self._client_key(request, settings)
         now = time.monotonic()
-        bucket = self._failures[key]
-        self._prune(bucket, settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS, now)
-        bucket.append(now)
+        with self._lock:
+            if key not in self._failures and len(self._failures) >= settings.LOGIN_RATE_LIMIT_MAX_KEYS:
+                self._prune_stale_keys(
+                    settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+                    now,
+                    settings.LOGIN_RATE_LIMIT_MAX_KEYS,
+                )
+            bucket = self._failures[key]
+            self._prune(bucket, settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS, now)
+            bucket.append(now)
 
-    def clear_failures(self, request: Request) -> None:
-        key = self._client_key(request)
-        self._failures.pop(key, None)
+    def clear_failures(self, request: Request, settings: Settings | None = None) -> None:
+        key = self._client_key(request, settings)
+        with self._lock:
+            self._failures.pop(key, None)
 
     def reset(self) -> None:
-        self._failures.clear()
+        with self._lock:
+            self._failures.clear()
 
 
 login_rate_limiter = LoginRateLimiter()
