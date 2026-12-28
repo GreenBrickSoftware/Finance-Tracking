@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from pydantic.json_schema import models_json_schema
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
+from app.config import get_settings, validate_secret_key
 from app.database import (
     check_db_connection,
     engine,
@@ -163,6 +163,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         )
     settings_provider = application.dependency_overrides.get(get_settings, get_settings)
     active_settings = settings_provider()
+    validate_secret_key(active_settings)
 
     scheduler_task: asyncio.Task[None] | None = None
     if active_settings.EMAIL_SCHEDULER_ENABLED:
