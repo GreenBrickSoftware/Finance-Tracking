@@ -1,5 +1,5 @@
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from enum import StrEnum
 import re
 from typing import Annotated, Any, Literal
@@ -15,12 +15,30 @@ from pydantic import (
 )
 
 
+MAX_MONEY_MAGNITUDE = Decimal("999999999999.99")
+MAX_APR_MAGNITUDE = Decimal("999.999")
+
+
 def quantize_money(value: Decimal) -> Decimal:
-    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if not value.is_finite():
+        raise ValueError("Monetary value must be finite")
+    if abs(value) > MAX_MONEY_MAGNITUDE:
+        raise ValueError(f"Monetary value exceeds allowed limit ({MAX_MONEY_MAGNITUDE})")
+    try:
+        return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except InvalidOperation as exc:
+        raise ValueError("Invalid monetary value") from exc
 
 
 def quantize_apr(value: Decimal) -> Decimal:
-    return value.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    if not value.is_finite():
+        raise ValueError("APR value must be finite")
+    if abs(value) > MAX_APR_MAGNITUDE:
+        raise ValueError(f"APR value exceeds allowed limit ({MAX_APR_MAGNITUDE})")
+    try:
+        return value.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    except InvalidOperation as exc:
+        raise ValueError("Invalid APR value") from exc
 
 
 MoneyDecimal = Annotated[
