@@ -64,6 +64,12 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
   const [smtpUsername, setSmtpUsername] = useState("");
   const [smtpPassword, setSmtpPassword] = useState("");
   const [hasSmtpPassword, setHasSmtpPassword] = useState(false);
+  const [savedConnection, setSavedConnection] = useState<{
+    host: string;
+    port: string;
+    security: SmtpSecurity;
+    username: string;
+  } | null>(null);
   const [clearPassword, setClearPassword] = useState(false);
   const [fromEmail, setFromEmail] = useState("");
   const [fromName, setFromName] = useState("Debt & Cashflow Tracker");
@@ -106,6 +112,12 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
     setSmtpPort(String(data.smtp_port));
     setSmtpSecurity(data.smtp_security);
     setSmtpUsername(data.smtp_username);
+    setSavedConnection({
+      host: data.smtp_host.trim().toLowerCase(),
+      port: String(data.smtp_port),
+      security: data.smtp_security,
+      username: data.smtp_username.trim(),
+    });
     setHasSmtpPassword(data.has_smtp_password);
     setSmtpPassword("");
     setClearPassword(false);
@@ -176,6 +188,11 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
 
     const parsedPort = parsePortOrError();
     if (parsedPort === null) return false;
+    const secError = validateSmtpSecurityAndPassword(parsedPort, true);
+    if (secError) {
+      setSmtpError(secError);
+      return false;
+    }
     const parsedThreshold = parseThresholdOrError();
     if (parsedThreshold === null) return false;
 
@@ -221,6 +238,28 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
     }
   }
 
+  function validateSmtpSecurityAndPassword(parsedPort: number, requireClearAllowed: boolean): string | null {
+    const normalizedHost = smtpHost.trim().toLowerCase();
+    const isLocalHost =
+      normalizedHost === "localhost" ||
+      normalizedHost === "127.0.0.1" ||
+      normalizedHost === "::1" ||
+      normalizedHost.endsWith(".local");
+    if (smtpSecurity === "none" && normalizedHost && !isLocalHost && (smtpUsername.trim() || smtpPassword || (hasSmtpPassword && !clearPassword))) {
+      return "Unencrypted SMTP (None) cannot be used with credentials on a non-local host. Choose STARTTLS or SSL/TLS.";
+    }
+    const connectionChanged =
+      savedConnection !== null &&
+      (normalizedHost !== savedConnection.host ||
+        String(parsedPort) !== savedConnection.port ||
+        smtpSecurity !== savedConnection.security ||
+        smtpUsername.trim() !== savedConnection.username);
+    if (connectionChanged && hasSmtpPassword && !smtpPassword && !(requireClearAllowed && clearPassword)) {
+      return "Re-enter (or clear) the SMTP password when changing host, port, security mode, or username.";
+    }
+    return null;
+  }
+
   async function handleSaveSubmit(event: FormEvent) {
     event.preventDefault();
     await persistSettings("smtp");
@@ -232,6 +271,11 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
 
     const parsedPort = parsePortOrError();
     if (parsedPort === null) return;
+    const secError = validateSmtpSecurityAndPassword(parsedPort, false);
+    if (secError) {
+      setSmtpError(secError);
+      return;
+    }
 
     setTesting(true);
     try {
