@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.auth import (
     clear_session_cookie,
     create_access_token,
+    decode_access_token_claims,
     get_current_user,
     hash_password,
     login_rate_limiter,
@@ -76,7 +77,7 @@ def register(
     db.commit()
     db.refresh(user)
 
-    token = create_access_token(user.id, settings)
+    token = create_access_token(user.id, settings, token_version=user.token_version)
     set_session_cookie(response, request, token, settings)
     return UserResponse.model_validate(user)
 
@@ -110,7 +111,7 @@ def login(
         )
 
     login_rate_limiter.clear_failures(request)
-    token = create_access_token(user.id, settings)
+    token = create_access_token(user.id, settings, token_version=user.token_version)
     set_session_cookie(response, request, token, settings)
     return UserResponse.model_validate(user)
 
@@ -119,9 +120,19 @@ def login(
 def logout(
     request: Request,
     response: Response,
+    db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> MessageResponse:
-    """Clear the authenticated user's session cookie."""
+    """Revoke active JWT sessions for the caller and clear the session cookie."""
+    raw_token = request.cookies.get(settings.COOKIE_NAME)
+    if raw_token:
+        claims = decode_access_token_claims(raw_token, settings)
+        if claims is not None:
+            user = db.get(User, claims[0])
+            if user is not None and int(user.token_version or 1) == claims[1]:
+                user.token_version = int(user.token_version or 1) + 1
+                db.add(user)
+                db.commit()
     clear_session_cookie(response, request, settings)
     return MessageResponse(detail="Logged out")
 
