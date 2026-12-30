@@ -7,6 +7,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app.database import lock_for_update
 from app.models import (
     AssetAccount,
     CashflowLedger,
@@ -646,6 +647,8 @@ def restore_user_backup(
     confirm: bool = False,
 ) -> BackupRestoreResponse:
     """Validate and optionally restore a JSON backup atomically for current_user."""
+    if not dry_run:
+        db.scalar(lock_for_update(select(User).where(User.id == current_user.id), db))
     existing_counts = count_existing_records(db, current_user.id)
     validated = validate_backup_payload(raw_backup, current_user, db)
 

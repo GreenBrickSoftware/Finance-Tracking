@@ -573,11 +573,16 @@ SessionLocal = sessionmaker(
 
 
 def should_serialize_sqlite_writes(target_engine: Engine | None = None) -> bool:
-    """Return True when the active engine targets Cloud Run / FUSE SQLite and benefits from write serialization."""
-    if not is_sqlite_engine(target_engine):
-        return False
-    cfg = get_engine_sqlite_config(target_engine)
-    return bool(cfg.get("sqlite_is_fuse_or_cloud_run") or cfg.get("sqlite_use_null_pool"))
+    """Return True when the active engine is SQLite so concurrent mutating requests serialize cleanly."""
+    return is_sqlite_engine(target_engine)
+
+
+def lock_for_update(stmt: Any, db: Session) -> Any:
+    """Apply SELECT ... FOR UPDATE on dialects that support row-level locking (e.g. PostgreSQL)."""
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name != "sqlite":
+        return stmt.with_for_update()
+    return stmt
 
 
 def _table_needs_migration(
@@ -605,6 +610,7 @@ def _table_needs_migration(
             "principal_amount" not in existing_columns
             or "interest_amount" not in existing_columns
             or "escrow_amount" not in existing_columns
+            or "applied_balance_delta" not in existing_columns
             or "entry_type" not in existing_columns
             or "source_asset_id" not in existing_columns
             or "'interest_charge'" not in create_sql

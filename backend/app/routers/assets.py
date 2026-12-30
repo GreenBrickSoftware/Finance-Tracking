@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, get_workspace_owner_id, require_writer
-from app.database import get_db
+from app.database import get_db, lock_for_update
 from app.models import AssetAccount, CashflowLedger, User, utcnow
 from app.schemas.cashflow import (
     AssetAccountCreate,
@@ -40,9 +40,12 @@ router = APIRouter(prefix="/api/assets", tags=["assets"])
 
 def _get_owned_asset_or_404(db: Session, asset_id: int, user_id: int) -> AssetAccount:
     asset = db.scalar(
-        select(AssetAccount).where(
-            AssetAccount.id == asset_id,
-            AssetAccount.user_id == user_id,
+        lock_for_update(
+            select(AssetAccount).where(
+                AssetAccount.id == asset_id,
+                AssetAccount.user_id == user_id,
+            ),
+            db,
         )
     )
     if asset is None:

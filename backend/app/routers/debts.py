@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, get_workspace_owner_id, require_writer
-from app.database import get_db
+from app.database import get_db, lock_for_update
 from app.models import (
     AssetAccount,
     DebtAccount,
@@ -76,9 +76,12 @@ _NON_NULLABLE_CHARGE_FIELDS = {
 
 def _get_owned_debt_or_404(db: Session, debt_id: int, user_id: int) -> DebtAccount:
     debt = db.scalar(
-        select(DebtAccount).where(
-            DebtAccount.id == debt_id,
-            DebtAccount.user_id == user_id,
+        lock_for_update(
+            select(DebtAccount).where(
+                DebtAccount.id == debt_id,
+                DebtAccount.user_id == user_id,
+            ),
+            db,
         )
     )
     if debt is None:
@@ -91,9 +94,12 @@ def _get_owned_debt_or_404(db: Session, debt_id: int, user_id: int) -> DebtAccou
 
 def _get_owned_asset_or_404(db: Session, asset_id: int, user_id: int) -> AssetAccount:
     asset = db.scalar(
-        select(AssetAccount).where(
-            AssetAccount.id == asset_id,
-            AssetAccount.user_id == user_id,
+        lock_for_update(
+            select(AssetAccount).where(
+                AssetAccount.id == asset_id,
+                AssetAccount.user_id == user_id,
+            ),
+            db,
         )
     )
     if asset is None:
@@ -106,9 +112,12 @@ def _get_owned_asset_or_404(db: Session, asset_id: int, user_id: int) -> AssetAc
 
 def _get_owned_payment_or_404(db: Session, payment_id: int, user_id: int) -> DebtPayment:
     payment = db.scalar(
-        select(DebtPayment).where(
-            DebtPayment.id == payment_id,
-            DebtPayment.user_id == user_id,
+        lock_for_update(
+            select(DebtPayment).where(
+                DebtPayment.id == payment_id,
+                DebtPayment.user_id == user_id,
+            ),
+            db,
         )
     )
     if payment is None:
@@ -125,9 +134,12 @@ def _get_owned_scheduled_charge_or_404(
     user_id: int,
 ) -> ScheduledDebtCharge:
     charge = db.scalar(
-        select(ScheduledDebtCharge).where(
-            ScheduledDebtCharge.id == charge_id,
-            ScheduledDebtCharge.user_id == user_id,
+        lock_for_update(
+            select(ScheduledDebtCharge).where(
+                ScheduledDebtCharge.id == charge_id,
+                ScheduledDebtCharge.user_id == user_id,
+            ),
+            db,
         )
     )
     if charge is None:

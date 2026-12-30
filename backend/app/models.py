@@ -259,6 +259,7 @@ class DebtPayment(Base):
     principal_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     interest_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     escrow_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    applied_balance_delta: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     payment_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
@@ -464,7 +465,9 @@ class CashflowLedger(Base):
     is_reversed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
-    reversed_entry_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    reversed_entry_id: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, unique=True, index=True
+    )
 
     user: Mapped["User"] = relationship(back_populates="cashflow_ledger_entries")
     asset_account: Mapped["AssetAccount"] = relationship(

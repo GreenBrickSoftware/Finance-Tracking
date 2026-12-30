@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.database import lock_for_update
 from app.models import AssetAccount, CashflowLedger, DebtAccount, DebtPayment, utcnow
 from app.schemas.cashflow import BankAccountTransactionResponse
 from app.schemas.common import BankTransactionType, CashflowType, DebtEntryType, quantize_money
@@ -131,9 +132,12 @@ def sync_linked_ledger_entries_on_payment_update(
     for entry in linked_entries:
         if delta != Decimal("0.00"):
             src_asset = db.scalar(
-                select(AssetAccount).where(
-                    AssetAccount.id == entry.asset_account_id,
-                    AssetAccount.user_id == user_id,
+                lock_for_update(
+                    select(AssetAccount).where(
+                        AssetAccount.id == entry.asset_account_id,
+                        AssetAccount.user_id == user_id,
+                    ),
+                    db,
                 )
             )
             if src_asset is not None:
@@ -182,16 +186,22 @@ def find_linked_debt_payment(
     """Locate the DebtPayment and DebtAccount tied to a ledger entry, if still present."""
     if entry.linked_payment_id is not None:
         payment = db.scalar(
-            select(DebtPayment).where(
-                DebtPayment.id == entry.linked_payment_id,
-                DebtPayment.user_id == user_id,
+            lock_for_update(
+                select(DebtPayment).where(
+                    DebtPayment.id == entry.linked_payment_id,
+                    DebtPayment.user_id == user_id,
+                ),
+                db,
             )
         )
         if payment is not None:
             debt = db.scalar(
-                select(DebtAccount).where(
-                    DebtAccount.id == payment.debt_account_id,
-                    DebtAccount.user_id == user_id,
+                lock_for_update(
+                    select(DebtAccount).where(
+                        DebtAccount.id == payment.debt_account_id,
+                        DebtAccount.user_id == user_id,
+                    ),
+                    db,
                 )
             )
             return payment, debt
@@ -291,9 +301,12 @@ def rollback_ledger_effect(
     amt = to_money(entry.amount)
 
     src_asset = db.scalar(
-        select(AssetAccount).where(
-            AssetAccount.id == entry.asset_account_id,
-            AssetAccount.user_id == user_id,
+        lock_for_update(
+            select(AssetAccount).where(
+                AssetAccount.id == entry.asset_account_id,
+                AssetAccount.user_id == user_id,
+            ),
+            db,
         )
     )
     if src_asset is not None:
@@ -311,9 +324,12 @@ def rollback_ledger_effect(
         and entry.to_asset_account_id is not None
     ):
         dest_asset = db.scalar(
-            select(AssetAccount).where(
-                AssetAccount.id == entry.to_asset_account_id,
-                AssetAccount.user_id == user_id,
+            lock_for_update(
+                select(AssetAccount).where(
+                    AssetAccount.id == entry.to_asset_account_id,
+                    AssetAccount.user_id == user_id,
+                ),
+                db,
             )
         )
         if dest_asset is not None:
