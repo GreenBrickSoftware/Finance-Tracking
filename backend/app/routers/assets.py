@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user
+from app.auth import get_current_user, get_workspace_owner_id, require_writer
 from app.database import get_db
 from app.models import AssetAccount, CashflowLedger, User, utcnow
 from app.schemas.cashflow import (
@@ -60,7 +60,7 @@ def list_assets(
     db: Session = Depends(get_db),
 ) -> list[AssetAccountResponse]:
     """List all asset accounts owned by the authenticated user."""
-    stmt = select(AssetAccount).where(AssetAccount.user_id == current_user.id)
+    stmt = select(AssetAccount).where(AssetAccount.user_id == get_workspace_owner_id(current_user))
     if account_type is not None:
         stmt = stmt.where(AssetAccount.account_type == account_type.value)
     stmt = stmt.order_by(AssetAccount.id.asc())
@@ -76,12 +76,12 @@ def list_assets(
 )
 def create_asset(
     payload: AssetAccountCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> AssetAccountResponse:
     """Create a manual-entry checking, savings, investment, or property account."""
     asset = AssetAccount(
-        user_id=current_user.id,
+        user_id=get_workspace_owner_id(current_user),
         name=payload.name,
         account_type=payload.account_type.value,
         subtype=payload.subtype.value if payload.subtype is not None else None,
@@ -103,7 +103,7 @@ def get_asset(
     db: Session = Depends(get_db),
 ) -> AssetAccountResponse:
     """Fetch a single asset account owned by the authenticated user."""
-    asset = _get_owned_asset_or_404(db, asset_id, current_user.id)
+    asset = _get_owned_asset_or_404(db, asset_id, get_workspace_owner_id(current_user))
     return AssetAccountResponse.model_validate(asset)
 
 
@@ -112,11 +112,11 @@ def get_asset(
 def update_asset(
     asset_id: int,
     payload: AssetAccountUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> AssetAccountResponse:
     """Update an asset account owned by the authenticated user."""
-    asset = _get_owned_asset_or_404(db, asset_id, current_user.id)
+    asset = _get_owned_asset_or_404(db, asset_id, get_workspace_owner_id(current_user))
     updates = payload.model_dump(exclude_unset=True)
 
     for non_null_field in ("name", "account_type", "balance"):
@@ -171,11 +171,11 @@ def update_asset(
 def update_asset_balance(
     asset_id: int,
     payload: AssetBalanceUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> AssetAccountResponse:
     """Inline manual balance update for an asset account."""
-    asset = _get_owned_asset_or_404(db, asset_id, current_user.id)
+    asset = _get_owned_asset_or_404(db, asset_id, get_workspace_owner_id(current_user))
     asset.balance = payload.balance
     asset.updated_at = utcnow()
     db.add(asset)
@@ -187,11 +187,11 @@ def update_asset_balance(
 @router.delete("/{asset_id}", response_model=MessageResponse)
 def delete_asset(
     asset_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> MessageResponse:
     """Delete an asset account and cascade-delete its scheduled cashflows and ledger entries."""
-    asset = _get_owned_asset_or_404(db, asset_id, current_user.id)
+    asset = _get_owned_asset_or_404(db, asset_id, get_workspace_owner_id(current_user))
     db.delete(asset)
     db.commit()
     return MessageResponse(detail="Asset account deleted")
@@ -209,9 +209,9 @@ def list_asset_transactions(
     db: Session = Depends(get_db),
 ) -> BankAccountTransactionListResponse:
     """List transaction history for a specific bank/asset account with running and starting balances."""
-    asset = _get_owned_asset_or_404(db, asset_id, current_user.id)
+    asset = _get_owned_asset_or_404(db, asset_id, get_workspace_owner_id(current_user))
 
-    all_entries = load_account_ledger_entries_desc(db, current_user.id, asset_id)
+    all_entries = load_account_ledger_entries_desc(db, get_workspace_owner_id(current_user), asset_id)
     running_by_id, starting_balance = compute_account_balance_history(
         all_entries, asset_id, asset.balance
     )
@@ -254,11 +254,11 @@ def list_asset_transactions(
 def create_asset_transaction(
     asset_id: int,
     payload: BankAccountTransactionCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> BankAccountTransactionCreateResponse:
     """Record a non-recurring debit or credit on a bank/asset account and atomically update its balance."""
-    asset = _get_owned_asset_or_404(db, asset_id, current_user.id)
+    asset = _get_owned_asset_or_404(db, asset_id, get_workspace_owner_id(current_user))
 
     flow_type = (
         CashflowType.deposit.value
@@ -270,7 +270,7 @@ def create_asset_transaction(
     try:
         apply_ledger_effect(
             db,
-            user_id=current_user.id,
+            user_id=get_workspace_owner_id(current_user),
             flow_type=flow_type,
             amount=amt,
             posted_date=payload.posted_date,
@@ -278,7 +278,7 @@ def create_asset_transaction(
             source_asset=asset,
         )
         entry = CashflowLedger(
-            user_id=current_user.id,
+            user_id=get_workspace_owner_id(current_user),
             asset_account_id=asset.id,
             to_asset_account_id=None,
             linked_debt_id=None,
@@ -300,7 +300,7 @@ def create_asset_transaction(
         db.rollback()
         raise
 
-    all_entries = load_account_ledger_entries_desc(db, current_user.id, asset.id)
+    all_entries = load_account_ledger_entries_desc(db, get_workspace_owner_id(current_user), asset.id)
     running_by_id = compute_account_running_balances(all_entries, asset.id, asset.balance)
 
     return BankAccountTransactionCreateResponse(

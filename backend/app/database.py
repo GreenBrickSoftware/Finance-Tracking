@@ -586,6 +586,13 @@ def _table_needs_migration(
     existing_columns: set[str],
 ) -> bool:
     """Return True if an existing SQLite table lacks required columns or updated CHECK constraints."""
+    if table_name == "users":
+        return (
+            "role" not in existing_columns
+            or "workspace_owner_id" not in existing_columns
+            or "token_version" not in existing_columns
+            or "'read_only'" not in create_sql
+        )
     if table_name == "debt_accounts":
         return (
             "'mortgage'" not in create_sql
@@ -690,6 +697,7 @@ def _migrate_sqlite_schema_if_needed(active_engine: Engine) -> None:
         return
 
     migratable_tables = (
+        "users",
         "debt_accounts",
         "debt_payments",
         "scheduled_debt_charges",

@@ -12,6 +12,7 @@ import {
 import { ApiError, api } from "../api/client";
 import { BackupRestoreSection } from "../components/BackupRestoreSection";
 import { EmailNotificationsSection } from "../components/EmailNotificationsSection";
+import { UsersAndAccessSection } from "../components/UsersAndAccessSection";
 import type { UserResponse } from "../types/api";
 import { formatDate } from "../utils/format";
 
@@ -21,6 +22,9 @@ interface SettingsPageProps {
 }
 
 export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
+  const isOwner = user.role === "owner";
+  const roleLabel =
+    user.role === "owner" ? "Owner" : user.role === "full" ? "Full" : "Read Only";
   // Password change state
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -123,7 +127,7 @@ export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
           </div>
         </div>
 
-        <dl className="grid gap-4 sm:grid-cols-3">
+        <dl className="grid gap-4 sm:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
             <dt className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Username
@@ -142,6 +146,14 @@ export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
           </div>
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
             <dt className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Role
+            </dt>
+            <dd className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">
+              {roleLabel}
+            </dd>
+          </div>
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <dt className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Member Since
             </dt>
             <dd className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">
@@ -151,8 +163,11 @@ export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
         </dl>
       </section>
 
-      {/* Email Notifications & SMTP Relay */}
-      <EmailNotificationsSection key={notificationsRefreshKey} user={user} />
+      {/* Workspace Users & Invitations (Owner Only) */}
+      {isOwner && <UsersAndAccessSection currentUser={user} />}
+
+      {/* Email Notifications & SMTP Relay (Owner Only) */}
+      {isOwner && <EmailNotificationsSection key={notificationsRefreshKey} user={user} />}
 
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Change Password */}
@@ -321,10 +336,12 @@ export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
                 </button>
               </div>
 
-              <BackupRestoreSection
-                user={user}
-                onRestored={() => setNotificationsRefreshKey((prev) => prev + 1)}
-              />
+              {isOwner && (
+                <BackupRestoreSection
+                  user={user}
+                  onRestored={() => setNotificationsRefreshKey((prev) => prev + 1)}
+                />
+              )}
             </div>
           </div>
 
@@ -347,9 +364,9 @@ export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
                 Danger Zone — Delete Account
               </h2>
               <p className="mt-1 text-sm text-rose-700 dark:text-rose-300/90">
-                Permanently deletes your user profile and cascade-deletes all debt accounts, payment
-                history, asset accounts, scheduled cashflows, cashflow ledger entries, and email
-                notification settings. This action cannot be undone.
+                {isOwner
+                  ? "Permanently deletes your owner profile, member accounts, invitations, and cascade-deletes all debt accounts, payment history, asset accounts, scheduled cashflows, cashflow ledger entries, and email notification settings. This action cannot be undone."
+                  : "Permanently deletes your member login and removes your access to this workspace. The workspace's shared financial records will not be affected. This action cannot be undone."}
               </p>
             </div>
           </div>

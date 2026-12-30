@@ -4,7 +4,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user
+from app.auth import get_current_user, get_workspace_owner_id, require_writer
 from app.database import get_db
 from app.models import (
     AssetAccount,
@@ -139,7 +139,7 @@ def list_cashflow_ledger(
     db: Session = Depends(get_db),
 ) -> list[CashflowLedgerResponse]:
     """List posted cashflow ledger entries owned by the authenticated user."""
-    stmt = select(CashflowLedger).where(CashflowLedger.user_id == current_user.id)
+    stmt = select(CashflowLedger).where(CashflowLedger.user_id == get_workspace_owner_id(current_user))
     if asset_account_id is not None:
         stmt = stmt.where(
             or_(
@@ -165,23 +165,23 @@ def list_cashflow_ledger(
 )
 def create_manual_ledger_entry(
     payload: CashflowLedgerCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> CashflowLedgerResponse:
     """Manually post a ledger entry (deposit, debit, or transfer) and atomically update balances."""
-    asset = _get_owned_asset_or_404(db, payload.asset_account_id, current_user.id)
+    asset = _get_owned_asset_or_404(db, payload.asset_account_id, get_workspace_owner_id(current_user))
     dest_asset = (
-        _get_owned_asset_or_404(db, payload.to_asset_account_id, current_user.id)
+        _get_owned_asset_or_404(db, payload.to_asset_account_id, get_workspace_owner_id(current_user))
         if payload.to_asset_account_id is not None
         else None
     )
     linked_debt = (
-        _get_owned_debt_or_404(db, payload.linked_debt_id, current_user.id)
+        _get_owned_debt_or_404(db, payload.linked_debt_id, get_workspace_owner_id(current_user))
         if payload.linked_debt_id is not None
         else None
     )
     scheduled = (
-        _get_owned_cashflow_or_404(db, payload.scheduled_id, current_user.id)
+        _get_owned_cashflow_or_404(db, payload.scheduled_id, get_workspace_owner_id(current_user))
         if payload.scheduled_id is not None
         else None
     )
@@ -193,7 +193,7 @@ def create_manual_ledger_entry(
     try:
         debt_payment = apply_ledger_effect(
             db,
-            user_id=current_user.id,
+            user_id=get_workspace_owner_id(current_user),
             flow_type=payload.flow_type.value,
             amount=amt,
             posted_date=payload.posted_date,
@@ -207,7 +207,7 @@ def create_manual_ledger_entry(
             escrow_amount=payload.escrow_amount,
         )
         entry = CashflowLedger(
-            user_id=current_user.id,
+            user_id=get_workspace_owner_id(current_user),
             asset_account_id=asset.id,
             to_asset_account_id=dest_asset.id if dest_asset is not None else None,
             linked_debt_id=linked_debt.id if linked_debt is not None else None,
@@ -234,11 +234,11 @@ def create_manual_ledger_entry(
 def update_ledger_entry(
     ledger_id: int,
     payload: CashflowLedgerUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> CashflowLedgerResponse:
     """Atomically edit a recorded ledger entry and reconcile affected asset and debt balances."""
-    entry = _get_owned_ledger_or_404(db, ledger_id, current_user.id)
+    entry = _get_owned_ledger_or_404(db, ledger_id, get_workspace_owner_id(current_user))
     if entry.is_reversed:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -307,14 +307,14 @@ def update_ledger_entry(
             detail=str(exc),
         ) from exc
 
-    new_source_asset = _get_owned_asset_or_404(db, effective_asset_id, current_user.id)
+    new_source_asset = _get_owned_asset_or_404(db, effective_asset_id, get_workspace_owner_id(current_user))
     new_dest_asset = (
-        _get_owned_asset_or_404(db, effective_to_asset_id, current_user.id)
+        _get_owned_asset_or_404(db, effective_to_asset_id, get_workspace_owner_id(current_user))
         if effective_to_asset_id is not None
         else None
     )
     new_linked_debt = (
-        _get_owned_debt_or_404(db, effective_linked_debt_id, current_user.id)
+        _get_owned_debt_or_404(db, effective_linked_debt_id, get_workspace_owner_id(current_user))
         if effective_linked_debt_id is not None
         else None
     )
@@ -336,7 +336,7 @@ def update_ledger_entry(
         update_ledger_entry_atomically(
             db,
             entry,
-            user_id=current_user.id,
+            user_id=get_workspace_owner_id(current_user),
             new_source_asset=new_source_asset,
             new_dest_asset=new_dest_asset,
             new_linked_debt=new_linked_debt,
@@ -369,11 +369,11 @@ def update_ledger_entry(
 def reverse_ledger_entry(
     ledger_id: int,
     payload: CashflowLedgerReverseRequest | None = Body(default=None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> CashflowLedgerReverseResponse:
     """Atomically reverse a recorded ledger entry, restoring balances and inserting a reversal row."""
-    entry = _get_owned_ledger_or_404(db, ledger_id, current_user.id)
+    entry = _get_owned_ledger_or_404(db, ledger_id, get_workspace_owner_id(current_user))
     if entry.is_reversed:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -393,7 +393,7 @@ def reverse_ledger_entry(
 
     try:
         src_asset, dest_asset, affected_debt = rollback_ledger_effect(
-            db, entry, current_user.id
+            db, entry, get_workspace_owner_id(current_user)
         )
         if src_asset is None:
             raise HTTPException(
@@ -405,7 +405,7 @@ def reverse_ledger_entry(
 
         reversal_entry = build_compensating_reversal_entry(
             entry,
-            user_id=current_user.id,
+            user_id=get_workspace_owner_id(current_user),
             posted_date=rev_date,
         )
         db.add(reversal_entry)
@@ -423,7 +423,7 @@ def reverse_ledger_entry(
         raise
 
     affected_debt_last_tx = (
-        get_last_transaction_dates_by_debt(db, current_user.id, [affected_debt.id]).get(
+        get_last_transaction_dates_by_debt(db, get_workspace_owner_id(current_user), [affected_debt.id]).get(
             affected_debt.id
         )
         if affected_debt is not None
@@ -450,14 +450,14 @@ def reverse_ledger_entry(
 @router.delete("/ledger/{ledger_id}", response_model=MessageResponse)
 def delete_ledger_entry(
     ledger_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> MessageResponse:
     """Atomically roll back a ledger entry's balance/debt effects (unless already reversed) and delete it."""
-    entry = _get_owned_ledger_or_404(db, ledger_id, current_user.id)
+    entry = _get_owned_ledger_or_404(db, ledger_id, get_workspace_owner_id(current_user))
     try:
         if not entry.is_reversed and entry.reversed_entry_id is None:
-            rollback_ledger_effect(db, entry, current_user.id)
+            rollback_ledger_effect(db, entry, get_workspace_owner_id(current_user))
         db.delete(entry)
         db.commit()
     except Exception:
@@ -481,7 +481,7 @@ def list_scheduled_cashflows(
     db: Session = Depends(get_db),
 ) -> list[ScheduledCashflowResponse]:
     """List scheduled cashflows owned by the authenticated user."""
-    stmt = select(ScheduledCashflow).where(ScheduledCashflow.user_id == current_user.id)
+    stmt = select(ScheduledCashflow).where(ScheduledCashflow.user_id == get_workspace_owner_id(current_user))
     if is_active is not None:
         stmt = stmt.where(ScheduledCashflow.is_active == is_active)
     elif not include_inactive:
@@ -508,18 +508,18 @@ def list_scheduled_cashflows(
 )
 def create_scheduled_cashflow(
     payload: ScheduledCashflowCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> ScheduledCashflowResponse:
     """Create a manual scheduled deposit, debit, or transfer cashflow."""
-    _get_owned_asset_or_404(db, payload.asset_account_id, current_user.id)
+    _get_owned_asset_or_404(db, payload.asset_account_id, get_workspace_owner_id(current_user))
     if payload.to_asset_account_id is not None:
-        _get_owned_asset_or_404(db, payload.to_asset_account_id, current_user.id)
+        _get_owned_asset_or_404(db, payload.to_asset_account_id, get_workspace_owner_id(current_user))
     if payload.linked_debt_id is not None:
-        _get_owned_debt_or_404(db, payload.linked_debt_id, current_user.id)
+        _get_owned_debt_or_404(db, payload.linked_debt_id, get_workspace_owner_id(current_user))
 
     cashflow = ScheduledCashflow(
-        user_id=current_user.id,
+        user_id=get_workspace_owner_id(current_user),
         asset_account_id=payload.asset_account_id,
         to_asset_account_id=payload.to_asset_account_id,
         linked_debt_id=payload.linked_debt_id,
@@ -544,7 +544,7 @@ def get_scheduled_cashflow(
     db: Session = Depends(get_db),
 ) -> ScheduledCashflowResponse:
     """Fetch a single scheduled cashflow owned by the authenticated user."""
-    cashflow = _get_owned_cashflow_or_404(db, cashflow_id, current_user.id)
+    cashflow = _get_owned_cashflow_or_404(db, cashflow_id, get_workspace_owner_id(current_user))
     return ScheduledCashflowResponse.model_validate(cashflow)
 
 
@@ -553,11 +553,11 @@ def get_scheduled_cashflow(
 def update_scheduled_cashflow(
     cashflow_id: int,
     payload: ScheduledCashflowUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> ScheduledCashflowResponse:
     """Update a scheduled cashflow owned by the authenticated user."""
-    cashflow = _get_owned_cashflow_or_404(db, cashflow_id, current_user.id)
+    cashflow = _get_owned_cashflow_or_404(db, cashflow_id, get_workspace_owner_id(current_user))
     updates = payload.model_dump(exclude_unset=True)
 
     for field in _NON_NULLABLE_CASHFLOW_FIELDS:
@@ -568,11 +568,11 @@ def update_scheduled_cashflow(
             )
 
     if "asset_account_id" in updates:
-        _get_owned_asset_or_404(db, updates["asset_account_id"], current_user.id)
+        _get_owned_asset_or_404(db, updates["asset_account_id"], get_workspace_owner_id(current_user))
     if "to_asset_account_id" in updates and updates["to_asset_account_id"] is not None:
-        _get_owned_asset_or_404(db, updates["to_asset_account_id"], current_user.id)
+        _get_owned_asset_or_404(db, updates["to_asset_account_id"], get_workspace_owner_id(current_user))
     if "linked_debt_id" in updates and updates["linked_debt_id"] is not None:
-        _get_owned_debt_or_404(db, updates["linked_debt_id"], current_user.id)
+        _get_owned_debt_or_404(db, updates["linked_debt_id"], get_workspace_owner_id(current_user))
 
     effective_flow_type = updates.get("flow_type", cashflow.flow_type)
     effective_flow_type_str = (
@@ -636,11 +636,11 @@ def update_scheduled_cashflow(
 @router.delete("/{cashflow_id}", response_model=MessageResponse)
 def delete_scheduled_cashflow(
     cashflow_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> MessageResponse:
     """Delete a scheduled cashflow (historical ledger entries remain with scheduled_id=NULL)."""
-    cashflow = _get_owned_cashflow_or_404(db, cashflow_id, current_user.id)
+    cashflow = _get_owned_cashflow_or_404(db, cashflow_id, get_workspace_owner_id(current_user))
     db.delete(cashflow)
     db.commit()
     return MessageResponse(detail="Scheduled cashflow deleted")
@@ -655,11 +655,11 @@ def delete_scheduled_cashflow(
 def execute_scheduled_cashflow(
     cashflow_id: int,
     payload: CashflowExecuteRequest | None = Body(default=None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> CashflowExecuteResponse:
     """Atomically post a scheduled cashflow to the ledger, update balances, and advance next_date."""
-    cashflow = _get_owned_cashflow_or_404(db, cashflow_id, current_user.id)
+    cashflow = _get_owned_cashflow_or_404(db, cashflow_id, get_workspace_owner_id(current_user))
     if not cashflow.is_active:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -723,16 +723,16 @@ def execute_scheduled_cashflow(
             detail=str(exc),
         ) from exc
 
-    asset = _get_owned_asset_or_404(db, effective_asset_id, current_user.id)
+    asset = _get_owned_asset_or_404(db, effective_asset_id, get_workspace_owner_id(current_user))
     dest_asset: AssetAccount | None = (
-        _get_owned_asset_or_404(db, effective_to_asset_id, current_user.id)
+        _get_owned_asset_or_404(db, effective_to_asset_id, get_workspace_owner_id(current_user))
         if effective_to_asset_id is not None
         else None
     )
     linked_debt: DebtAccount | None = None
     if effective_linked_debt_id is not None:
         if cashflow.flow_type in (CashflowType.transfer.value, CashflowType.debit.value):
-            linked_debt = _get_owned_debt_or_404(db, effective_linked_debt_id, current_user.id)
+            linked_debt = _get_owned_debt_or_404(db, effective_linked_debt_id, get_workspace_owner_id(current_user))
 
     raw_principal = overrides.get("principal_amount")
     raw_interest = overrides.get("interest_amount")
@@ -768,7 +768,7 @@ def execute_scheduled_cashflow(
     try:
         debt_payment = apply_ledger_effect(
             db,
-            user_id=current_user.id,
+            user_id=get_workspace_owner_id(current_user),
             flow_type=cashflow.flow_type,
             amount=effective_amount,
             posted_date=posted_date,
@@ -783,7 +783,7 @@ def execute_scheduled_cashflow(
         )
 
         ledger_entry = CashflowLedger(
-            user_id=current_user.id,
+            user_id=get_workspace_owner_id(current_user),
             asset_account_id=asset.id,
             to_asset_account_id=dest_asset.id if dest_asset is not None else None,
             linked_debt_id=linked_debt.id if linked_debt is not None else None,
@@ -817,7 +817,7 @@ def execute_scheduled_cashflow(
         raise
 
     linked_debt_last_tx = (
-        get_last_transaction_dates_by_debt(db, current_user.id, [linked_debt.id]).get(
+        get_last_transaction_dates_by_debt(db, get_workspace_owner_id(current_user), [linked_debt.id]).get(
             linked_debt.id
         )
         if linked_debt is not None

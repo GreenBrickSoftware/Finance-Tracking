@@ -26,4 +26,14 @@
 - `GET /api/users/export?format=json|csv` exports only the authenticated user's records across all financial tables (including saved payoff plans); SMTP passwords (`smtp_password_encrypted`) are never exported or returned by any endpoint (`has_smtp_password: bool` is exposed instead).
 - `POST /api/users/me/restore` validates uploaded JSON backups (supporting `dry_run=true` preview and requiring `confirm=true` to execute) and performs an atomic, tenant-scoped replace strictly for `current_user.id`. All primary keys are regenerated and internal foreign keys remapped so backups exported from any account cannot collide with or modify another user's rows. User login credentials (`password_hash`, `username`, `email`) are never overwritten, and existing encrypted SMTP credentials are never copied to a different `smtp_host` or `smtp_username`.
 - Per-account SMTP relay passwords are encrypted at rest with authenticated Fernet encryption (`cryptography.fernet.Fernet`) using a key derived from `SECRET_KEY`, and SMTP error logs sanitize credentials before persistence or display.
-- `DELETE /api/users/me` permanently deletes the authenticated user and cascades deletion across all owned tables (including email notification settings and delivery logs), clearing the session cookie.
+- `DELETE /api/users/me` permanently deletes the authenticated user and clears the session cookie. For an **Owner**, deletion cascades across all workspace data, member accounts, invitations, and email notification settings/logs. For a **Full** or **Read Only** member, only that member's login is removed; the Owner's workspace data remains intact.
+
+## Shared Workspace Accounts & Roles
+
+Each workspace is anchored to an **Owner** account (`users.workspace_owner_id = NULL`). Additional members share the Owner's financial workspace via `users.workspace_owner_id = owner.id`:
+
+- **Owner (`owner`):** Full access to financial data, backups/restore, SMTP email notification settings, and workspace member/invitation management (`/api/users/members`, `/api/users/invites`).
+- **Full (`full`):** Full read/write access to workspace financial data (debts, payments, scheduled charges, assets, transactions, cashflows, ledger, payoff plans) plus data export and changing their own password. Blocked (`403 Forbidden`) from member/invite management, backup restore, and email notification settings.
+- **Read Only (`read_only`):** Read-only access to workspace financial data, dashboards, forecasts, payoff simulations, and data export (SMTP settings omitted), plus changing their own password. Blocked (`403 Forbidden`) from all financial mutations, member/invite management, backup restore, and email notification settings.
+
+Owners can add members **directly** in Settings (`POST /api/users/members`) or via **one-time invitation links** (`POST /api/users/invites`). Raw invite tokens are never stored—only their SHA-256 hash is persisted in `workspace_invites.token_hash`. Invite acceptance (`POST /api/auth/invites/{token}/accept`) works even when `ALLOW_REGISTRATION=false`.

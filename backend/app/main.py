@@ -34,6 +34,7 @@ from app.routers.cashflows import router as cashflows_router
 from app.routers.debts import router as debts_router
 from app.routers.notifications import router as notifications_router
 from app.routers.users import router as users_router
+from app.routers.workspace import router as workspace_router
 from app.schemas import CANONICAL_OPENAPI_SCHEMAS, HealthResponse
 from app.services.notification_service import email_notification_scheduler_loop
 
@@ -245,6 +246,7 @@ def create_app(static_dir: Path | str | None = None) -> FastAPI:
         return response
 
     application.include_router(auth_router)
+    application.include_router(workspace_router)
     application.include_router(users_router)
     application.include_router(debts_router)
     application.include_router(assets_router)

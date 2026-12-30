@@ -170,6 +170,24 @@ class PayoffStrategy(StrEnum):
     snowball = "snowball"
 
 
+class UserRole(StrEnum):
+    owner = "owner"
+    full = "full"
+    read_only = "read_only"
+
+
+class MemberRole(StrEnum):
+    full = "full"
+    read_only = "read_only"
+
+
+class WorkspaceInviteStatus(StrEnum):
+    pending = "pending"
+    accepted = "accepted"
+    revoked = "revoked"
+    expired = "expired"
+
+
 # ---------------------------------------------------------------------------
 # System / Health
 # ---------------------------------------------------------------------------
@@ -238,7 +256,95 @@ class UserResponse(BaseModel):
     id: int
     username: str
     email: EmailStr
+    role: UserRole = UserRole.owner
+    workspace_owner_id: int | None = None
     created_at: datetime
+
+
+class WorkspaceMemberCreateRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")
+    email: EmailStr
+    password: str = Field(..., min_length=8, max_length=128)
+    role: MemberRole = MemberRole.read_only
+
+    @field_validator("username")
+    @classmethod
+    def strip_username(cls, v: str) -> str:
+        cleaned = v.strip()
+        if len(cleaned) < 3:
+            raise ValueError("Username must be at least 3 characters")
+        return cleaned
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Password cannot be blank or whitespace only")
+        return v
+
+
+class WorkspaceMemberUpdateRequest(BaseModel):
+    role: MemberRole | None = None
+    password: str | None = Field(default=None, min_length=8, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def validate_optional_password_not_blank(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("Password cannot be blank or whitespace only")
+        return v
+
+
+class WorkspaceInviteCreateRequest(BaseModel):
+    email: EmailStr
+    role: MemberRole = MemberRole.read_only
+    expires_in_days: int = Field(default=7, ge=1, le=30)
+    send_email: bool = True
+
+
+class WorkspaceInviteResponse(BaseModel):
+    id: int
+    email: EmailStr
+    role: MemberRole
+    status: WorkspaceInviteStatus
+    expires_at: datetime
+    accepted_at: datetime | None = None
+    revoked_at: datetime | None = None
+    created_at: datetime
+
+
+class WorkspaceInviteCreateResponse(WorkspaceInviteResponse):
+    invite_token: str
+    invite_url: str
+    email_sent: bool = False
+    email_error: str | None = None
+
+
+class WorkspaceInvitePublicResponse(BaseModel):
+    email: EmailStr
+    role: MemberRole
+    workspace_owner_username: str
+    expires_at: datetime
+
+
+class WorkspaceInviteAcceptRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")
+    password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("username")
+    @classmethod
+    def strip_username(cls, v: str) -> str:
+        cleaned = v.strip()
+        if len(cleaned) < 3:
+            raise ValueError("Username must be at least 3 characters")
+        return cleaned
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("Password cannot be blank or whitespace only")
+        return v
 
 
 class PasswordChangeRequest(BaseModel):

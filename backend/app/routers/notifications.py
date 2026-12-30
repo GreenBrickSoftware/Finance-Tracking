@@ -2,7 +2,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user
+from app.auth import require_owner
 from app.config import Settings, get_settings
 from app.database import get_db
 from app.models import (
@@ -59,7 +59,7 @@ def _get_recent_logs(db: Session, user_id: int, limit: int = RECENT_LOG_LIMIT) -
 
 @router.get("/settings", response_model=EmailNotificationSettingsResponse)
 def get_notification_settings(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
     db: Session = Depends(get_db),
 ) -> EmailNotificationSettingsResponse:
     """Return the authenticated user's SMTP & notification preferences plus recent delivery logs."""
@@ -75,7 +75,7 @@ def get_notification_settings(
 @router.put("/settings", response_model=EmailNotificationSettingsResponse)
 def upsert_notification_settings(
     payload: EmailNotificationSettingsUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
     db: Session = Depends(get_db),
     app_settings: Settings = Depends(get_settings),
 ) -> EmailNotificationSettingsResponse:
@@ -164,7 +164,7 @@ def upsert_notification_settings(
 @router.post("/test", response_model=EmailNotificationTestResponse)
 async def send_test_notification_email(
     payload: EmailNotificationTestRequest = Body(default_factory=EmailNotificationTestRequest),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
     db: Session = Depends(get_db),
     app_settings: Settings = Depends(get_settings),
 ) -> EmailNotificationTestResponse:
@@ -346,7 +346,7 @@ async def send_test_notification_email(
 @router.post("/run-now", response_model=EmailNotificationRunResponse)
 async def run_notifications_now(
     payload: EmailNotificationRunRequest = Body(default_factory=EmailNotificationRunRequest),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
     db: Session = Depends(get_db),
     app_settings: Settings = Depends(get_settings),
 ) -> EmailNotificationRunResponse:
@@ -374,7 +374,7 @@ async def run_notifications_now(
 
 @router.delete("/settings", response_model=MessageResponse)
 def reset_notification_settings(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
     db: Session = Depends(get_db),
 ) -> MessageResponse:
     """Remove/reset the authenticated user's SMTP relay configuration."""

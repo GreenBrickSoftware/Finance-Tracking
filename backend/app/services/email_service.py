@@ -260,3 +260,48 @@ def render_test_email(username: str, relay_host: str, relay_port: int, security:
   </body>
 </html>"""
     return subject, text_body, html_body
+
+
+def render_invite_email(
+    *,
+    inviter_username: str,
+    role_label: str,
+    invite_url: str,
+    expires_at_display: str,
+) -> tuple[str, str, str]:
+    """Render subject, plain text, and HTML bodies for a workspace invitation email."""
+    subject = f"You're invited to {inviter_username}'s Debt & Cashflow Tracker"
+    text_body = (
+        f"Hello,\n\n"
+        f"{inviter_username} has invited you to join their Debt & Cashflow Tracker workspace "
+        f"with {role_label} access.\n\n"
+        f"Accept your invitation here:\n{invite_url}\n\n"
+        f"This invitation expires on {expires_at_display}.\n"
+    )
+    safe_inviter = html.escape(inviter_username)
+    safe_role = html.escape(role_label)
+    safe_url = html.escape(invite_url, quote=True)
+    safe_expires = html.escape(expires_at_display)
+    html_body = f"""<!doctype html>
+<html>
+  <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; background: #f8fafc; padding: 24px;">
+    <div style="max-width: 560px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 24px;">
+      <h2 style="margin: 0 0 12px; color: #059669;">Workspace Invitation</h2>
+      <p style="margin: 0 0 12px; font-size: 14px; line-height: 1.5;">
+        <strong>{safe_inviter}</strong> has invited you to join their
+        <strong>Debt &amp; Cashflow Tracker</strong> workspace with
+        <strong>{safe_role}</strong> access.
+      </p>
+      <p style="margin: 18px 0;">
+        <a href="{safe_url}" style="display: inline-block; background: #059669; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 14px; padding: 10px 18px; border-radius: 8px;">Accept Invitation</a>
+      </p>
+      <p style="margin: 0 0 8px; font-size: 12px; color: #64748b; word-break: break-all;">
+        Or copy this link: {safe_url}
+      </p>
+      <p style="margin: 12px 0 0; font-size: 12px; color: #64748b;">
+        This invitation expires on {safe_expires}.
+      </p>
+    </div>
+  </body>
+</html>"""
+    return subject, text_body, html_body
