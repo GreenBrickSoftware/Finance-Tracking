@@ -5,7 +5,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.auth import get_current_user, get_workspace_owner_id, require_writer
-from app.database import get_db
+from app.database import get_db, lock_for_update
 from app.models import (
     AssetAccount,
     CashflowLedger,
@@ -65,9 +65,12 @@ _NON_NULLABLE_LEDGER_FIELDS = {
 
 def _get_owned_asset_or_404(db: Session, asset_id: int, user_id: int) -> AssetAccount:
     asset = db.scalar(
-        select(AssetAccount).where(
-            AssetAccount.id == asset_id,
-            AssetAccount.user_id == user_id,
+        lock_for_update(
+            select(AssetAccount).where(
+                AssetAccount.id == asset_id,
+                AssetAccount.user_id == user_id,
+            ),
+            db,
         )
     )
     if asset is None:
@@ -80,9 +83,12 @@ def _get_owned_asset_or_404(db: Session, asset_id: int, user_id: int) -> AssetAc
 
 def _get_owned_debt_or_404(db: Session, debt_id: int, user_id: int) -> DebtAccount:
     debt = db.scalar(
-        select(DebtAccount).where(
-            DebtAccount.id == debt_id,
-            DebtAccount.user_id == user_id,
+        lock_for_update(
+            select(DebtAccount).where(
+                DebtAccount.id == debt_id,
+                DebtAccount.user_id == user_id,
+            ),
+            db,
         )
     )
     if debt is None:
@@ -95,9 +101,12 @@ def _get_owned_debt_or_404(db: Session, debt_id: int, user_id: int) -> DebtAccou
 
 def _get_owned_cashflow_or_404(db: Session, cashflow_id: int, user_id: int) -> ScheduledCashflow:
     cashflow = db.scalar(
-        select(ScheduledCashflow).where(
-            ScheduledCashflow.id == cashflow_id,
-            ScheduledCashflow.user_id == user_id,
+        lock_for_update(
+            select(ScheduledCashflow).where(
+                ScheduledCashflow.id == cashflow_id,
+                ScheduledCashflow.user_id == user_id,
+            ),
+            db,
         )
     )
     if cashflow is None:
@@ -110,9 +119,12 @@ def _get_owned_cashflow_or_404(db: Session, cashflow_id: int, user_id: int) -> S
 
 def _get_owned_ledger_or_404(db: Session, ledger_id: int, user_id: int) -> CashflowLedger:
     entry = db.scalar(
-        select(CashflowLedger).where(
-            CashflowLedger.id == ledger_id,
-            CashflowLedger.user_id == user_id,
+        lock_for_update(
+            select(CashflowLedger).where(
+                CashflowLedger.id == ledger_id,
+                CashflowLedger.user_id == user_id,
+            ),
+            db,
         )
     )
     if entry is None:

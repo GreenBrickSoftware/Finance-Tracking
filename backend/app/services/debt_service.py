@@ -63,7 +63,9 @@ def _compute_balance_delta(
 
 
 def effective_balance_delta(payment: DebtPayment) -> Decimal:
-    """Return the signed balance delta applied to the parent debt account by this entry."""
+    """Return the exact signed balance delta applied to the parent debt account by this entry."""
+    if payment.applied_balance_delta is not None:
+        return to_money(payment.applied_balance_delta)
     if payment.entry_type == DebtEntryType.payment.value:
         return quantize_money(-effective_balance_reduction(payment))
     return to_money(payment.amount)
@@ -111,6 +113,7 @@ def apply_debt_payment(
     balance_delta = _compute_balance_delta(et, resolved_amount, resolved_p)
     current_balance = to_money(debt.balance)
     new_balance = max(ZERO, quantize_money(current_balance + balance_delta))
+    applied_delta = quantize_money(new_balance - current_balance)
 
     debt.balance = new_balance
     if balance_delta > ZERO and new_balance > ZERO:
@@ -126,6 +129,7 @@ def apply_debt_payment(
         principal_amount=resolved_p,
         interest_amount=resolved_i,
         escrow_amount=resolved_e,
+        applied_balance_delta=applied_delta,
         payment_date=payment_date,
         note=note,
     )
@@ -218,11 +222,12 @@ def update_debt_payment(
     assert resolved_amount is not None
 
     new_delta = _compute_balance_delta(target_entry_type, resolved_amount, resolved_p)
-    net_change = quantize_money(new_delta - old_delta)
+    current_balance = to_money(debt.balance)
+    pre_entry_balance = max(ZERO, quantize_money(current_balance - old_delta))
+    new_balance = max(ZERO, quantize_money(pre_entry_balance + new_delta))
+    applied_delta = quantize_money(new_balance - pre_entry_balance)
 
-    if net_change != ZERO:
-        current_balance = to_money(debt.balance)
-        new_balance = max(ZERO, quantize_money(current_balance + net_change))
+    if new_balance != current_balance:
         debt.balance = new_balance
         if current_balance == ZERO and new_balance > ZERO:
             debt.is_active = True
@@ -236,6 +241,7 @@ def update_debt_payment(
     payment.principal_amount = resolved_p
     payment.interest_amount = resolved_i
     payment.escrow_amount = resolved_e
+    payment.applied_balance_delta = applied_delta
 
     if new_payment_date is not None:
         payment.payment_date = new_payment_date
