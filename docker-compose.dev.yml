@@ -1,0 +1,24 @@
+services:
+  finance-tracking-dev:
+    image: ghcr.io/greenbricksoftware/finance-tracking:dev
+    container_name: finance-tracking-dev
+    restart: unless-stopped
+    ports:
+      - "172.16.8.185:8018:8000"
+    environment:
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      DATABASE_PATH: /data/finance.db
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      EMAIL_SCHEDULER_ENABLED: ${EMAIL_SCHEDULER_ENABLED:-false}
+    volumes:
+      - finance_tracking_dev_data:/data
+    healthcheck:
+      test: ["CMD", "python", "/app/scripts/healthcheck.py"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  finance_tracking_dev_data:
+    name: finance_tracking_dev_data
