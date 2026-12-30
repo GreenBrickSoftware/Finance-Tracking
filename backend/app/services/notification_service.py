@@ -811,6 +811,8 @@ async def run_notifications_for_user(
         from_email=setting.from_email,
         from_name=setting.from_name or "Debt & Cashflow Tracker",
         timeout_seconds=app_settings.SMTP_TIMEOUT_SECONDS,
+        allow_private_hosts=app_settings.SMTP_ALLOW_PRIVATE_HOSTS,
+        allowed_ports=app_settings.smtp_allowed_ports_set,
     )
 
     user_id = user.id

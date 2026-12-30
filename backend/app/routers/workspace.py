@@ -234,6 +234,7 @@ def update_workspace_member(
         member.role = payload.role.value
     if payload.password is not None:
         member.password_hash = hash_password(payload.password)
+        member.token_version = (member.token_version or 1) + 1
 
     db.add(member)
     db.commit()
@@ -496,6 +497,6 @@ def accept_workspace_invite(
     db.commit()
     db.refresh(user)
 
-    session_token = create_access_token(user.id, settings)
+    session_token = create_access_token(user.id, settings, token_version=user.token_version)
     set_session_cookie(response, request, session_token, settings)
     return UserResponse.model_validate(user)

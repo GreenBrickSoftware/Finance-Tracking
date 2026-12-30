@@ -1,6 +1,8 @@
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
+import ipaddress
 import json
+import threading
 import time
 
 from argon2 import PasswordHasher
@@ -31,21 +33,22 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: int, settings: Settings) -> str:
-    """Create a signed JWT session token for the given user ID."""
+def create_access_token(user_id: int, settings: Settings, token_version: int = 1) -> str:
+    """Create a signed JWT session token bound to the user's token_version."""
     now = datetime.now(timezone.utc)
     expires = now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     payload = {
         "sub": str(user_id),
         "type": "access",
+        "tv": int(token_version),
         "iat": int(now.timestamp()),
         "exp": int(expires.timestamp()),
     }
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
-def decode_access_token(token: str, settings: Settings) -> int | None:
-    """Decode and validate a JWT session token, returning user_id or None."""
+def decode_access_token_claims(token: str, settings: Settings) -> tuple[int, int] | None:
+    """Decode JWT claims returning (user_id, token_version) or None."""
     try:
         payload = jwt.decode(
             token,
@@ -62,24 +65,67 @@ def decode_access_token(token: str, settings: Settings) -> int | None:
     sub = payload.get("sub")
     if not isinstance(sub, str) or not sub.isdigit():
         return None
-    return int(sub)
+
+    raw_tv = payload.get("tv", 1)
+    if not isinstance(raw_tv, int) or isinstance(raw_tv, bool) or raw_tv < 1:
+        return None
+    return int(sub), raw_tv
 
 
-def get_client_ip(request: Request) -> str:
-    """Resolve the originating client IP behind Cloudflare or standard reverse proxies."""
+def decode_access_token(token: str, settings: Settings) -> int | None:
+    """Decode and validate a JWT session token, returning user_id or None."""
+    claims = decode_access_token_claims(token, settings)
+    return claims[0] if claims is not None else None
+
+
+def _parse_ip(value: str) -> str | None:
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        return None
+
+
+def _is_trusted_proxy(peer_host: str, trusted_entries: list[str]) -> bool:
+    if not trusted_entries:
+        return False
+    if "*" in trusted_entries:
+        return True
+    try:
+        peer_ip = ipaddress.ip_address(peer_host)
+    except ValueError:
+        return False
+    for entry in trusted_entries:
+        try:
+            if "/" in entry:
+                if peer_ip in ipaddress.ip_network(entry, strict=False):
+                    return True
+            elif peer_ip == ipaddress.ip_address(entry):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def get_client_ip(request: Request, app_settings: Settings | None = None) -> str:
+    """Resolve client IP, trusting proxy headers only from configured trusted proxies."""
+    peer_host = request.client.host if request.client else "unknown"
+    active_settings = app_settings or get_settings()
+    if not _is_trusted_proxy(peer_host, active_settings.trusted_proxy_cidrs):
+        return peer_host
+
     cf_connecting_ip = request.headers.get("cf-connecting-ip")
     if cf_connecting_ip:
-        ip = cf_connecting_ip.strip()
-        if ip:
-            return ip
+        parsed = _parse_ip(cf_connecting_ip)
+        if parsed is not None:
+            return parsed
 
     forwarded_for = request.headers.get("x-forwarded-for")
     if forwarded_for:
-        first_ip = forwarded_for.split(",")[0].strip()
-        if first_ip:
+        first_ip = _parse_ip(forwarded_for.split(",")[0])
+        if first_ip is not None:
             return first_ip
 
-    return request.client.host if request.client else "unknown"
+    return peer_host
 
 
 def is_secure_request(request: Request) -> bool:
@@ -142,43 +188,75 @@ def clear_session_cookie(
 
 
 class LoginRateLimiter:
-    """In-memory sliding-window rate limiter for login brute-force protection."""
+    """Bounded, thread-safe in-memory sliding-window rate limiter for login protection."""
 
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self._failures: dict[str, deque[float]] = defaultdict(deque)
 
-    def _client_key(self, request: Request) -> str:
-        return get_client_ip(request)
+    def _client_key(self, request: Request, settings: Settings | None = None) -> str:
+        return get_client_ip(request, settings)
 
     def _prune(self, bucket: deque[float], window_seconds: int, now: float) -> None:
         cutoff = now - window_seconds
         while bucket and bucket[0] < cutoff:
             bucket.popleft()
 
+    def _prune_stale_keys(self, window_seconds: int, now: float, max_keys: int) -> None:
+        stale = [
+            key for key, bucket in self._failures.items()
+            if not bucket or bucket[-1] < now - window_seconds
+        ]
+        for key in stale:
+            self._failures.pop(key, None)
+        if len(self._failures) >= max_keys:
+            overflow = len(self._failures) - max_keys + 1
+            oldest = sorted(
+                self._failures.items(),
+                key=lambda item: item[1][-1] if item[1] else 0.0,
+            )[:overflow]
+            for key, _ in oldest:
+                self._failures.pop(key, None)
+
     def check(self, request: Request, settings: Settings) -> None:
-        key = self._client_key(request)
+        key = self._client_key(request, settings)
         now = time.monotonic()
-        bucket = self._failures[key]
-        self._prune(bucket, settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS, now)
-        if len(bucket) >= settings.LOGIN_RATE_LIMIT_ATTEMPTS:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many failed login attempts. Please try again later.",
-            )
+        with self._lock:
+            bucket = self._failures.get(key)
+            if bucket is None:
+                return
+            self._prune(bucket, settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS, now)
+            if not bucket:
+                self._failures.pop(key, None)
+                return
+            if len(bucket) >= settings.LOGIN_RATE_LIMIT_ATTEMPTS:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many failed login attempts. Please try again later.",
+                )
 
     def record_failure(self, request: Request, settings: Settings) -> None:
-        key = self._client_key(request)
+        key = self._client_key(request, settings)
         now = time.monotonic()
-        bucket = self._failures[key]
-        self._prune(bucket, settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS, now)
-        bucket.append(now)
+        with self._lock:
+            if key not in self._failures and len(self._failures) >= settings.LOGIN_RATE_LIMIT_MAX_KEYS:
+                self._prune_stale_keys(
+                    settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+                    now,
+                    settings.LOGIN_RATE_LIMIT_MAX_KEYS,
+                )
+            bucket = self._failures[key]
+            self._prune(bucket, settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS, now)
+            bucket.append(now)
 
-    def clear_failures(self, request: Request) -> None:
-        key = self._client_key(request)
-        self._failures.pop(key, None)
+    def clear_failures(self, request: Request, settings: Settings | None = None) -> None:
+        key = self._client_key(request, settings)
+        with self._lock:
+            self._failures.pop(key, None)
 
     def reset(self) -> None:
-        self._failures.clear()
+        with self._lock:
+            self._failures.clear()
 
 
 login_rate_limiter = LoginRateLimiter()
@@ -197,18 +275,24 @@ def get_current_user(
             detail="Not authenticated",
         )
 
-    user_id = decode_access_token(token, settings)
-    if user_id is None:
+    claims = decode_access_token_claims(token, settings)
+    if claims is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired session",
         )
+    user_id, token_version = claims
 
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found",
+        )
+    if int(user.token_version or 1) != token_version:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has been revoked",
         )
     return user
 

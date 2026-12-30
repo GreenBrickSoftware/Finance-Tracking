@@ -25,21 +25,25 @@ class Settings(BaseSettings):
     SQLITE_BUSY_TIMEOUT_MS: int = 30000
 
     SECRET_KEY: str = "change-me-in-production-use-a-long-random-secret-key"
+    ALLOW_INSECURE_SECRET_KEY: bool = False
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
     COOKIE_NAME: str = "finance_session"
 
     ALLOW_REGISTRATION: bool = True
-    FORWARDED_ALLOW_IPS: str = "*"
+    FORWARDED_ALLOW_IPS: str = "127.0.0.1,::1"
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
     STATIC_DIR: str | None = None
 
     LOGIN_RATE_LIMIT_ATTEMPTS: int = 10
     LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 60
+    LOGIN_RATE_LIMIT_MAX_KEYS: int = 10000
 
     EMAIL_SCHEDULER_ENABLED: bool = True
     EMAIL_SCHEDULER_INTERVAL_MINUTES: int = 60
     SMTP_TIMEOUT_SECONDS: int = 15
+    SMTP_ALLOW_PRIVATE_HOSTS: bool = False
+    SMTP_ALLOWED_PORTS: str = "25,465,587,2525"
 
     @field_validator("DATABASE_URL", mode="before")
     @classmethod
@@ -50,6 +54,25 @@ class Settings(BaseSettings):
             cleaned = value.strip()
             return cleaned if cleaned else None
         return value
+
+    @property
+    def trusted_proxy_cidrs(self) -> list[str]:
+        return [
+            entry.strip()
+            for entry in self.FORWARDED_ALLOW_IPS.split(",")
+            if entry.strip()
+        ]
+
+    @property
+    def smtp_allowed_ports_set(self) -> frozenset[int]:
+        ports: set[int] = set()
+        for raw in self.SMTP_ALLOWED_PORTS.split(","):
+            raw = raw.strip()
+            if raw.isdigit():
+                port = int(raw)
+                if 1 <= port <= 65535:
+                    ports.add(port)
+        return frozenset(ports)
 
     @property
     def cors_origins_list(self) -> list[str]:
@@ -67,3 +90,24 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+
+INSECURE_DEFAULT_SECRET_KEYS = frozenset({
+    "",
+    "change-me-in-production-use-a-long-random-secret-key",
+    "change-me",
+    "secret",
+})
+MIN_SECRET_KEY_LENGTH = 32
+
+
+def validate_secret_key(app_settings: Settings) -> None:
+    """Refuse to start with a placeholder, empty, or short SECRET_KEY unless explicitly bypassed."""
+    if app_settings.ALLOW_INSECURE_SECRET_KEY:
+        return
+    key = (app_settings.SECRET_KEY or "").strip()
+    if key in INSECURE_DEFAULT_SECRET_KEYS or len(key) < MIN_SECRET_KEY_LENGTH:
+        raise RuntimeError(
+            "SECRET_KEY must be set to a unique random value of at least "
+            f"{MIN_SECRET_KEY_LENGTH} characters. Generate one with: "
+            "python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+        )

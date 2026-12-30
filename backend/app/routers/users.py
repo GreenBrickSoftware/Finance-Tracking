@@ -97,11 +97,14 @@ def update_password(
         )
 
     current_user.password_hash = hash_password(payload.new_password)
+    current_user.token_version = int(current_user.token_version or 1) + 1
     db.add(current_user)
     db.commit()
 
-    # Re-issue a fresh session cookie after credential rotation.
-    token = create_access_token(current_user.id, settings)
+    # Re-issue a fresh session cookie bound to the rotated token_version.
+    token = create_access_token(
+        current_user.id, settings, token_version=current_user.token_version
+    )
     set_session_cookie(response, request, token, settings)
     return MessageResponse(detail="Password updated")
 

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formataddr
 import html
+import ipaddress
 import smtplib
 import socket
 import ssl
@@ -11,6 +12,9 @@ import ssl
 
 class EmailDeliveryError(RuntimeError):
     """Sanitized SMTP delivery failure that never exposes credentials."""
+
+
+DEFAULT_SMTP_ALLOWED_PORTS: frozenset[int] = frozenset({25, 465, 587, 2525})
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +27,47 @@ class SmtpRelayConfig:
     from_email: str = ""
     from_name: str = "Debt & Cashflow Tracker"
     timeout_seconds: int = 15
+    allow_private_hosts: bool = False
+    allowed_ports: frozenset[int] = DEFAULT_SMTP_ALLOWED_PORTS
+
+
+def validate_smtp_target(
+    host: str,
+    port: int,
+    *,
+    allow_private_hosts: bool = False,
+    allowed_ports: frozenset[int] = DEFAULT_SMTP_ALLOWED_PORTS,
+) -> None:
+    """Block SSRF/internal port probing via user-configured SMTP host and port."""
+    cleaned_host = host.strip()
+    if not cleaned_host or any(c.isspace() or ord(c) < 32 for c in cleaned_host):
+        raise EmailDeliveryError("SMTP host is invalid.")
+    if allowed_ports and int(port) not in allowed_ports:
+        allowed_str = ", ".join(str(p) for p in sorted(allowed_ports))
+        raise EmailDeliveryError(
+            f"SMTP port {port} is not allowed. Permitted ports: {allowed_str}."
+        )
+    if allow_private_hosts:
+        return
+
+    try:
+        addr_infos = socket.getaddrinfo(cleaned_host, int(port), type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise EmailDeliveryError("Unable to resolve SMTP host.") from exc
+
+    if not addr_infos:
+        raise EmailDeliveryError("Unable to resolve SMTP host.")
+
+    for info in addr_infos:
+        raw_ip = info[4][0]
+        try:
+            ip = ipaddress.ip_address(raw_ip)
+        except ValueError as exc:
+            raise EmailDeliveryError("SMTP host resolved to an invalid address.") from exc
+        if not ip.is_global:
+            raise EmailDeliveryError(
+                "SMTP host resolves to a private, loopback, or non-routable IP address."
+            )
 
 
 def _strip_header_newlines(value: str) -> str:
@@ -100,6 +145,12 @@ def send_email_sync(
     """Synchronously send a multipart email via SMTP with strict socket timeout."""
     if not relay.host.strip():
         raise EmailDeliveryError("SMTP host is not configured.")
+    validate_smtp_target(
+        relay.host,
+        relay.port,
+        allow_private_hosts=relay.allow_private_hosts,
+        allowed_ports=relay.allowed_ports,
+    )
     if not relay.from_email.strip():
         raise EmailDeliveryError("Sender (From) email address is not configured.")
     if not to_email.strip():
@@ -139,10 +190,12 @@ def send_email_sync(
                     server.login(relay.username, relay.password or "")
                 server.send_message(message)
         elif security == "none":
+            if relay.username or relay.password:
+                raise EmailDeliveryError(
+                    "Refusing to send SMTP credentials over an unencrypted connection. Use STARTTLS or SSL/TLS."
+                )
             with smtplib.SMTP(relay.host, relay.port, timeout=timeout) as server:
                 server.ehlo()
-                if relay.username:
-                    server.login(relay.username, relay.password or "")
                 server.send_message(message)
         else:
             raise EmailDeliveryError(f"Unsupported SMTP security mode: {relay.security}")
