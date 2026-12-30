@@ -62,11 +62,66 @@ export interface UserLoginRequest {
   password: string;
 }
 
+export type UserRole = "owner" | "full" | "read_only";
+export type MemberRole = "full" | "read_only";
+export type WorkspaceInviteStatus = "pending" | "accepted" | "revoked" | "expired";
+
 export interface UserResponse {
   id: number;
   username: string;
   email: string;
+  role: UserRole;
+  workspace_owner_id: number | null;
   created_at: string;
+}
+
+export interface WorkspaceMemberCreateRequest {
+  username: string;
+  email: string;
+  password: string;
+  role: MemberRole;
+}
+
+export interface WorkspaceMemberUpdateRequest {
+  role?: MemberRole;
+  password?: string;
+}
+
+export interface WorkspaceInviteCreateRequest {
+  email: string;
+  role: MemberRole;
+  expires_in_days?: number;
+  send_email?: boolean;
+}
+
+export interface WorkspaceInviteResponse {
+  id: number;
+  email: string;
+  role: MemberRole;
+  status: WorkspaceInviteStatus;
+  expires_at: string;
+  accepted_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface WorkspaceInviteCreateResponse extends WorkspaceInviteResponse {
+  invite_token: string;
+  invite_url: string;
+  email_sent: boolean;
+  email_error: string | null;
+}
+
+export interface WorkspaceInvitePublicResponse {
+  email: string;
+  role: MemberRole;
+  workspace_owner_username: string;
+  expires_at: string;
+}
+
+export interface WorkspaceInviteAcceptRequest {
+  username: string;
+  password: string;
 }
 
 export interface PasswordChangeRequest {

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.database import get_db
 from app.models import User
+from app.schemas import UserRole
 
 _password_hasher = PasswordHasher()
 
@@ -210,3 +211,27 @@ def get_current_user(
             detail="User not found",
         )
     return user
+
+
+def get_workspace_owner_id(user: User) -> int:
+    """Return the workspace owner's user ID for shared household data scoping."""
+    return user.workspace_owner_id if user.workspace_owner_id is not None else user.id
+
+
+def require_roles(*allowed_roles: UserRole):
+    """Build a FastAPI dependency requiring the authenticated user to hold one of the given roles."""
+    allowed_values = frozenset(role.value for role in allowed_roles)
+
+    def _dependency(current_user: User = Depends(get_current_user)) -> User:
+        if current_user.role not in allowed_values:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insufficient permissions for this action",
+            )
+        return current_user
+
+    return _dependency
+
+
+require_owner = require_roles(UserRole.owner)
+require_writer = require_roles(UserRole.owner, UserRole.full)

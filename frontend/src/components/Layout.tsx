@@ -99,9 +99,22 @@ export function Layout({
         <div className="border-t border-slate-200 p-4 dark:border-slate-800">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-slate-900 dark:text-white">
-                {user.username}
-              </p>
+              <div className="flex items-center gap-1.5">
+                <p className="truncate text-sm font-medium text-slate-900 dark:text-white">
+                  {user.username}
+                </p>
+                <span
+                  className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                    user.role === "owner"
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : user.role === "full"
+                        ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                        : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                  }`}
+                >
+                  {user.role === "owner" ? "Owner" : user.role === "full" ? "Full" : "Read Only"}
+                </span>
+              </div>
               <p className="truncate text-xs text-slate-500 dark:text-slate-400">{user.email}</p>
             </div>
             <button
@@ -197,6 +210,12 @@ export function Layout({
       {/* Main Content */}
       <div className="lg:pl-64">
         <main className="mx-auto max-w-7xl px-4 py-6 pb-24 sm:px-6 lg:px-8 lg:py-8 lg:pb-10">
+          {user.role === "read_only" && (
+            <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+              You have <strong>Read Only</strong> access to this workspace. You can view dashboards,
+              reports, and export data, while changes are restricted.
+            </div>
+          )}
           {children}
         </main>
       </div>

@@ -38,13 +38,49 @@ _ACCOUNT_LAST4_CHECK_SQL = (
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('owner', 'full', 'read_only')",
+            name="ck_users_role",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     username: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="owner",
+        server_default=text("'owner'"),
+    )
+    workspace_owner_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    workspace_owner: Mapped["User | None"] = relationship(
+        remote_side=[id],
+        back_populates="workspace_members",
+        foreign_keys=[workspace_owner_id],
+    )
+    workspace_members: Mapped[list["User"]] = relationship(
+        back_populates="workspace_owner",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        foreign_keys=[workspace_owner_id],
+    )
+    workspace_invites: Mapped[list["WorkspaceInvite"]] = relationship(
+        back_populates="workspace_owner",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        foreign_keys="WorkspaceInvite.workspace_owner_id",
     )
 
     debt_accounts: Mapped[list["DebtAccount"]] = relationship(
@@ -603,3 +639,47 @@ class EmailNotificationLog(Base):
     )
 
     user: Mapped["User"] = relationship(back_populates="email_notification_logs")
+
+
+class WorkspaceInvite(Base):
+    __tablename__ = "workspace_invites"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('full', 'read_only')",
+            name="ck_workspace_invites_role",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_owner_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    accepted_by_user_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    workspace_owner: Mapped["User"] = relationship(
+        back_populates="workspace_invites",
+        foreign_keys=[workspace_owner_id],
+    )
+    created_by_user: Mapped["User | None"] = relationship(foreign_keys=[created_by_user_id])
+    accepted_by_user: Mapped["User | None"] = relationship(foreign_keys=[accepted_by_user_id])

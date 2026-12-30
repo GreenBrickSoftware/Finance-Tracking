@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user
+from app.auth import get_current_user, get_workspace_owner_id, require_writer
 from app.database import get_db
 from app.models import (
     AssetAccount,
@@ -193,7 +193,7 @@ def list_debts(
     db: Session = Depends(get_db),
 ) -> list[DebtAccountResponse]:
     """List all debt accounts owned by the authenticated user."""
-    stmt = select(DebtAccount).where(DebtAccount.user_id == current_user.id)
+    stmt = select(DebtAccount).where(DebtAccount.user_id == get_workspace_owner_id(current_user))
     if is_active is not None:
         stmt = stmt.where(DebtAccount.is_active == is_active)
     elif not include_inactive:
@@ -205,13 +205,13 @@ def list_debts(
     debts = list(db.scalars(stmt))
     debt_ids = [d.id for d in debts]
     scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
-        db, current_user.id, debt_ids
+        db, get_workspace_owner_id(current_user), debt_ids
     )
     charge_debt_ids, monthly_charges_by_debt = summarize_scheduled_charges_by_debt(
-        db, current_user.id, debt_ids
+        db, get_workspace_owner_id(current_user), debt_ids
     )
     last_transaction_dates = get_last_transaction_dates_by_debt(
-        db, current_user.id, debt_ids
+        db, get_workspace_owner_id(current_user), debt_ids
     )
     return [
         _debt_to_response(
@@ -232,12 +232,12 @@ def list_debts(
 )
 def create_debt(
     payload: DebtAccountCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> DebtAccountResponse:
     """Create a new manual-entry debt account."""
     debt = DebtAccount(
-        user_id=current_user.id,
+        user_id=get_workspace_owner_id(current_user),
         name=payload.name,
         category=payload.category.value,
         account_last4=payload.account_last4,
@@ -264,15 +264,15 @@ def get_debt(
     db: Session = Depends(get_db),
 ) -> DebtAccountResponse:
     """Fetch a single debt account owned by the authenticated user."""
-    debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
+    debt = _get_owned_debt_or_404(db, debt_id, get_workspace_owner_id(current_user))
     scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
-        db, current_user.id, [debt.id]
+        db, get_workspace_owner_id(current_user), [debt.id]
     )
     charge_debt_ids, monthly_charges_by_debt = summarize_scheduled_charges_by_debt(
-        db, current_user.id, [debt.id]
+        db, get_workspace_owner_id(current_user), [debt.id]
     )
     last_transaction_dates = get_last_transaction_dates_by_debt(
-        db, current_user.id, [debt.id]
+        db, get_workspace_owner_id(current_user), [debt.id]
     )
     return _debt_to_response(
         debt,
@@ -288,11 +288,11 @@ def get_debt(
 def update_debt(
     debt_id: int,
     payload: DebtAccountUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> DebtAccountResponse:
     """Update a debt account owned by the authenticated user."""
-    debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
+    debt = _get_owned_debt_or_404(db, debt_id, get_workspace_owner_id(current_user))
     updates = payload.model_dump(exclude_unset=True)
 
     for field in _NON_NULLABLE_DEBT_FIELDS:
@@ -313,13 +313,13 @@ def update_debt(
     db.commit()
     db.refresh(debt)
     scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
-        db, current_user.id, [debt.id]
+        db, get_workspace_owner_id(current_user), [debt.id]
     )
     charge_debt_ids, monthly_charges_by_debt = summarize_scheduled_charges_by_debt(
-        db, current_user.id, [debt.id]
+        db, get_workspace_owner_id(current_user), [debt.id]
     )
     last_transaction_dates = get_last_transaction_dates_by_debt(
-        db, current_user.id, [debt.id]
+        db, get_workspace_owner_id(current_user), [debt.id]
     )
     return _debt_to_response(
         debt,
@@ -333,11 +333,11 @@ def update_debt(
 @router.delete("/api/debts/{debt_id}", response_model=MessageResponse)
 def delete_debt(
     debt_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> MessageResponse:
     """Delete a debt account and cascade-delete its payment history."""
-    debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
+    debt = _get_owned_debt_or_404(db, debt_id, get_workspace_owner_id(current_user))
     db.delete(debt)
     db.commit()
     return MessageResponse(detail="Debt account deleted")
@@ -356,10 +356,10 @@ def list_debt_payments(
     db: Session = Depends(get_db),
 ) -> list[DebtPaymentResponse]:
     """List payments and balance entries logged against a specific debt account."""
-    _get_owned_debt_or_404(db, debt_id, current_user.id)
+    _get_owned_debt_or_404(db, debt_id, get_workspace_owner_id(current_user))
     stmt = select(DebtPayment).where(
         DebtPayment.debt_account_id == debt_id,
-        DebtPayment.user_id == current_user.id,
+        DebtPayment.user_id == get_workspace_owner_id(current_user),
     )
     if entry_type is not None:
         stmt = stmt.where(DebtPayment.entry_type == entry_type.value)
@@ -377,13 +377,13 @@ def list_debt_payments(
 def log_debt_payment(
     debt_id: int,
     payload: DebtPaymentCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> DebtPaymentResponse:
     """Atomically apply a payment, interest charge, fee, or adjustment to a debt account."""
-    debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
+    debt = _get_owned_debt_or_404(db, debt_id, get_workspace_owner_id(current_user))
     source_asset = (
-        _get_owned_asset_or_404(db, payload.source_asset_id, current_user.id)
+        _get_owned_asset_or_404(db, payload.source_asset_id, get_workspace_owner_id(current_user))
         if payload.source_asset_id is not None
         else None
     )
@@ -391,7 +391,7 @@ def log_debt_payment(
         payment = apply_debt_payment(
             db,
             debt,
-            user_id=current_user.id,
+            user_id=get_workspace_owner_id(current_user),
             entry_type=payload.entry_type,
             amount=payload.amount,
             payment_date=payload.payment_date,
@@ -405,7 +405,7 @@ def log_debt_payment(
             db.flush()
             create_ledger_entry_for_manual_debt_payment(
                 db,
-                user_id=current_user.id,
+                user_id=get_workspace_owner_id(current_user),
                 debt=debt,
                 payment=payment,
                 source_asset=source_asset,
@@ -432,7 +432,7 @@ def list_all_payments(
     db: Session = Depends(get_db),
 ) -> list[DebtPaymentResponse]:
     """List all debt payments and balance entries owned by the authenticated user."""
-    stmt = select(DebtPayment).where(DebtPayment.user_id == current_user.id)
+    stmt = select(DebtPayment).where(DebtPayment.user_id == get_workspace_owner_id(current_user))
     if debt_account_id is not None:
         stmt = stmt.where(DebtPayment.debt_account_id == debt_account_id)
     if entry_type is not None:
@@ -449,7 +449,7 @@ def get_payment(
     db: Session = Depends(get_db),
 ) -> DebtPaymentResponse:
     """Fetch a single debt payment owned by the authenticated user."""
-    payment = _get_owned_payment_or_404(db, payment_id, current_user.id)
+    payment = _get_owned_payment_or_404(db, payment_id, get_workspace_owner_id(current_user))
     return DebtPaymentResponse.model_validate(payment)
 
 
@@ -458,12 +458,12 @@ def get_payment(
 def edit_payment(
     payment_id: int,
     payload: DebtPaymentUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> DebtPaymentResponse:
     """Atomically update a debt payment and recalculate the parent debt account balance."""
-    payment = _get_owned_payment_or_404(db, payment_id, current_user.id)
-    debt = _get_owned_debt_or_404(db, payment.debt_account_id, current_user.id)
+    payment = _get_owned_payment_or_404(db, payment_id, get_workspace_owner_id(current_user))
+    debt = _get_owned_debt_or_404(db, payment.debt_account_id, get_workspace_owner_id(current_user))
     updates = payload.model_dump(exclude_unset=True)
 
     for non_null_field in ("amount", "payment_date", "entry_type"):
@@ -493,7 +493,7 @@ def edit_payment(
         )
         sync_linked_ledger_entries_on_payment_update(
             db,
-            user_id=current_user.id,
+            user_id=get_workspace_owner_id(current_user),
             debt=debt,
             payment=payment,
             old_amount=old_amount,
@@ -516,16 +516,16 @@ def edit_payment(
 @router.delete("/api/payments/{payment_id}", response_model=MessageResponse)
 def remove_payment(
     payment_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> MessageResponse:
     """Atomically delete a debt payment and restore its amount to the parent debt and any linked bank account."""
-    payment = _get_owned_payment_or_404(db, payment_id, current_user.id)
-    debt = _get_owned_debt_or_404(db, payment.debt_account_id, current_user.id)
+    payment = _get_owned_payment_or_404(db, payment_id, get_workspace_owner_id(current_user))
+    debt = _get_owned_debt_or_404(db, payment.debt_account_id, get_workspace_owner_id(current_user))
     try:
         rollback_and_delete_linked_ledger_entries_for_payment(
             db,
-            user_id=current_user.id,
+            user_id=get_workspace_owner_id(current_user),
             payment_id=payment.id,
         )
         delete_debt_payment(db, debt, payment)
@@ -550,7 +550,7 @@ def list_all_scheduled_debt_charges(
     db: Session = Depends(get_db),
 ) -> list[ScheduledDebtChargeResponse]:
     """List scheduled estimated debt charges owned by the authenticated user."""
-    stmt = select(ScheduledDebtCharge).where(ScheduledDebtCharge.user_id == current_user.id)
+    stmt = select(ScheduledDebtCharge).where(ScheduledDebtCharge.user_id == get_workspace_owner_id(current_user))
     if debt_account_id is not None:
         stmt = stmt.where(ScheduledDebtCharge.debt_account_id == debt_account_id)
     if is_active is not None:
@@ -570,9 +570,9 @@ def list_debt_scheduled_charges(
     db: Session = Depends(get_db),
 ) -> list[ScheduledDebtChargeResponse]:
     """List scheduled estimated charges for a specific owned debt account."""
-    _get_owned_debt_or_404(db, debt_id, current_user.id)
+    _get_owned_debt_or_404(db, debt_id, get_workspace_owner_id(current_user))
     stmt = select(ScheduledDebtCharge).where(
-        ScheduledDebtCharge.user_id == current_user.id,
+        ScheduledDebtCharge.user_id == get_workspace_owner_id(current_user),
         ScheduledDebtCharge.debt_account_id == debt_id,
     )
     if not include_inactive:
@@ -590,14 +590,14 @@ def list_debt_scheduled_charges(
 def create_scheduled_debt_charge(
     debt_id: int,
     payload: ScheduledDebtChargeCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> ScheduledDebtChargeResponse:
     """Create a forecast-only scheduled estimated charge on an owned debt account."""
-    debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
+    debt = _get_owned_debt_or_404(db, debt_id, get_workspace_owner_id(current_user))
     now = utcnow()
     charge = ScheduledDebtCharge(
-        user_id=current_user.id,
+        user_id=get_workspace_owner_id(current_user),
         debt_account_id=debt.id,
         title=payload.title,
         estimated_amount=payload.estimated_amount,
@@ -621,11 +621,11 @@ def create_scheduled_debt_charge(
 def update_scheduled_debt_charge(
     charge_id: int,
     payload: ScheduledDebtChargeUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> ScheduledDebtChargeResponse:
     """Update an owned scheduled estimated debt charge."""
-    charge = _get_owned_scheduled_charge_or_404(db, charge_id, current_user.id)
+    charge = _get_owned_scheduled_charge_or_404(db, charge_id, get_workspace_owner_id(current_user))
     updates = payload.model_dump(exclude_unset=True)
 
     for field in _NON_NULLABLE_CHARGE_FIELDS:
@@ -664,11 +664,11 @@ def update_scheduled_debt_charge(
 @router.delete("/api/debt-charges/{charge_id}", response_model=MessageResponse)
 def delete_scheduled_debt_charge(
     charge_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> MessageResponse:
     """Delete an owned scheduled estimated debt charge."""
-    charge = _get_owned_scheduled_charge_or_404(db, charge_id, current_user.id)
+    charge = _get_owned_scheduled_charge_or_404(db, charge_id, get_workspace_owner_id(current_user))
     db.delete(charge)
     db.commit()
     return MessageResponse(detail="Scheduled debt charge deleted")
@@ -683,11 +683,11 @@ def delete_scheduled_debt_charge(
 def reconcile_debt(
     debt_id: int,
     payload: DebtReconcileRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> DebtReconcileResponse:
     """Atomically reconcile a debt statement balance with exact new spend, interest, and estimate updates."""
-    debt = _get_owned_debt_or_404(db, debt_id, current_user.id)
+    debt = _get_owned_debt_or_404(db, debt_id, get_workspace_owner_id(current_user))
 
     referenced_charge_ids = set(payload.reconciled_charge_ids) | {
         upd.charge_id for upd in payload.updated_charge_estimates
@@ -697,7 +697,7 @@ def reconcile_debt(
         rows = list(
             db.scalars(
                 select(ScheduledDebtCharge).where(
-                    ScheduledDebtCharge.user_id == current_user.id,
+                    ScheduledDebtCharge.user_id == get_workspace_owner_id(current_user),
                     ScheduledDebtCharge.debt_account_id == debt.id,
                     ScheduledDebtCharge.id.in_(referenced_charge_ids),
                 )
@@ -721,7 +721,7 @@ def reconcile_debt(
         entries, touched_charges, prev_bal, new_bal, bal_delta = reconcile_debt_account(
             db,
             debt,
-            user_id=current_user.id,
+            user_id=get_workspace_owner_id(current_user),
             statement_balance=payload.statement_balance,
             reconcile_date=payload.reconcile_date,
             new_spend_amount=payload.new_spend_amount,
@@ -750,13 +750,13 @@ def reconcile_debt(
         raise
 
     scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
-        db, current_user.id, [debt.id]
+        db, get_workspace_owner_id(current_user), [debt.id]
     )
     charge_debt_ids, monthly_charges_by_debt = summarize_scheduled_charges_by_debt(
-        db, current_user.id, [debt.id]
+        db, get_workspace_owner_id(current_user), [debt.id]
     )
     last_transaction_dates = get_last_transaction_dates_by_debt(
-        db, current_user.id, [debt.id]
+        db, get_workspace_owner_id(current_user), [debt.id]
     )
 
     return DebtReconcileResponse(

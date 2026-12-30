@@ -50,6 +50,13 @@ import type {
   UserLoginRequest,
   UserRegisterRequest,
   UserResponse,
+  WorkspaceInviteAcceptRequest,
+  WorkspaceInviteCreateRequest,
+  WorkspaceInviteCreateResponse,
+  WorkspaceInvitePublicResponse,
+  WorkspaceInviteResponse,
+  WorkspaceMemberCreateRequest,
+  WorkspaceMemberUpdateRequest,
 } from "../types/api";
 
 export class ApiError extends Error {
@@ -158,6 +165,40 @@ export const api = {
       method: "POST",
     }),
   getMe: () => requestJson<UserResponse>("/api/auth/me"),
+  getPublicInvite: (token: string) =>
+    requestJson<WorkspaceInvitePublicResponse>(`/api/auth/invites/${encodeURIComponent(token)}`),
+  acceptInvite: (token: string, payload: WorkspaceInviteAcceptRequest) =>
+    requestJson<UserResponse>(`/api/auth/invites/${encodeURIComponent(token)}/accept`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  // Workspace Members & Invites (Owner only)
+  listWorkspaceMembers: () => requestJson<UserResponse[]>("/api/users/members"),
+  createWorkspaceMember: (payload: WorkspaceMemberCreateRequest) =>
+    requestJson<UserResponse>("/api/users/members", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateWorkspaceMember: (memberId: number, payload: WorkspaceMemberUpdateRequest) =>
+    requestJson<UserResponse>(`/api/users/members/${memberId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteWorkspaceMember: (memberId: number) =>
+    requestJson<MessageResponse>(`/api/users/members/${memberId}`, {
+      method: "DELETE",
+    }),
+  listWorkspaceInvites: () => requestJson<WorkspaceInviteResponse[]>("/api/users/invites"),
+  createWorkspaceInvite: (payload: WorkspaceInviteCreateRequest) =>
+    requestJson<WorkspaceInviteCreateResponse>("/api/users/invites", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  revokeWorkspaceInvite: (inviteId: number) =>
+    requestJson<MessageResponse>(`/api/users/invites/${inviteId}`, {
+      method: "DELETE",
+    }),
 
   // User Settings & Data Export
   updatePassword: (payload: PasswordChangeRequest) =>

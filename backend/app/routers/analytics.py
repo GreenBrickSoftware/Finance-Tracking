@@ -5,7 +5,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user
+from app.auth import get_current_user, get_workspace_owner_id, require_writer
 from app.database import get_db
 from app.models import (
     AssetAccount,
@@ -53,14 +53,14 @@ def get_debt_summary(
     debts = list(
         db.scalars(
             select(DebtAccount)
-            .where(DebtAccount.user_id == current_user.id)
+            .where(DebtAccount.user_id == get_workspace_owner_id(current_user))
             .order_by(DebtAccount.id.asc())
         )
     )
     scheduled_charges = list(
         db.scalars(
             select(ScheduledDebtCharge)
-            .where(ScheduledDebtCharge.user_id == current_user.id)
+            .where(ScheduledDebtCharge.user_id == get_workspace_owner_id(current_user))
             .order_by(ScheduledDebtCharge.id.asc())
         )
     )
@@ -77,14 +77,14 @@ def run_payoff_simulation(
     debts = list(
         db.scalars(
             select(DebtAccount)
-            .where(DebtAccount.user_id == current_user.id)
+            .where(DebtAccount.user_id == get_workspace_owner_id(current_user))
             .order_by(DebtAccount.id.asc())
         )
     )
     scheduled_charges = list(
         db.scalars(
             select(ScheduledDebtCharge)
-            .where(ScheduledDebtCharge.user_id == current_user.id)
+            .where(ScheduledDebtCharge.user_id == get_workspace_owner_id(current_user))
             .order_by(ScheduledDebtCharge.id.asc())
         )
     )
@@ -113,7 +113,7 @@ def get_active_payoff_plan(
 ) -> PayoffPlanResponse | None:
     """Fetch the authenticated user's currently saved active payoff plan (or null if none saved)."""
     plan = db.scalar(
-        select(PayoffPlan).where(PayoffPlan.user_id == current_user.id)
+        select(PayoffPlan).where(PayoffPlan.user_id == get_workspace_owner_id(current_user))
     )
     if plan is None:
         return None
@@ -123,21 +123,21 @@ def get_active_payoff_plan(
 @router.put("/payoff-plan", response_model=PayoffPlanResponse)
 def upsert_active_payoff_plan(
     payload: PayoffPlanUpsertRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> PayoffPlanResponse:
     """Create or replace the authenticated user's persistent active payoff plan."""
     debts = list(
         db.scalars(
             select(DebtAccount)
-            .where(DebtAccount.user_id == current_user.id)
+            .where(DebtAccount.user_id == get_workspace_owner_id(current_user))
             .order_by(DebtAccount.id.asc())
         )
     )
     scheduled_charges = list(
         db.scalars(
             select(ScheduledDebtCharge)
-            .where(ScheduledDebtCharge.user_id == current_user.id)
+            .where(ScheduledDebtCharge.user_id == get_workspace_owner_id(current_user))
             .order_by(ScheduledDebtCharge.id.asc())
         )
     )
@@ -195,11 +195,11 @@ def upsert_active_payoff_plan(
     now = utcnow()
 
     existing = db.scalar(
-        select(PayoffPlan).where(PayoffPlan.user_id == current_user.id)
+        select(PayoffPlan).where(PayoffPlan.user_id == get_workspace_owner_id(current_user))
     )
     if existing is None:
         plan = PayoffPlan(
-            user_id=current_user.id,
+            user_id=get_workspace_owner_id(current_user),
             strategy=payload.strategy,
             goal_date=payload.goal_date,
             extra_monthly_payment=extra_monthly,
@@ -230,12 +230,12 @@ def upsert_active_payoff_plan(
 
 @router.delete("/payoff-plan", response_model=MessageResponse)
 def delete_active_payoff_plan(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> MessageResponse:
     """Clear the authenticated user's active payoff plan."""
     plan = db.scalar(
-        select(PayoffPlan).where(PayoffPlan.user_id == current_user.id)
+        select(PayoffPlan).where(PayoffPlan.user_id == get_workspace_owner_id(current_user))
     )
     if plan is not None:
         db.delete(plan)
@@ -251,7 +251,7 @@ def get_payoff_plan_comparison(
 ) -> PayoffPlanComparisonResponse:
     """Compare the saved payoff plan against historical debt_payments and live debt balances."""
     plan = db.scalar(
-        select(PayoffPlan).where(PayoffPlan.user_id == current_user.id)
+        select(PayoffPlan).where(PayoffPlan.user_id == get_workspace_owner_id(current_user))
     )
     if plan is None:
         raise HTTPException(
@@ -262,14 +262,14 @@ def get_payoff_plan_comparison(
     debts = list(
         db.scalars(
             select(DebtAccount)
-            .where(DebtAccount.user_id == current_user.id)
+            .where(DebtAccount.user_id == get_workspace_owner_id(current_user))
             .order_by(DebtAccount.id.asc())
         )
     )
     payments = list(
         db.scalars(
             select(DebtPayment)
-            .where(DebtPayment.user_id == current_user.id)
+            .where(DebtPayment.user_id == get_workspace_owner_id(current_user))
             .order_by(DebtPayment.payment_date.asc(), DebtPayment.id.asc())
         )
     )
@@ -294,7 +294,7 @@ def get_cashflow_forecast(
     assets = list(
         db.scalars(
             select(AssetAccount)
-            .where(AssetAccount.user_id == current_user.id)
+            .where(AssetAccount.user_id == get_workspace_owner_id(current_user))
             .order_by(AssetAccount.id.asc())
         )
     )
@@ -307,21 +307,21 @@ def get_cashflow_forecast(
     cashflows = list(
         db.scalars(
             select(ScheduledCashflow)
-            .where(ScheduledCashflow.user_id == current_user.id)
+            .where(ScheduledCashflow.user_id == get_workspace_owner_id(current_user))
             .order_by(ScheduledCashflow.id.asc())
         )
     )
     debts = list(
         db.scalars(
             select(DebtAccount)
-            .where(DebtAccount.user_id == current_user.id)
+            .where(DebtAccount.user_id == get_workspace_owner_id(current_user))
             .order_by(DebtAccount.id.asc())
         )
     )
     scheduled_charges = list(
         db.scalars(
             select(ScheduledDebtCharge)
-            .where(ScheduledDebtCharge.user_id == current_user.id)
+            .where(ScheduledDebtCharge.user_id == get_workspace_owner_id(current_user))
             .order_by(ScheduledDebtCharge.id.asc())
         )
     )
@@ -348,28 +348,28 @@ def get_dashboard_summary(
     assets = list(
         db.scalars(
             select(AssetAccount)
-            .where(AssetAccount.user_id == current_user.id)
+            .where(AssetAccount.user_id == get_workspace_owner_id(current_user))
             .order_by(AssetAccount.id.asc())
         )
     )
     debts = list(
         db.scalars(
             select(DebtAccount)
-            .where(DebtAccount.user_id == current_user.id)
+            .where(DebtAccount.user_id == get_workspace_owner_id(current_user))
             .order_by(DebtAccount.id.asc())
         )
     )
     cashflows = list(
         db.scalars(
             select(ScheduledCashflow)
-            .where(ScheduledCashflow.user_id == current_user.id)
+            .where(ScheduledCashflow.user_id == get_workspace_owner_id(current_user))
             .order_by(ScheduledCashflow.id.asc())
         )
     )
     scheduled_charges = list(
         db.scalars(
             select(ScheduledDebtCharge)
-            .where(ScheduledDebtCharge.user_id == current_user.id)
+            .where(ScheduledDebtCharge.user_id == get_workspace_owner_id(current_user))
             .order_by(ScheduledDebtCharge.id.asc())
         )
     )

@@ -24,20 +24,33 @@ interface ParsedRoute {
   section: NavSection;
   bankRegisterAssetId: number | null;
   openAddForm: boolean;
+  inviteToken: string | null;
 }
 
 const BANK_REGISTER_PATTERN = /^banking\/(\d+)\/(?:transactions|history)$/;
+const INVITE_PATTERN = /^invite\/([^/?#]+)$/i;
 
 function parseRouteLocation(): ParsedRoute {
   if (typeof window === "undefined") {
-    return { section: "dashboard", bankRegisterAssetId: null, openAddForm: false };
+    return { section: "dashboard", bankRegisterAssetId: null, openAddForm: false, inviteToken: null };
   }
 
   const rawHash = window.location.hash.replace(/^#\/?/, "");
   const fallbackPath = window.location.pathname.replace(/^\/+/, "");
   const rawRoute = rawHash || fallbackPath;
   const [pathPart, queryPart = ""] = rawRoute.split("?");
-  const cleanedPath = pathPart.replace(/\/+$/, "").toLowerCase();
+  const trimmedPath = pathPart.replace(/\/+$/, "");
+  const inviteMatch = INVITE_PATTERN.exec(trimmedPath);
+  if (inviteMatch) {
+    return {
+      section: "dashboard",
+      bankRegisterAssetId: null,
+      openAddForm: false,
+      inviteToken: decodeURIComponent(inviteMatch[1]),
+    };
+  }
+
+  const cleanedPath = trimmedPath.toLowerCase();
 
   const registerMatch = BANK_REGISTER_PATTERN.exec(cleanedPath);
   if (registerMatch) {
@@ -49,6 +62,7 @@ function parseRouteLocation(): ParsedRoute {
         section: "banking",
         bankRegisterAssetId: assetId,
         openAddForm,
+        inviteToken: null,
       };
     }
   }
@@ -58,9 +72,10 @@ function parseRouteLocation(): ParsedRoute {
       section: cleanedPath as NavSection,
       bankRegisterAssetId: null,
       openAddForm: false,
+      inviteToken: null,
     };
   }
-  return { section: "dashboard", bankRegisterAssetId: null, openAddForm: false };
+  return { section: "dashboard", bankRegisterAssetId: null, openAddForm: false, inviteToken: null };
 }
 
 export default function App() {
@@ -106,7 +121,7 @@ export default function App() {
   }, []);
 
   const handleSelectSection = useCallback((section: NavSection) => {
-    setRoute({ section, bankRegisterAssetId: null, openAddForm: false });
+    setRoute({ section, bankRegisterAssetId: null, openAddForm: false, inviteToken: null });
     if (typeof window !== "undefined") {
       window.location.hash = `#/${section}`;
     }
@@ -119,6 +134,7 @@ export default function App() {
         section: "banking",
         bankRegisterAssetId: assetId,
         openAddForm,
+        inviteToken: null,
       });
       if (typeof window !== "undefined") {
         window.location.hash = openAddForm
@@ -162,9 +178,14 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         notice={authNotice}
+        inviteToken={route.inviteToken}
+        onClearInvite={() => handleSelectSection("dashboard")}
         onAuthenticated={(authenticatedUser) => {
           setAuthNotice(null);
           setUser(authenticatedUser);
+          if (route.inviteToken) {
+            handleSelectSection("dashboard");
+          }
         }}
       />
     );

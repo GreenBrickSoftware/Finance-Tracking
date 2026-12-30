@@ -11,7 +11,9 @@ from app.auth import (
     clear_session_cookie,
     create_access_token,
     get_current_user,
+    get_workspace_owner_id,
     hash_password,
+    require_owner,
     set_session_cookie,
     verify_password,
 )
@@ -121,8 +123,9 @@ def export_user_data(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Response:
-    """Export all financial records owned by the authenticated user."""
-    uid = current_user.id
+    """Export all financial records owned by the authenticated user's workspace."""
+    uid = get_workspace_owner_id(current_user)
+    is_owner = current_user.role == "owner"
 
     debt_accounts = list(
         db.scalars(
@@ -165,8 +168,12 @@ def export_user_data(
             select(PayoffPlan).where(PayoffPlan.user_id == uid).order_by(PayoffPlan.id)
         )
     )
-    notification_settings = db.scalar(
-        select(EmailNotificationSettings).where(EmailNotificationSettings.user_id == uid)
+    notification_settings = (
+        db.scalar(
+            select(EmailNotificationSettings).where(EmailNotificationSettings.user_id == uid)
+        )
+        if is_owner
+        else None
     )
 
     if format == "json":
@@ -428,7 +435,7 @@ def export_user_data(
 @router.post("/me/restore", response_model=BackupRestoreResponse)
 def restore_account_backup(
     payload: BackupRestoreRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_owner),
     db: Session = Depends(get_db),
 ) -> BackupRestoreResponse:
     """Validate (dry_run=true) or atomically restore a JSON backup for the authenticated user."""
