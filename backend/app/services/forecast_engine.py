@@ -371,7 +371,7 @@ def compute_dashboard_summary(
     )
     investment_assets = quantize_money(
         sum(
-            (_to_money(a.balance) for a in assets if a.account_type == "investment"),
+            (_to_money(a.balance) for a in assets if a.account_type in ("investment", "annuity")),
             ZERO,
         )
     )

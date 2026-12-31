@@ -9,6 +9,7 @@ import {
   PiggyBank,
   Plus,
   Scale,
+  ShieldCheck,
   Trash2,
   X,
 } from "lucide-react";
@@ -81,6 +82,13 @@ const SECTION_META: Array<{
     description: "401(k), Traditional IRA, Roth IRA, and Brokerage holdings",
     icon: LineChart,
     accent: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400",
+  },
+  {
+    type: "annuity",
+    title: "Annuity Accounts",
+    description: "Fixed, variable, and indexed annuity contracts tracked in Net Worth",
+    icon: ShieldCheck,
+    accent: "bg-purple-500/15 text-purple-600 dark:text-purple-400",
   },
   {
     type: "property",
@@ -776,6 +784,7 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
                   <option value="checking">Checking</option>
                   <option value="savings">Savings</option>
                   <option value="investment">Investment</option>
+                  <option value="annuity">Annuity</option>
                   <option value="property">Property / Real Estate</option>
                 </select>
               </div>

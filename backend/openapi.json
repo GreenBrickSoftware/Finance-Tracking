@@ -3600,6 +3600,7 @@
           "checking",
           "savings",
           "investment",
+          "annuity",
           "property"
         ],
         "title": "AssetAccountType"

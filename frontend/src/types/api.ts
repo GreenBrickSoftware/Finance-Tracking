@@ -10,7 +10,7 @@ export type DebtCategory =
 
 export type DebtEntryType = "payment" | "charge" | "interest_charge" | "fee" | "adjustment";
 
-export type AssetAccountType = "checking" | "savings" | "investment" | "property";
+export type AssetAccountType = "checking" | "savings" | "investment" | "annuity" | "property";
 
 export type AssetSubtype =
   | "401k"

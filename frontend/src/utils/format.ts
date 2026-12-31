@@ -188,6 +188,7 @@ export const ASSET_TYPE_LABELS: Record<AssetAccountType, string> = {
   checking: "Checking",
   savings: "Savings",
   investment: "Investment",
+  annuity: "Annuity",
   property: "Property",
 };
 
@@ -305,7 +306,7 @@ export function computeAssetTotals(assets: AssetAccountResponse[]) {
   for (const acc of assets) {
     if (acc.account_type === "checking") checking += acc.balance;
     else if (acc.account_type === "savings") savings += acc.balance;
-    else if (acc.account_type === "investment") investments += acc.balance;
+    else if (acc.account_type === "investment" || acc.account_type === "annuity") investments += acc.balance;
     else if (acc.account_type === "property") property += acc.balance;
   }
   const liquidCash = checking + savings;

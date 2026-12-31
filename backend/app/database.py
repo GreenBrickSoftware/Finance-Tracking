@@ -636,6 +636,7 @@ def _table_needs_migration(
     if table_name == "asset_accounts":
         return (
             "'property'" not in create_sql
+            or "'annuity'" not in create_sql
             or "'primary_home'" not in create_sql
             or "'rental_property'" not in create_sql
             or "'real_estate'" not in create_sql

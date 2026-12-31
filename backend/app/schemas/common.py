@@ -112,6 +112,7 @@ class AssetAccountType(StrEnum):
     checking = "checking"
     savings = "savings"
     investment = "investment"
+    annuity = "annuity"
     property = "property"
 
 

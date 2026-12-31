@@ -318,7 +318,7 @@ class AssetAccount(Base):
     __tablename__ = "asset_accounts"
     __table_args__ = (
         CheckConstraint(
-            "account_type IN ('checking', 'savings', 'investment', 'property')",
+            "account_type IN ('checking', 'savings', 'investment', 'annuity', 'property')",
             name="ck_asset_accounts_account_type",
         ),
         CheckConstraint(

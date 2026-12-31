@@ -82,7 +82,7 @@ def create_asset(
     current_user: User = Depends(require_writer),
     db: Session = Depends(get_db),
 ) -> AssetAccountResponse:
-    """Create a manual-entry checking, savings, investment, or property account."""
+    """Create a manual-entry checking, savings, investment, annuity, or property account."""
     asset = AssetAccount(
         user_id=get_workspace_owner_id(current_user),
         name=payload.name,
