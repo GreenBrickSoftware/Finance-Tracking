@@ -449,6 +449,26 @@ export interface BankAccountTransactionCreateResponse {
   asset_account: AssetAccountResponse;
 }
 
+export interface BankTransactionImportItem {
+  title: string;
+  transaction_type: BankTransactionType;
+  amount: number;
+  posted_date: string;
+  skip_if_duplicate?: boolean;
+}
+
+export interface BankTransactionImportRequest {
+  transactions: BankTransactionImportItem[];
+  apply_to_balance?: boolean;
+}
+
+export interface BankTransactionImportResponse {
+  imported_count: number;
+  skipped_duplicate_count: number;
+  net_balance_change: number;
+  account: AssetAccountResponse;
+}
+
 export interface CashflowLedgerReverseRequest {
   posted_date?: string | null;
 }

@@ -2232,6 +2232,59 @@
         }
       }
     },
+    "/api/assets/{asset_id}/transactions/import": {
+      "post": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "Import Asset Transactions",
+        "description": "Batch-import manual/CSV bank register transactions into an asset account.",
+        "operationId": "import_asset_transactions_api_assets__asset_id__transactions_import_post",
+        "parameters": [
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Asset Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BankTransactionImportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BankTransactionImportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/cashflows/ledger": {
       "get": {
         "tags": [
@@ -5237,6 +5290,100 @@
           "posted_date"
         ],
         "title": "BankAccountTransactionResponse"
+      },
+      "BankTransactionImportItem": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "transaction_type": {
+            "$ref": "#/components/schemas/BankTransactionType"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 999999999.99,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "posted_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Posted Date"
+          },
+          "skip_if_duplicate": {
+            "type": "boolean",
+            "title": "Skip If Duplicate",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "transaction_type",
+          "amount",
+          "posted_date"
+        ],
+        "title": "BankTransactionImportItem"
+      },
+      "BankTransactionImportRequest": {
+        "properties": {
+          "transactions": {
+            "items": {
+              "$ref": "#/components/schemas/BankTransactionImportItem"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Transactions"
+          },
+          "apply_to_balance": {
+            "type": "boolean",
+            "title": "Apply To Balance",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "transactions"
+        ],
+        "title": "BankTransactionImportRequest"
+      },
+      "BankTransactionImportResponse": {
+        "properties": {
+          "imported_count": {
+            "type": "integer",
+            "title": "Imported Count"
+          },
+          "skipped_duplicate_count": {
+            "type": "integer",
+            "title": "Skipped Duplicate Count"
+          },
+          "net_balance_change": {
+            "type": "number",
+            "title": "Net Balance Change"
+          },
+          "account": {
+            "$ref": "#/components/schemas/AssetAccountResponse"
+          }
+        },
+        "type": "object",
+        "required": [
+          "imported_count",
+          "skipped_duplicate_count",
+          "net_balance_change",
+          "account"
+        ],
+        "title": "BankTransactionImportResponse"
       },
       "BankTransactionType": {
         "type": "string",

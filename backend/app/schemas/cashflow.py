@@ -387,6 +387,43 @@ class BankAccountTransactionCreateResponse(BaseModel):
     asset_account: AssetAccountResponse
 
 
+class BankTransactionImportItem(BaseModel):
+    title: str = Field(..., min_length=1, max_length=150)
+    transaction_type: BankTransactionType
+    amount: MoneyDecimal = Field(..., gt=Decimal("0.00"), le=Decimal("999999999.99"))
+    posted_date: date
+    skip_if_duplicate: bool = True
+
+    @field_validator("title")
+    @classmethod
+    def strip_title(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Title cannot be blank")
+        return cleaned
+
+    @field_validator("amount")
+    @classmethod
+    def validate_quantized_amount(cls, v: Decimal) -> Decimal:
+        if v <= Decimal("0.00"):
+            raise ValueError("Amount must be greater than 0.00")
+        if v > Decimal("999999999.99"):
+            raise ValueError("Amount must be at most 999999999.99")
+        return v
+
+
+class BankTransactionImportRequest(BaseModel):
+    transactions: list[BankTransactionImportItem] = Field(..., min_length=1, max_length=500)
+    apply_to_balance: bool = True
+
+
+class BankTransactionImportResponse(BaseModel):
+    imported_count: int
+    skipped_duplicate_count: int
+    net_balance_change: MoneyDecimal
+    account: AssetAccountResponse
+
+
 class CashflowLedgerReverseRequest(BaseModel):
     posted_date: date | None = None
 

@@ -17,6 +17,8 @@ import type {
   BankAccountTransactionCreate,
   BankAccountTransactionCreateResponse,
   BankAccountTransactionListResponse,
+  BankTransactionImportRequest,
+  BankTransactionImportResponse,
   BankTransactionType,
   CashflowExecuteRequest,
   CashflowExecuteResponse,
@@ -375,6 +377,11 @@ export const api = {
     ),
   createAssetTransaction: (assetId: number, payload: BankAccountTransactionCreate) =>
     requestJson<BankAccountTransactionCreateResponse>(`/api/assets/${assetId}/transactions`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  importAssetTransactions: (assetId: number, payload: BankTransactionImportRequest) =>
+    requestJson<BankTransactionImportResponse>(`/api/assets/${assetId}/transactions/import`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),

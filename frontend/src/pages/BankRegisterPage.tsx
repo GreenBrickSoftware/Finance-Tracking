@@ -17,13 +17,16 @@ import {
   Scale,
   Search,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
 import { EditLedgerEntryModal } from "../components/EditLedgerEntryModal";
+import { ImportTransactionsCsvModal } from "../components/ImportTransactionsCsvModal";
 import type {
   AssetAccountResponse,
   BankAccountTransactionResponse,
+  BankTransactionImportResponse,
   BankTransactionType,
   CashflowLedgerResponse,
   DebtAccountResponse,
@@ -53,6 +56,7 @@ interface BankRegisterPageProps {
 }
 
 type RegisterEntryType = BankTransactionType | "transfer";
+type TransferDirection = "outgoing" | "incoming";
 type RecurrenceFilter = "all" | "one_time" | "recurring";
 type SortOrder = "newest" | "oldest";
 
@@ -101,14 +105,16 @@ export function BankRegisterPage({
   // Top-of-register Add Transaction (Debit / Credit / Transfer) form state
   const [showAddForm, setShowAddForm] = useState(true);
   const [txType, setTxType] = useState<RegisterEntryType>("debit");
-  const [toAssetAccountId, setToAssetAccountId] = useState("");
+  const [transferDirection, setTransferDirection] = useState<TransferDirection>("outgoing");
+  const [counterpartyAccountId, setCounterpartyAccountId] = useState("");
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [postedDate, setPostedDate] = useState(todayIso);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Edit / Reverse / Delete modals
+  // Import CSV / Edit / Reverse / Delete modals
+  const [showImportCsvModal, setShowImportCsvModal] = useState(false);
   const [editingEntry, setEditingEntry] = useState<CashflowLedgerResponse | null>(null);
   const [reverseTarget, setReverseTarget] = useState<BankAccountTransactionResponse | null>(null);
   const [reverseDate, setReverseDate] = useState(todayIso);
@@ -198,6 +204,7 @@ export function BankRegisterPage({
     setTransactions([]);
     setStartingBalance(null);
     setTotalCount(0);
+    setShowImportCsvModal(false);
     setEditingEntry(null);
     setReverseTarget(null);
     setDeleteTarget(null);
@@ -205,7 +212,8 @@ export function BankRegisterPage({
     setStatusMsg(null);
     setErrorMsg(null);
     setFormError(null);
-    setToAssetAccountId("");
+    setTransferDirection("outgoing");
+    setCounterpartyAccountId("");
     setReverseError(null);
     setTypeFilter("all");
     setRecurrenceFilter("all");
@@ -450,27 +458,62 @@ export function BankRegisterPage({
     };
   }, [transactions]);
 
-  const transferDestinationAssets = useMemo(
+  const transferCounterpartyAssets = useMemo(
     () => (account ? assets.filter((a) => a.id !== account.id) : []),
     [assets, account]
   );
 
-  const selectedTransferDest = useMemo(() => {
-    const destId = Number.parseInt(toAssetAccountId, 10);
-    if (!Number.isInteger(destId) || destId === account?.id) return undefined;
-    return assetsById.get(destId);
-  }, [toAssetAccountId, account?.id, assetsById]);
+  const selectedTransferCounterparty = useMemo(() => {
+    const cpId = Number.parseInt(counterpartyAccountId, 10);
+    if (!Number.isInteger(cpId) || cpId === account?.id) return undefined;
+    return assetsById.get(cpId);
+  }, [counterpartyAccountId, account?.id, assetsById]);
 
   const parsedAmount = Number.parseFloat(amount);
   const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 0;
+  const isCurrentAccountCredit =
+    txType === "credit" || (txType === "transfer" && transferDirection === "incoming");
   const projectedBalance =
     account != null
-      ? txType === "credit"
+      ? isCurrentAccountCredit
         ? account.balance + validAmount
         : account.balance - validAmount
       : 0;
-  const projectedDestBalance =
-    selectedTransferDest != null ? selectedTransferDest.balance + validAmount : null;
+  const projectedCounterpartyBalance =
+    selectedTransferCounterparty != null
+      ? transferDirection === "outgoing"
+        ? selectedTransferCounterparty.balance + validAmount
+        : selectedTransferCounterparty.balance - validAmount
+      : null;
+
+  function resetAddFormTransferState() {
+    setTransferDirection("outgoing");
+    setCounterpartyAccountId("");
+  }
+
+  function handleCsvImported(result: BankTransactionImportResponse) {
+    const netText =
+      result.net_balance_change > 0
+        ? `+${formatCurrency(result.net_balance_change)}`
+        : result.net_balance_change < 0
+          ? `−${formatCurrency(Math.abs(result.net_balance_change))}`
+          : formatCurrency(0);
+    const dupText =
+      result.skipped_duplicate_count > 0
+        ? `, ${result.skipped_duplicate_count} duplicate${
+            result.skipped_duplicate_count === 1 ? "" : "s"
+          } skipped`
+        : "";
+    setErrorMsg(null);
+    setStatusMsg(
+      `CSV import complete: ${result.imported_count} transaction${
+        result.imported_count === 1 ? "" : "s"
+      } imported${dupText} · Net balance change ${netText} — balance is now ${formatCurrency(
+        result.account.balance
+      )}.`
+    );
+    void loadRegister({ preserveMessages: true, sort: sortOrder });
+  }
 
   function startReconcileBalance() {
     if (!account) return;
@@ -553,34 +596,44 @@ export function BankRegisterPage({
     }
 
     if (txType === "transfer") {
-      const destId = Number.parseInt(toAssetAccountId, 10);
+      const counterpartyId = Number.parseInt(counterpartyAccountId, 10);
       if (
-        !Number.isInteger(destId) ||
-        destId === account.id ||
-        !transferDestinationAssets.some((a) => a.id === destId)
+        !Number.isInteger(counterpartyId) ||
+        counterpartyId === account.id ||
+        !transferCounterpartyAssets.some((a) => a.id === counterpartyId)
       ) {
-        setFormError("Please select a destination account for this transfer.");
+        setFormError(
+          transferDirection === "outgoing"
+            ? "Please select a destination account for this transfer."
+            : "Please select a source account for this transfer."
+        );
         return;
       }
+
+      const sourceAccountId = transferDirection === "outgoing" ? account.id : counterpartyId;
+      const destAccountId = transferDirection === "outgoing" ? counterpartyId : account.id;
 
       setSubmitting(true);
       try {
         const entry = await api.createLedgerEntry({
-          asset_account_id: account.id,
-          to_asset_account_id: destId,
+          asset_account_id: sourceAccountId,
+          to_asset_account_id: destAccountId,
           title: cleanedDescription,
           flow_type: "transfer",
           amount: roundedAmount,
           posted_date: postedDate,
         });
-        const destAccount = assetsById.get(destId);
+        const counterpartyAccount = assetsById.get(counterpartyId);
+        const directionPreposition = transferDirection === "outgoing" ? "to" : "from";
         setDescription("");
         setAmount("");
-        setToAssetAccountId("");
+        resetAddFormTransferState();
         setPostedDate(toIsoDate());
         setStatusMsg(
           `Recorded transfer "${entry.title}" (⇄ ${formatCurrency(entry.amount)})${
-            destAccount ? ` to ${formatAccountLabel(destAccount)}` : ""
+            counterpartyAccount
+              ? ` ${directionPreposition} ${formatAccountLabel(counterpartyAccount)}`
+              : ""
           }.`
         );
         await loadRegister({ preserveMessages: true, sort: sortOrder });
@@ -910,8 +963,18 @@ export function BankRegisterPage({
 
                 <button
                   type="button"
+                  onClick={() => setShowImportCsvModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Import CSV
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => {
                     setFormError(null);
+                    resetAddFormTransferState();
                     setShowAddForm((prev) => !prev);
                   }}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
@@ -998,7 +1061,9 @@ export function BankRegisterPage({
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {txType === "transfer"
-                  ? "Transfer funds to another asset account — updates both balances and running balances immediately"
+                  ? transferDirection === "outgoing"
+                    ? "Transfer funds to another asset account — updates both balances and running balances immediately"
+                    : "Transfer funds from another asset account into this account — updates both balances and running balances immediately"
                   : "Record a one-time manual transaction — updates balance and running balances immediately"}
               </p>
             </div>
@@ -1030,6 +1095,7 @@ export function BankRegisterPage({
                   aria-checked={txType === "debit"}
                   onClick={() => {
                     setTxType("debit");
+                    resetAddFormTransferState();
                     setFormError(null);
                   }}
                   className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
@@ -1047,6 +1113,7 @@ export function BankRegisterPage({
                   aria-checked={txType === "credit"}
                   onClick={() => {
                     setTxType("credit");
+                    resetAddFormTransferState();
                     setFormError(null);
                   }}
                   className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
@@ -1080,26 +1147,78 @@ export function BankRegisterPage({
 
             {txType === "transfer" && (
               <div className="lg:col-span-7">
+                <span className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  Direction
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-label="Transfer direction"
+                  className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-950"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={transferDirection === "outgoing"}
+                    onClick={() => {
+                      setTransferDirection("outgoing");
+                      setFormError(null);
+                    }}
+                    className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                      transferDirection === "outgoing"
+                        ? "bg-white text-sky-600 shadow-xs dark:bg-slate-800 dark:text-sky-400"
+                        : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                    }`}
+                  >
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                    To another account
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={transferDirection === "incoming"}
+                    onClick={() => {
+                      setTransferDirection("incoming");
+                      setFormError(null);
+                    }}
+                    className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                      transferDirection === "incoming"
+                        ? "bg-white text-emerald-600 shadow-xs dark:bg-slate-800 dark:text-emerald-400"
+                        : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                    }`}
+                  >
+                    <ArrowDownLeft className="h-3.5 w-3.5" />
+                    From another account
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {txType === "transfer" && (
+              <div className="lg:col-span-12">
                 <label
-                  htmlFor="register-tx-dest"
+                  htmlFor="register-tx-counterparty"
                   className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
                 >
-                  To Account
+                  {transferDirection === "outgoing" ? "To Account" : "From Account"}
                 </label>
-                {transferDestinationAssets.length === 0 ? (
+                {transferCounterpartyAssets.length === 0 ? (
                   <p className="rounded-xl border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
                     Add another asset account before recording a transfer.
                   </p>
                 ) : (
                   <select
-                    id="register-tx-dest"
+                    id="register-tx-counterparty"
                     required
-                    value={toAssetAccountId}
-                    onChange={(e) => setToAssetAccountId(e.target.value)}
+                    value={counterpartyAccountId}
+                    onChange={(e) => setCounterpartyAccountId(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                   >
-                    <option value="">Select destination account...</option>
-                    {transferDestinationAssets.map((acc) => (
+                    <option value="">
+                      {transferDirection === "outgoing"
+                        ? "Select destination account..."
+                        : "Select source account..."}
+                    </option>
+                    {transferCounterpartyAssets.map((acc) => (
                       <option key={acc.id} value={acc.id}>
                         {formatAccountLabel(acc)} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
                         {formatCurrency(acc.balance)})
@@ -1202,7 +1321,7 @@ export function BankRegisterPage({
                   className={`font-semibold tabular-nums ${
                     projectedBalance < 0
                       ? "text-rose-600 dark:text-rose-400"
-                      : txType === "credit"
+                      : isCurrentAccountCredit
                         ? "text-emerald-600 dark:text-emerald-400"
                         : "text-slate-900 dark:text-white"
                   }`}
@@ -1211,26 +1330,36 @@ export function BankRegisterPage({
                 </span>
               </div>
 
-              {txType === "transfer" && selectedTransferDest && projectedDestBalance !== null && (
-                <div className="flex items-center gap-1.5">
-                  <span className="text-slate-500 dark:text-slate-400">
-                    {formatAccountLabel(selectedTransferDest)}:
-                  </span>
-                  <span className="font-medium tabular-nums text-slate-500 dark:text-slate-400">
-                    {formatCurrency(selectedTransferDest.balance)}
-                  </span>
-                  <ArrowRight className="h-3 w-3 text-slate-400" />
-                  <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                    {formatCurrency(projectedDestBalance)}
-                  </span>
-                </div>
-              )}
+              {txType === "transfer" &&
+                selectedTransferCounterparty &&
+                projectedCounterpartyBalance !== null && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {formatAccountLabel(selectedTransferCounterparty)}:
+                    </span>
+                    <span className="font-medium tabular-nums text-slate-500 dark:text-slate-400">
+                      {formatCurrency(selectedTransferCounterparty.balance)}
+                    </span>
+                    <ArrowRight className="h-3 w-3 text-slate-400" />
+                    <span
+                      className={`font-semibold tabular-nums ${
+                        projectedCounterpartyBalance < 0
+                          ? "text-rose-600 dark:text-rose-400"
+                          : transferDirection === "outgoing"
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-slate-900 dark:text-white"
+                      }`}
+                    >
+                      {formatCurrency(projectedCounterpartyBalance)}
+                    </span>
+                  </div>
+                )}
             </div>
 
             <button
               type="submit"
               disabled={
-                submitting || (txType === "transfer" && transferDestinationAssets.length === 0)
+                submitting || (txType === "transfer" && transferCounterpartyAssets.length === 0)
               }
               className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white transition disabled:opacity-60 ${
                 txType === "transfer"
@@ -1965,6 +2094,15 @@ export function BankRegisterPage({
           </>
         )}
       </section>
+
+      {/* Import CSV Transactions Modal */}
+      {showImportCsvModal && (
+        <ImportTransactionsCsvModal
+          account={account}
+          onClose={() => setShowImportCsvModal(false)}
+          onImported={handleCsvImported}
+        />
+      )}
 
       {/* Edit Transaction Modal */}
       {editingEntry && (
