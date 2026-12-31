@@ -246,6 +246,42 @@ class CashflowForecastResponse(BaseModel):
     points: list[CashflowProjectionPoint]
 
 
+class CashflowForecastDefaultsResponse(BaseModel):
+    asset_ids: list[int] | None = None
+
+
+class CashflowForecastDefaultsUpdate(BaseModel):
+    asset_ids: list[int] | None = Field(...)
+
+    @field_validator("asset_ids", mode="before")
+    @classmethod
+    def reject_booleans_in_asset_ids(cls, value: Any) -> Any:
+        if isinstance(value, list):
+            for item in value:
+                if isinstance(item, bool):
+                    raise ValueError("asset_ids must contain positive integer account IDs")
+        return value
+
+    @field_validator("asset_ids")
+    @classmethod
+    def validate_asset_ids(cls, value: list[int] | None) -> list[int] | None:
+        if value is None:
+            return None
+        if len(value) == 0:
+            raise ValueError(
+                "asset_ids must contain at least one account ID, or be null to use all liquid checking and savings accounts"
+            )
+        deduped: list[int] = []
+        seen: set[int] = set()
+        for account_id in value:
+            if account_id <= 0:
+                raise ValueError("asset_ids must contain positive integer account IDs")
+            if account_id not in seen:
+                seen.add(account_id)
+                deduped.append(account_id)
+        return deduped
+
+
 class DashboardSummaryResponse(BaseModel):
     total_debt: MoneyDecimal
     liquid_assets: MoneyDecimal

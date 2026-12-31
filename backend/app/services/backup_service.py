@@ -389,12 +389,13 @@ def validate_backup_payload(
 def _insert_remapped_backup(
     db: Session,
     *,
-    user_id: int,
+    current_user: User,
     validated: BackupValidationResult,
     preserved_smtp_password: str | None,
 ) -> None:
     """Delete current user's financial data and insert remapped backup rows in the active transaction."""
     now = utcnow()
+    user_id = current_user.id
 
     # Delete owned records in strict FK-safe child-to-parent order, strictly scoped to user_id.
     db.execute(delete(CashflowLedger).where(CashflowLedger.user_id == user_id))
@@ -404,6 +405,8 @@ def _insert_remapped_backup(
     db.execute(delete(PayoffPlan).where(PayoffPlan.user_id == user_id))
     db.execute(delete(DebtAccount).where(DebtAccount.user_id == user_id))
     db.execute(delete(AssetAccount).where(AssetAccount.user_id == user_id))
+    current_user.default_forecast_asset_ids_json = None
+    db.add(current_user)
     if validated.has_email_settings_key:
         db.execute(
             delete(EmailNotificationSettings).where(
@@ -650,8 +653,11 @@ def restore_user_backup(
     confirm: bool = False,
 ) -> BackupRestoreResponse:
     """Validate and optionally restore a JSON backup atomically for current_user."""
+    locked_user: User | None = None
     if not dry_run:
-        db.scalar(lock_for_update(select(User).where(User.id == current_user.id), db))
+        locked_user = db.scalar(
+            lock_for_update(select(User).where(User.id == current_user.id), db)
+        )
     existing_counts = count_existing_records(db, current_user.id)
     validated = validate_backup_payload(raw_backup, current_user, db)
 
@@ -703,7 +709,7 @@ def restore_user_backup(
     try:
         _insert_remapped_backup(
             db,
-            user_id=current_user.id,
+            current_user=locked_user or current_user,
             validated=validated,
             preserved_smtp_password=preserved_smtp_password,
         )

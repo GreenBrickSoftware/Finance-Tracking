@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -229,13 +230,42 @@ def delete_asset(
     db: Session = Depends(get_db),
 ) -> MessageResponse:
     """Delete an asset account and cascade-delete its scheduled cashflows and ledger entries."""
-    asset = _get_owned_asset_or_404(db, asset_id, get_workspace_owner_id(current_user))
+    owner_id = get_workspace_owner_id(current_user)
+    owner = db.scalar(lock_for_update(select(User).where(User.id == owner_id), db))
+    asset = _get_owned_asset_or_404(db, asset_id, owner_id)
     deleted_id = asset.id
     deleted_name = asset.name
     db.delete(asset)
+
+    if owner is not None and owner.default_forecast_asset_ids_json is not None:
+        try:
+            parsed = json.loads(owner.default_forecast_asset_ids_json)
+        except (TypeError, ValueError):
+            parsed = None
+
+        if isinstance(parsed, list):
+            remaining: list[int] = []
+            seen: set[int] = set()
+            for item in parsed:
+                if (
+                    isinstance(item, int)
+                    and not isinstance(item, bool)
+                    and item > 0
+                    and item != deleted_id
+                    and item not in seen
+                ):
+                    seen.add(item)
+                    remaining.append(item)
+            owner.default_forecast_asset_ids_json = (
+                json.dumps(remaining) if remaining else None
+            )
+        else:
+            owner.default_forecast_asset_ids_json = None
+        db.add(owner)
+
     record_audit(
         db,
-        workspace_owner_id=get_workspace_owner_id(current_user),
+        workspace_owner_id=owner_id,
         actor_user=current_user,
         action="asset.deleted",
         entity_type="asset",

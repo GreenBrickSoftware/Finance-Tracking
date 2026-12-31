@@ -4,6 +4,8 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.schemas.analytics import (
+    CashflowForecastDefaultsResponse,
+    CashflowForecastDefaultsUpdate,
     CashflowForecastResponse,
     CashflowProjectionPoint,
     DashboardSummaryResponse,
@@ -218,6 +220,8 @@ CANONICAL_OPENAPI_SCHEMAS: tuple[tuple[type[BaseModel], Literal["validation", "s
     (PayoffPlanComparisonResponse, "serialization"),
     (CashflowProjectionPoint, "serialization"),
     (CashflowForecastResponse, "serialization"),
+    (CashflowForecastDefaultsResponse, "serialization"),
+    (CashflowForecastDefaultsUpdate, "validation"),
     (DashboardSummaryResponse, "serialization"),
     (EmailNotificationLogResponse, "serialization"),
     (EmailNotificationSettingsSummary, "serialization"),
@@ -306,6 +310,8 @@ __all__ = [
     "CANONICAL_OPENAPI_SCHEMAS",
     "CashflowExecuteRequest",
     "CashflowExecuteResponse",
+    "CashflowForecastDefaultsResponse",
+    "CashflowForecastDefaultsUpdate",
     "CashflowForecastResponse",
     "CashflowFrequency",
     "CashflowLedgerCreate",

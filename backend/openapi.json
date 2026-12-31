@@ -3174,6 +3174,68 @@
         }
       }
     },
+    "/api/analytics/cashflow-forecast/defaults": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Get Cashflow Forecast Defaults",
+        "description": "Return the workspace's configured default asset account IDs for Dashboard Cashflow Projection.",
+        "operationId": "get_cashflow_forecast_defaults_api_analytics_cashflow_forecast_defaults_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashflowForecastDefaultsResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Update Cashflow Forecast Defaults",
+        "description": "Save or reset the workspace's default asset account IDs for Dashboard Cashflow Projection.",
+        "operationId": "update_cashflow_forecast_defaults_api_analytics_cashflow_forecast_defaults_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashflowForecastDefaultsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashflowForecastDefaultsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/analytics/cashflow-forecast": {
       "get": {
         "tags": [
@@ -3244,6 +3306,25 @@
                 }
               ],
               "title": "Asset Account Id"
+            }
+          },
+          {
+            "name": "asset_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Asset Ids"
             }
           }
         ],
@@ -5582,6 +5663,49 @@
           "asset_account"
         ],
         "title": "CashflowExecuteResponse"
+      },
+      "CashflowForecastDefaultsResponse": {
+        "properties": {
+          "asset_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Ids"
+          }
+        },
+        "type": "object",
+        "title": "CashflowForecastDefaultsResponse"
+      },
+      "CashflowForecastDefaultsUpdate": {
+        "properties": {
+          "asset_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "asset_ids"
+        ],
+        "title": "CashflowForecastDefaultsUpdate"
       },
       "CashflowForecastResponse": {
         "properties": {

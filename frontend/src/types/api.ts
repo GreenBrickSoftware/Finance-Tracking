@@ -748,6 +748,14 @@ export interface CashflowForecastResponse {
   points: CashflowProjectionPoint[];
 }
 
+export interface CashflowForecastDefaultsResponse {
+  asset_ids: number[] | null;
+}
+
+export interface CashflowForecastDefaultsUpdate {
+  asset_ids: number[] | null;
+}
+
 export interface DashboardSummaryResponse {
   total_debt: number;
   liquid_assets: number;

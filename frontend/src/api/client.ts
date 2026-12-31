@@ -22,6 +22,8 @@ import type {
   BankTransactionType,
   CashflowExecuteRequest,
   CashflowExecuteResponse,
+  CashflowForecastDefaultsResponse,
+  CashflowForecastDefaultsUpdate,
   CashflowForecastResponse,
   CashflowLedgerCreate,
   CashflowLedgerResponse,
@@ -477,6 +479,13 @@ export const api = {
         asset_account_id: assetAccountId ?? undefined,
       })}`
     ),
+  getCashflowForecastDefaults: () =>
+    requestJson<CashflowForecastDefaultsResponse>("/api/analytics/cashflow-forecast/defaults"),
+  saveCashflowForecastDefaults: (payload: CashflowForecastDefaultsUpdate) =>
+    requestJson<CashflowForecastDefaultsResponse>("/api/analytics/cashflow-forecast/defaults", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   getHistoricalReport: (params?: { from_month?: string; to_month?: string }) =>
     requestJson<HistoricalReportResponse>(
       `/api/analytics/reports/history${buildQuery({

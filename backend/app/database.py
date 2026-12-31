@@ -599,6 +599,7 @@ def _table_needs_migration(
             "role" not in existing_columns
             or "workspace_owner_id" not in existing_columns
             or "token_version" not in existing_columns
+            or "default_forecast_asset_ids_json" not in existing_columns
             or "'read_only'" not in create_sql
         )
     if table_name == "debt_accounts":
