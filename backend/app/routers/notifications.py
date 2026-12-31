@@ -90,7 +90,12 @@ def upsert_notification_settings(
     if setting is None:
         encrypted_password: str | None = None
         if payload.smtp_password:
-            encrypted_password = encrypt_secret(payload.smtp_password, app_settings.SECRET_KEY)
+            enc_keys = app_settings.smtp_encryption_keys
+            encrypted_password = encrypt_secret(
+                payload.smtp_password,
+                enc_keys[0] if enc_keys else app_settings.SECRET_KEY,
+                user_id=current_user.id,
+            )
 
         setting = EmailNotificationSettings(
             user_id=current_user.id,
@@ -139,8 +144,11 @@ def upsert_notification_settings(
         if payload.clear_smtp_password:
             setting.smtp_password_encrypted = None
         elif payload.smtp_password:
+            enc_keys = app_settings.smtp_encryption_keys
             setting.smtp_password_encrypted = encrypt_secret(
-                payload.smtp_password, app_settings.SECRET_KEY
+                payload.smtp_password,
+                enc_keys[0] if enc_keys else app_settings.SECRET_KEY,
+                user_id=current_user.id,
             )
         setting.from_email = payload.from_email
         setting.from_name = payload.from_name
@@ -248,8 +256,12 @@ async def send_test_notification_email(
         smtp_password = payload.smtp_password
     elif setting is not None and setting.smtp_password_encrypted:
         try:
+            enc_keys = app_settings.smtp_encryption_keys
             smtp_password = decrypt_secret(
-                setting.smtp_password_encrypted, app_settings.SECRET_KEY
+                setting.smtp_password_encrypted,
+                enc_keys[0] if enc_keys else "",
+                fallback_keys=enc_keys[1:],
+                user_id=setting.user_id,
             )
         except CredentialDecryptionError as exc:
             raise HTTPException(

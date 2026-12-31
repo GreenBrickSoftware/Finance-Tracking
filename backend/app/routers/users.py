@@ -10,9 +10,11 @@ from sqlalchemy.orm import Session
 from app.auth import (
     clear_session_cookie,
     create_access_token,
+    get_client_ip,
     get_current_user,
     get_workspace_owner_id,
     hash_password,
+    password_change_rate_limiter,
     require_owner,
     set_session_cookie,
     verify_password,
@@ -90,12 +92,29 @@ def update_password(
     settings: Settings = Depends(get_settings),
 ) -> MessageResponse:
     """Update the authenticated user's password after verifying the current password."""
+    pw_keys = (
+        f"ip:{get_client_ip(request, settings)}",
+        f"user:{current_user.id}",
+    )
+    password_change_rate_limiter.check(
+        pw_keys,
+        max_attempts=settings.PASSWORD_CHANGE_RATE_LIMIT_ATTEMPTS,
+        window_seconds=settings.PASSWORD_CHANGE_RATE_LIMIT_WINDOW_SECONDS,
+        detail="Too many failed password change attempts. Please try again later.",
+    )
+
     if not verify_password(payload.current_password, current_user.password_hash):
+        password_change_rate_limiter.record(
+            pw_keys,
+            window_seconds=settings.PASSWORD_CHANGE_RATE_LIMIT_WINDOW_SECONDS,
+            max_keys=settings.LOGIN_RATE_LIMIT_MAX_KEYS,
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Current password is incorrect",
         )
 
+    password_change_rate_limiter.clear(pw_keys)
     current_user.password_hash = hash_password(payload.new_password)
     current_user.token_version = int(current_user.token_version or 1) + 1
     db.add(current_user)

@@ -245,9 +245,10 @@ export const api = {
   },
 
   // Debts & Payments
-  listDebts: (includeInactive = false) =>
+  listDebts: (includeInactive = false, options?: { signal?: AbortSignal }) =>
     requestJson<DebtAccountResponse[]>(
-      `/api/debts${buildQuery({ include_inactive: includeInactive })}`
+      `/api/debts${buildQuery({ include_inactive: includeInactive })}`,
+      options?.signal ? { signal: options.signal } : undefined
     ),
   createDebt: (payload: DebtAccountCreate) =>
     requestJson<DebtAccountResponse>("/api/debts", {
@@ -314,13 +315,21 @@ export const api = {
     }),
 
   // Asset Accounts (Checking, Savings, Investments, Property)
-  listAssets: () => requestJson<AssetAccountResponse[]>("/api/assets"),
+  listAssets: (options?: { signal?: AbortSignal }) =>
+    requestJson<AssetAccountResponse[]>(
+      "/api/assets",
+      options?.signal ? { signal: options.signal } : undefined
+    ),
   createAsset: (payload: AssetAccountCreate) =>
     requestJson<AssetAccountResponse>("/api/assets", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  getAsset: (assetId: number) => requestJson<AssetAccountResponse>(`/api/assets/${assetId}`),
+  getAsset: (assetId: number, options?: { signal?: AbortSignal }) =>
+    requestJson<AssetAccountResponse>(
+      `/api/assets/${assetId}`,
+      options?.signal ? { signal: options.signal } : undefined
+    ),
   updateAsset: (assetId: number, payload: AssetAccountUpdate) =>
     requestJson<AssetAccountResponse>(`/api/assets/${assetId}`, {
       method: "PATCH",
@@ -338,7 +347,8 @@ export const api = {
       sort?: "newest" | "oldest";
       limit?: number;
       offset?: number;
-    }
+    },
+    options?: { signal?: AbortSignal }
   ) =>
     requestJson<BankAccountTransactionListResponse>(
       `/api/assets/${assetId}/transactions${buildQuery({
@@ -347,7 +357,8 @@ export const api = {
         sort: params?.sort,
         limit: params?.limit ?? 100,
         offset: params?.offset,
-      })}`
+      })}`,
+      options?.signal ? { signal: options.signal } : undefined
     ),
   createAssetTransaction: (assetId: number, payload: BankAccountTransactionCreate) =>
     requestJson<BankAccountTransactionCreateResponse>(`/api/assets/${assetId}/transactions`, {

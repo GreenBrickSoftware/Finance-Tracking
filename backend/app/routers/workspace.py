@@ -4,6 +4,7 @@ import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import (
@@ -209,7 +210,14 @@ def create_workspace_member(
         workspace_owner_id=owner_id,
     )
     db.add(member)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Username or email is already registered",
+        ) from exc
     db.refresh(member)
     return UserResponse.model_validate(member)
 
@@ -340,8 +348,12 @@ async def create_workspace_invite(
             password: str | None = None
             if smtp_setting.smtp_password_encrypted:
                 try:
+                    enc_keys = settings.smtp_encryption_keys
                     password = decrypt_secret(
-                        smtp_setting.smtp_password_encrypted, settings.SECRET_KEY
+                        smtp_setting.smtp_password_encrypted,
+                        enc_keys[0] if enc_keys else "",
+                        fallback_keys=enc_keys[1:],
+                        user_id=smtp_setting.user_id,
                     )
                 except CredentialDecryptionError as exc:
                     email_error = str(exc)
@@ -489,12 +501,18 @@ def accept_workspace_invite(
         workspace_owner_id=invite.workspace_owner_id,
     )
     db.add(user)
-    db.flush()
-
-    invite.accepted_at = datetime.now(timezone.utc)
-    invite.accepted_by_user_id = user.id
-    db.add(invite)
-    db.commit()
+    try:
+        db.flush()
+        invite.accepted_at = datetime.now(timezone.utc)
+        invite.accepted_by_user_id = user.id
+        db.add(invite)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Username or email is already registered",
+        ) from exc
     db.refresh(user)
 
     session_token = create_access_token(user.id, settings, token_version=user.token_version)

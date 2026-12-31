@@ -767,7 +767,13 @@ async def run_notifications_for_user(
     password: str | None = None
     if setting.smtp_password_encrypted:
         try:
-            password = decrypt_secret(setting.smtp_password_encrypted, app_settings.SECRET_KEY)
+            enc_keys = app_settings.smtp_encryption_keys
+            password = decrypt_secret(
+                setting.smtp_password_encrypted,
+                enc_keys[0] if enc_keys else "",
+                fallback_keys=enc_keys[1:],
+                user_id=setting.user_id,
+            )
         except CredentialDecryptionError as exc:
             err_msg = str(exc)
             log_entry = EmailNotificationLog(

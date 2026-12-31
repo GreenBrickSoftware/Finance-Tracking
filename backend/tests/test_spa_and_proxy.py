@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.auth import login_rate_limiter
+from app.auth import reset_all_rate_limiters
 from app.config import Settings, get_settings
 from app.database import get_db
 from app.main import create_app
@@ -48,7 +48,7 @@ def _build_spa_client(
     def override_get_settings() -> Settings:
         return test_settings
 
-    login_rate_limiter.reset()
+    reset_all_rate_limiters()
     spa_app.dependency_overrides[get_db] = override_get_db
     spa_app.dependency_overrides[get_settings] = override_get_settings
 
@@ -57,7 +57,7 @@ def _build_spa_client(
             yield test_client
     finally:
         spa_app.dependency_overrides.clear()
-        login_rate_limiter.reset()
+        reset_all_rate_limiters()
 
 
 def test_spa_static_serving_fallback_and_reserved_routes(

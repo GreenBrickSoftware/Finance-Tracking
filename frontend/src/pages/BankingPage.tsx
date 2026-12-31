@@ -36,6 +36,12 @@ import {
   formatCurrency,
   formatDate,
 } from "../utils/format";
+import {
+  MAX_MONETARY_AMOUNT,
+  MAX_NOTE_LENGTH,
+  MAX_TITLE_LENGTH,
+  roundMoney,
+} from "../utils/validation";
 
 interface AssetFormState {
   name: string;
@@ -128,12 +134,16 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
   const [savingAsset, setSavingAsset] = useState(false);
 
   function openAccountRegister(account: AssetAccountResponse, openAddForm = false) {
+    if (!Number.isInteger(account.id) || account.id <= 0) {
+      return;
+    }
     if (onOpenRegister) {
       onOpenRegister(account.id, { openAddForm });
     } else if (typeof window !== "undefined") {
+      const encodedId = encodeURIComponent(String(account.id));
       window.location.hash = openAddForm
-        ? `#/banking/${account.id}/transactions?add=1`
-        : `#/banking/${account.id}/transactions`;
+        ? `#/banking/${encodedId}/transactions?add=1`
+        : `#/banking/${encodedId}/transactions`;
     }
   }
 
@@ -174,8 +184,17 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
 
   async function saveInlineBalance(account: AssetAccountResponse) {
     const parsed = Number.parseFloat(inlineBalance);
-    if (!Number.isFinite(parsed)) {
-      setErrorMsg("Please enter a valid numeric balance.");
+    if (!Number.isFinite(parsed) || Math.abs(parsed) > MAX_MONETARY_AMOUNT) {
+      setErrorMsg("Please enter a valid numeric balance within ±$999,999,999.99.");
+      return;
+    }
+    const rounded = roundMoney(parsed);
+    if (Math.abs(rounded) > MAX_MONETARY_AMOUNT) {
+      setErrorMsg("Please enter a valid numeric balance within ±$999,999,999.99.");
+      return;
+    }
+    if (account.account_type === "property" && rounded < 0) {
+      setErrorMsg("Property value must be $0.00 or greater.");
       return;
     }
     setSavingInlineId(account.id);
@@ -183,7 +202,7 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
     setStatusMsg(null);
     try {
       const updated = await api.updateAsset(account.id, {
-        balance: Number(parsed.toFixed(2)),
+        balance: rounded,
       });
       setAssets((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
       setInlineEditId(null);
@@ -244,14 +263,37 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
     setAssetModalError(null);
     setStatusMsg(null);
 
+    const cleanedName = assetForm.name.trim();
+    if (!cleanedName) {
+      setAssetModalError("Account name is required.");
+      return;
+    }
+    if (cleanedName.length > MAX_TITLE_LENGTH) {
+      setAssetModalError(`Account name must be ${MAX_TITLE_LENGTH} characters or fewer.`);
+      return;
+    }
+
     const balance = Number.parseFloat(assetForm.balance);
-    if (!Number.isFinite(balance)) {
-      setAssetModalError("Please enter a valid numeric value.");
+    if (!Number.isFinite(balance) || Math.abs(balance) > MAX_MONETARY_AMOUNT) {
+      setAssetModalError("Please enter a valid numeric value within ±$999,999,999.99.");
+      return;
+    }
+    const roundedBalance = roundMoney(balance);
+    if (Math.abs(roundedBalance) > MAX_MONETARY_AMOUNT) {
+      setAssetModalError("Please enter a valid numeric value within ±$999,999,999.99.");
+      return;
+    }
+    if (assetForm.account_type === "property" && roundedBalance < 0) {
+      setAssetModalError("Estimated property value must be $0.00 or greater.");
       return;
     }
 
     const cleanedLast4 = assetForm.account_last4.trim();
     const cleanedNotes = assetForm.notes.trim();
+    if (cleanedNotes.length > MAX_NOTE_LENGTH) {
+      setAssetModalError(`Notes must be ${MAX_NOTE_LENGTH} characters or fewer.`);
+      return;
+    }
     if (cleanedLast4 && !ACCOUNT_LAST4_REGEX.test(cleanedLast4)) {
       setAssetModalError("Last 4 digits must be exactly 4 numeric digits (0-9).");
       return;
@@ -264,12 +306,12 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
         : null;
 
     const payload: AssetAccountCreate = {
-      name: assetForm.name.trim(),
+      name: cleanedName,
       account_type: assetForm.account_type,
       subtype: subtypeValue,
       account_last4: cleanedLast4 || null,
       notes: cleanedNotes || null,
-      balance: Number(balance.toFixed(2)),
+      balance: roundedBalance,
     };
 
     setSavingAsset(true);
@@ -537,6 +579,9 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
                                     <input
                                       type="number"
                                       step="0.01"
+                                      min={acc.account_type === "property" ? "0" : -MAX_MONETARY_AMOUNT}
+                                      max={MAX_MONETARY_AMOUNT}
+                                      required
                                       autoFocus
                                       aria-label={
                                         acc.account_type === "property"
@@ -848,6 +893,8 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
                 <input
                   type="number"
                   step="0.01"
+                  min={assetForm.account_type === "property" ? "0" : -MAX_MONETARY_AMOUNT}
+                  max={MAX_MONETARY_AMOUNT}
                   required
                   value={assetForm.balance}
                   onChange={(e) => setAssetForm({ ...assetForm, balance: e.target.value })}

@@ -1,14 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth import (
+    DUMMY_PASSWORD_HASH,
     clear_session_cookie,
     create_access_token,
     decode_access_token_claims,
+    get_client_ip,
     get_current_user,
     hash_password,
     login_rate_limiter,
+    register_rate_limiter,
     set_session_cookie,
     verify_password,
 )
@@ -51,6 +55,19 @@ def register(
             detail="Registration is disabled",
         )
 
+    reg_keys = (f"ip:{get_client_ip(request, settings)}",)
+    register_rate_limiter.check(
+        reg_keys,
+        max_attempts=settings.REGISTER_RATE_LIMIT_ATTEMPTS,
+        window_seconds=settings.REGISTER_RATE_LIMIT_WINDOW_SECONDS,
+        detail="Too many registration attempts. Please try again later.",
+    )
+    register_rate_limiter.record(
+        reg_keys,
+        window_seconds=settings.REGISTER_RATE_LIMIT_WINDOW_SECONDS,
+        max_keys=settings.LOGIN_RATE_LIMIT_MAX_KEYS,
+    )
+
     normalized_username = payload.username.strip()
     normalized_email = str(payload.email).strip().lower()
 
@@ -74,7 +91,14 @@ def register(
         password_hash=hash_password(payload.password),
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Username or email is already registered",
+        ) from exc
     db.refresh(user)
 
     token = create_access_token(user.id, settings, token_version=user.token_version)
@@ -103,14 +127,19 @@ def login(
         )
     )
 
-    if user is None or not verify_password(payload.password, user.password_hash):
+    # Always execute Argon2id verification to avoid timing-based account enumeration.
+    password_valid = verify_password(
+        payload.password,
+        user.password_hash if user is not None else DUMMY_PASSWORD_HASH,
+    )
+    if user is None or not password_valid:
         login_rate_limiter.record_failure(request, settings)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",
         )
 
-    login_rate_limiter.clear_failures(request)
+    login_rate_limiter.clear_failures(request, settings)
     token = create_access_token(user.id, settings, token_version=user.token_version)
     set_session_cookie(response, request, token, settings)
     return UserResponse.model_validate(user)

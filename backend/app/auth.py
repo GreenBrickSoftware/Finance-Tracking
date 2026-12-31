@@ -1,7 +1,9 @@
 from collections import defaultdict, deque
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 import ipaddress
 import json
+import secrets
 import threading
 import time
 
@@ -18,6 +20,8 @@ from app.models import User
 from app.schemas import UserRole
 
 _password_hasher = PasswordHasher()
+# Precomputed Argon2id hash with identical parameters for constant-time login failure paths.
+DUMMY_PASSWORD_HASH: str = _password_hasher.hash(secrets.token_urlsafe(32))
 
 
 def hash_password(password: str) -> str:
@@ -259,7 +263,95 @@ class LoginRateLimiter:
             self._failures.clear()
 
 
+class SlidingWindowRateLimiter:
+    """Bounded, thread-safe in-memory sliding-window rate limiter supporting arbitrary keys."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._events: dict[str, deque[float]] = defaultdict(deque)
+
+    def _prune(self, bucket: deque[float], window_seconds: int, now: float) -> None:
+        cutoff = now - window_seconds
+        while bucket and bucket[0] < cutoff:
+            bucket.popleft()
+
+    def _prune_stale_keys(self, window_seconds: int, now: float, max_keys: int) -> None:
+        stale = [
+            key
+            for key, bucket in self._events.items()
+            if not bucket or bucket[-1] < now - window_seconds
+        ]
+        for key in stale:
+            self._events.pop(key, None)
+        if len(self._events) >= max_keys:
+            overflow = len(self._events) - max_keys + 1
+            oldest = sorted(
+                self._events.items(),
+                key=lambda item: item[1][-1] if item[1] else 0.0,
+            )[:overflow]
+            for key, _ in oldest:
+                self._events.pop(key, None)
+
+    def check(
+        self,
+        keys: Iterable[str],
+        *,
+        max_attempts: int,
+        window_seconds: int,
+        detail: str,
+    ) -> None:
+        now = time.monotonic()
+        with self._lock:
+            for key in keys:
+                bucket = self._events.get(key)
+                if bucket is None:
+                    continue
+                self._prune(bucket, window_seconds, now)
+                if not bucket:
+                    self._events.pop(key, None)
+                    continue
+                if len(bucket) >= max_attempts:
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail=detail,
+                    )
+
+    def record(
+        self,
+        keys: Iterable[str],
+        *,
+        window_seconds: int,
+        max_keys: int,
+    ) -> None:
+        now = time.monotonic()
+        with self._lock:
+            for key in keys:
+                if key not in self._events and len(self._events) >= max_keys:
+                    self._prune_stale_keys(window_seconds, now, max_keys)
+                bucket = self._events[key]
+                self._prune(bucket, window_seconds, now)
+                bucket.append(now)
+
+    def clear(self, keys: Iterable[str]) -> None:
+        with self._lock:
+            for key in keys:
+                self._events.pop(key, None)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._events.clear()
+
+
 login_rate_limiter = LoginRateLimiter()
+register_rate_limiter = SlidingWindowRateLimiter()
+password_change_rate_limiter = SlidingWindowRateLimiter()
+
+
+def reset_all_rate_limiters() -> None:
+    """Clear all in-memory authentication rate limiters (primarily for tests)."""
+    login_rate_limiter.reset()
+    register_rate_limiter.reset()
+    password_change_rate_limiter.reset()
 
 
 def get_current_user(

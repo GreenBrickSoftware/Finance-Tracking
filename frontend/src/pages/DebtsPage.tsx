@@ -69,6 +69,15 @@ import {
   formatPercent,
   ordinalDay,
 } from "../utils/format";
+import {
+  MAX_APR,
+  MAX_MONETARY_AMOUNT,
+  MAX_NOTE_LENGTH,
+  MAX_TITLE_LENGTH,
+  isValidIsoDate,
+  roundMoney,
+  toCents,
+} from "../utils/validation";
 
 interface DebtsPageProps {
   onNavigate?: (section: NavSection) => void;
@@ -186,6 +195,12 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [auxLoadFailed, setAuxLoadFailed] = useState<{
+    summary: boolean;
+    cashflows: boolean;
+    charges: boolean;
+    assets: boolean;
+  }>({ summary: false, cashflows: false, charges: false, assets: false });
 
   // Debt Add/Edit modal state
   const [debtModalOpen, setDebtModalOpen] = useState(false);
@@ -216,6 +231,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [editPayHadInitialBreakdown, setEditPayHadInitialBreakdown] = useState(false);
   const [editPayDate, setEditPayDate] = useState("");
   const [editPayNote, setEditPayNote] = useState("");
+  const [historyModalError, setHistoryModalError] = useState<string | null>(null);
   const [savingPaymentId, setSavingPaymentId] = useState<number | null>(null);
 
   const loadDebts = useCallback(async (silent = false) => {
@@ -224,18 +240,44 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     }
     setErrorMsg(null);
     try {
-      const [list, sum, allCashflows, allDebtCharges, assetList] = await Promise.all([
+      const [listRes, sumRes, cashflowsRes, chargesRes, assetsRes] = await Promise.allSettled([
         api.listDebts(includeInactive),
-        api.getDebtSummary().catch(() => null),
-        api.listCashflows(true).catch(() => [] as ScheduledCashflowResponse[]),
-        api.listDebtCharges(true).catch(() => [] as ScheduledDebtChargeResponse[]),
-        api.listAssets().catch(() => [] as AssetAccountResponse[]),
+        api.getDebtSummary(),
+        api.listCashflows(true),
+        api.listDebtCharges(true),
+        api.listAssets(),
       ]);
+
+      const settled = [listRes, sumRes, cashflowsRes, chargesRes, assetsRes];
+      for (const result of settled) {
+        if (
+          result.status === "rejected" &&
+          result.reason instanceof ApiError &&
+          (result.reason.status === 401 || result.reason.status === 403)
+        ) {
+          throw result.reason;
+        }
+      }
+
+      if (listRes.status === "rejected") {
+        throw listRes.reason;
+      }
+
+      const list = listRes.value;
+      const nextAuxFailed = {
+        summary: sumRes.status === "rejected",
+        cashflows: cashflowsRes.status === "rejected",
+        charges: chargesRes.status === "rejected",
+        assets: assetsRes.status === "rejected",
+      };
+
       setDebts(list);
-      setSummary(sum);
-      setCashflows(allCashflows);
-      setDebtCharges(allDebtCharges);
-      setAssets(assetList);
+      setSummary(sumRes.status === "fulfilled" ? sumRes.value : null);
+      setCashflows(cashflowsRes.status === "fulfilled" ? cashflowsRes.value : []);
+      setDebtCharges(chargesRes.status === "fulfilled" ? chargesRes.value : []);
+      setAssets(assetsRes.status === "fulfilled" ? assetsRes.value : []);
+      setAuxLoadFailed(nextAuxFailed);
+
       setHistoryDebt((prev) =>
         prev ? (list.find((d) => d.id === prev.id) ?? prev) : null
       );
@@ -431,8 +473,25 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       debtForm.category !== "mortgage" && debtForm.credit_limit.trim()
         ? Number.parseFloat(debtForm.credit_limit)
         : null;
+    const cleanedName = debtForm.name.trim();
     const cleanedLast4 = debtForm.account_last4.trim();
     const cleanedNotes = debtForm.notes.trim();
+
+    if (!cleanedName) {
+      setDebtModalError("Account name is required.");
+      setSavingDebt(false);
+      return;
+    }
+    if (cleanedName.length > MAX_TITLE_LENGTH) {
+      setDebtModalError(`Account name must be ${MAX_TITLE_LENGTH} characters or fewer.`);
+      setSavingDebt(false);
+      return;
+    }
+    if (cleanedNotes.length > MAX_NOTE_LENGTH) {
+      setDebtModalError(`Notes must be ${MAX_NOTE_LENGTH} characters or fewer.`);
+      setSavingDebt(false);
+      return;
+    }
 
     if (cleanedLast4 && !ACCOUNT_LAST4_REGEX.test(cleanedLast4)) {
       setDebtModalError("Last 4 digits must be exactly 4 numeric digits (0-9).");
@@ -442,9 +501,24 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
 
     if (
       originalBalance !== null &&
-      (!Number.isFinite(originalBalance) || originalBalance < 0)
+      (!Number.isFinite(originalBalance) ||
+        originalBalance < 0 ||
+        originalBalance > MAX_MONETARY_AMOUNT)
     ) {
-      setDebtModalError("Original balance must be a valid non-negative number.");
+      setDebtModalError(
+        "Original balance must be a valid amount between $0.00 and $999,999,999.99."
+      );
+      setSavingDebt(false);
+      return;
+    }
+
+    if (
+      creditLimit !== null &&
+      (!Number.isFinite(creditLimit) || creditLimit < 0 || creditLimit > MAX_MONETARY_AMOUNT)
+    ) {
+      setDebtModalError(
+        "Credit limit must be a valid amount between $0.00 and $999,999,999.99."
+      );
       setSavingDebt(false);
       return;
     }
@@ -452,36 +526,41 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     if (
       !Number.isFinite(balance) ||
       balance < 0 ||
-      !Number.isFinite(apr) ||
-      apr < 0 ||
+      balance > MAX_MONETARY_AMOUNT ||
       !Number.isFinite(minPayment) ||
       minPayment < 0 ||
-      !Number.isInteger(dueDay) ||
-      dueDay < 1 ||
-      dueDay > 31
+      minPayment > MAX_MONETARY_AMOUNT
     ) {
-      setDebtModalError("Please enter valid non-negative numbers and a due day between 1 and 31.");
+      setDebtModalError(
+        "Balance and minimum payment must be valid amounts between $0.00 and $999,999,999.99."
+      );
+      setSavingDebt(false);
+      return;
+    }
+
+    if (!Number.isFinite(apr) || apr < 0 || apr > MAX_APR) {
+      setDebtModalError(`APR must be between 0% and ${MAX_APR}%.`);
+      setSavingDebt(false);
+      return;
+    }
+
+    if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
+      setDebtModalError("Monthly due day must be a whole number between 1 and 31.");
       setSavingDebt(false);
       return;
     }
 
     const payload: DebtAccountCreate = {
-      name: debtForm.name.trim(),
+      name: cleanedName,
       category: debtForm.category,
       account_last4: cleanedLast4 || null,
       notes: cleanedNotes || null,
-      balance: Number(balance.toFixed(2)),
-      original_balance:
-        originalBalance != null && Number.isFinite(originalBalance)
-          ? Number(originalBalance.toFixed(2))
-          : null,
+      balance: roundMoney(balance),
+      original_balance: originalBalance !== null ? roundMoney(originalBalance) : null,
       apr: Number(apr.toFixed(3)),
-      min_payment: Number(minPayment.toFixed(2)),
+      min_payment: roundMoney(minPayment),
       due_day: dueDay,
-      credit_limit:
-        creditLimit != null && Number.isFinite(creditLimit)
-          ? Number(creditLimit.toFixed(2))
-          : null,
+      credit_limit: creditLimit !== null ? roundMoney(creditLimit) : null,
       is_active: debtForm.is_active,
     };
 
@@ -549,12 +628,15 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   async function openHistoryModal(debt: DebtAccountResponse) {
     setHistoryDebt(debt);
     setEditingPaymentId(null);
+    setHistoryModalError(null);
     setLoadingPayments(true);
     try {
       const list = await api.listDebtPayments(debt.id);
       setPayments(list);
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to load payment history.");
+      setHistoryModalError(
+        err instanceof ApiError ? err.message : "Failed to load payment history."
+      );
       setPayments([]);
     } finally {
       setLoadingPayments(false);
@@ -562,6 +644,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   }
 
   function startEditPayment(payment: DebtPaymentResponse) {
+    setHistoryModalError(null);
     const entryType: DebtEntryType = payment.entry_type ?? "payment";
     const hasExistingBreakdown =
       entryType === "payment" &&
@@ -626,6 +709,19 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   }
 
   async function handleSavePaymentEdit(paymentId: number) {
+    setHistoryModalError(null);
+
+    if (!isValidIsoDate(editPayDate)) {
+      setHistoryModalError("Please select a valid date (YYYY-MM-DD).");
+      return;
+    }
+
+    const cleanedNote = editPayNote.trim();
+    if (cleanedNote.length > MAX_NOTE_LENGTH) {
+      setHistoryModalError(`Note must be ${MAX_NOTE_LENGTH} characters or fewer.`);
+      return;
+    }
+
     const parseNonNeg = (raw: string): number => {
       if (!raw.trim()) return 0;
       const val = Number.parseFloat(raw);
@@ -650,49 +746,65 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
         !Number.isFinite(e) ||
         p < 0 ||
         i < 0 ||
-        e < 0
+        e < 0 ||
+        p > MAX_MONETARY_AMOUNT ||
+        i > MAX_MONETARY_AMOUNT ||
+        e > MAX_MONETARY_AMOUNT
       ) {
-        setErrorMsg(
+        setHistoryModalError(
           isMortgage
-            ? "Principal, Interest, and Escrow must be valid non-negative numbers."
-            : "Principal and Interest must be valid non-negative numbers."
+            ? "Principal, Interest, and Escrow must be valid amounts between $0.00 and $999,999,999.99."
+            : "Principal and Interest must be valid amounts between $0.00 and $999,999,999.99."
         );
         return;
       }
-      const total = p + i + e;
-      if (total <= 0) {
-        setErrorMsg("Total payment must be greater than $0.00.");
+      const pRounded = roundMoney(p);
+      const iRounded = roundMoney(i);
+      const eRounded = isMortgage ? roundMoney(e) : 0;
+      const totalCents = toCents(pRounded) + toCents(iRounded) + toCents(eRounded);
+      const totalRounded = totalCents / 100;
+      if (totalRounded <= 0) {
+        setHistoryModalError("Total payment must be at least $0.01.");
         return;
       }
-      amountToSave = Number(total.toFixed(2));
+      if (totalRounded > MAX_MONETARY_AMOUNT) {
+        setHistoryModalError("Total payment cannot exceed $999,999,999.99.");
+        return;
+      }
+      amountToSave = totalRounded;
       breakdownPayload = isMortgage
         ? {
-            principal_amount: Number(p.toFixed(2)),
-            interest_amount: Number(i.toFixed(2)),
-            escrow_amount: Number(e.toFixed(2)),
+            principal_amount: pRounded,
+            interest_amount: iRounded,
+            escrow_amount: eRounded,
           }
         : {
-            principal_amount: Number(p.toFixed(2)),
-            interest_amount: Number(i.toFixed(2)),
+            principal_amount: pRounded,
+            interest_amount: iRounded,
             escrow_amount: 0,
           };
     } else {
       const parsedAmount = Number.parseFloat(editPayAmount);
-      if (!Number.isFinite(parsedAmount)) {
-        setErrorMsg("Enter a valid dollar amount.");
+      if (!Number.isFinite(parsedAmount) || Math.abs(parsedAmount) > MAX_MONETARY_AMOUNT) {
+        setHistoryModalError("Enter a valid dollar amount up to $999,999,999.99.");
+        return;
+      }
+      const roundedAmount = roundMoney(parsedAmount);
+      if (Math.abs(roundedAmount) > MAX_MONETARY_AMOUNT) {
+        setHistoryModalError("Enter a valid dollar amount up to $999,999,999.99.");
         return;
       }
       if (editPayEntryType === "adjustment") {
-        if (parsedAmount === 0) {
-          setErrorMsg("Adjustment amount must be non-zero.");
+        if (roundedAmount === 0) {
+          setHistoryModalError("Adjustment amount must be non-zero (at least ±$0.01).");
           return;
         }
-      } else if (parsedAmount <= 0) {
-        setErrorMsg("Amount must be greater than $0.00.");
+      } else if (roundedAmount <= 0) {
+        setHistoryModalError("Amount must be at least $0.01.");
         return;
       }
-      amountToSave = Number(parsedAmount.toFixed(2));
-      if (editPayEntryType === "payment" && editPayHadInitialBreakdown) {
+      amountToSave = roundedAmount;
+      if (editPayHadInitialBreakdown) {
         breakdownPayload = {
           principal_amount: null,
           interest_amount: null,
@@ -702,6 +814,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     }
 
     setSavingPaymentId(paymentId);
+    setHistoryModalError(null);
     setErrorMsg(null);
     try {
       await api.updatePayment(paymentId, {
@@ -709,7 +822,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
         amount: amountToSave,
         ...breakdownPayload,
         payment_date: editPayDate,
-        note: editPayNote.trim() ? editPayNote.trim() : null,
+        note: cleanedNote ? cleanedNote : null,
       });
       setEditingPaymentId(null);
       if (historyDebt) {
@@ -721,7 +834,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       }
       setStatusMsg("Entry updated and balance reconciled.");
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to update entry.");
+      setHistoryModalError(err instanceof ApiError ? err.message : "Failed to update entry.");
     } finally {
       setSavingPaymentId(null);
     }
@@ -739,6 +852,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       return;
     }
     setSavingPaymentId(payment.id);
+    setHistoryModalError(null);
     setErrorMsg(null);
     try {
       await api.deletePayment(payment.id);
@@ -755,11 +869,24 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
           : "Entry deleted and balance adjusted."
       );
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete entry.");
+      setHistoryModalError(err instanceof ApiError ? err.message : "Failed to delete entry.");
     } finally {
       setSavingPaymentId(null);
     }
   }
+
+  const auxFailureLabels = useMemo(() => {
+    const labels: string[] = [];
+    if (auxLoadFailed.summary) labels.push("summary totals");
+    if (auxLoadFailed.cashflows) labels.push("scheduled payments");
+    if (auxLoadFailed.charges) labels.push("estimated charges");
+    if (auxLoadFailed.assets) labels.push("bank accounts");
+    return labels;
+  }, [auxLoadFailed]);
+
+  const schedulesActionBlocked =
+    auxLoadFailed.cashflows || auxLoadFailed.charges || auxLoadFailed.assets;
+  const reconcileActionBlocked = auxLoadFailed.charges;
 
   return (
     <div className="space-y-6">
@@ -800,6 +927,21 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       {errorMsg && (
         <div className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
           {errorMsg}
+        </div>
+      )}
+      {auxFailureLabels.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/50 dark:text-amber-200">
+          <span>
+            Some supporting data could not be loaded ({auxFailureLabels.join(", ")}). Scheduling
+            and reconciliation actions tied to incomplete data are paused until reload.
+          </span>
+          <button
+            type="button"
+            onClick={() => void loadDebts()}
+            className="shrink-0 rounded-lg border border-amber-500/40 bg-white px-3 py-1 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-950/60"
+          >
+            Retry
+          </button>
         </div>
       )}
       {statusMsg && (
@@ -1214,9 +1356,14 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
 
                         <button
                           type="button"
+                          disabled={reconcileActionBlocked}
                           onClick={() => setReconcileDebt(debt)}
-                          title="Reconcile against statement balance"
-                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-sky-500/40 bg-sky-50 px-2.5 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/70"
+                          title={
+                            reconcileActionBlocked
+                              ? "Reload debt accounts before reconciling (estimated charges failed to load)"
+                              : "Reconcile against statement balance"
+                          }
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-sky-500/40 bg-sky-50 px-2.5 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/70"
                         >
                           <Scale className="h-3.5 w-3.5" />
                           Reconcile
@@ -1226,17 +1373,20 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
+                          disabled={schedulesActionBlocked}
                           onClick={() => {
                             setScheduleModalTab("payments");
                             setScheduleDebt(debt);
                           }}
                           aria-label={`Schedule payments or estimated charges for ${formatAccountLabel(debt)}`}
                           title={
-                            hasScheduledPayment || hasScheduledCharge
-                              ? "Manage scheduled payments & estimated charges"
-                              : "Schedule recurring payment or estimated charge"
+                            schedulesActionBlocked
+                              ? "Reload debt accounts before managing schedules (schedule data failed to load)"
+                              : hasScheduledPayment || hasScheduledCharge
+                                ? "Manage scheduled payments & estimated charges"
+                                : "Schedule recurring payment or estimated charge"
                           }
-                          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+                          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
                             hasScheduledPayment || hasScheduledCharge
                               ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:border-emerald-500/30 dark:text-emerald-300"
                               : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
@@ -1509,10 +1659,15 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
 
                               <button
                                 type="button"
+                                disabled={reconcileActionBlocked}
                                 onClick={() => setReconcileDebt(debt)}
                                 aria-label={`Reconcile ${formatAccountLabel(debt)}`}
-                                title="Reconcile against statement balance"
-                                className="inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-md border border-sky-500/40 bg-sky-50 px-1 py-0.75 text-[11px] font-semibold text-sky-800 transition hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/70"
+                                title={
+                                  reconcileActionBlocked
+                                    ? "Reload debt accounts before reconciling (estimated charges failed to load)"
+                                    : "Reconcile against statement balance"
+                                }
+                                className="inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-md border border-sky-500/40 bg-sky-50 px-1 py-0.75 text-[11px] font-semibold text-sky-800 transition hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/70"
                               >
                                 <Scale className="h-3 w-3" />
                                 <span className="hidden xl:inline">Reconcile</span>
@@ -1520,17 +1675,20 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
 
                               <button
                                 type="button"
+                                disabled={schedulesActionBlocked}
                                 onClick={() => {
                                   setScheduleModalTab("payments");
                                   setScheduleDebt(debt);
                                 }}
                                 aria-label={`Schedule payments or estimated charges for ${formatAccountLabel(debt)}`}
                                 title={
-                                  hasScheduledPayment
-                                    ? `${scheduledTooltip} — Click to manage`
-                                    : "Schedule recurring payment or estimated charge"
+                                  schedulesActionBlocked
+                                    ? "Reload debt accounts before managing schedules (schedule data failed to load)"
+                                    : hasScheduledPayment
+                                      ? `${scheduledTooltip} — Click to manage`
+                                      : "Schedule recurring payment or estimated charge"
                                 }
-                                className={`inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-md border px-1 py-0.75 text-[11px] font-medium transition ${
+                                className={`inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-md border px-1 py-0.75 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
                                   hasScheduledPayment || hasScheduledCharge
                                     ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:border-emerald-500/30 dark:text-emerald-300"
                                     : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
@@ -1680,6 +1838,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                     type="number"
                     step="0.01"
                     min="0"
+                    max={MAX_MONETARY_AMOUNT}
                     required
                     value={debtForm.balance}
                     onChange={(e) => setDebtForm({ ...debtForm, balance: e.target.value })}
@@ -1712,6 +1871,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                     type="number"
                     step="0.01"
                     min="0"
+                    max={MAX_MONETARY_AMOUNT}
                     required
                     value={debtForm.min_payment}
                     onChange={(e) => setDebtForm({ ...debtForm, min_payment: e.target.value })}
@@ -1747,6 +1907,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                       type="number"
                       step="0.01"
                       min="0"
+                      max={MAX_MONETARY_AMOUNT}
                       placeholder="e.g., 350000"
                       value={debtForm.original_balance}
                       onChange={(e) =>
@@ -1764,6 +1925,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                       type="number"
                       step="0.01"
                       min="0"
+                      max={MAX_MONETARY_AMOUNT}
                       placeholder="e.g., 10000"
                       value={debtForm.credit_limit}
                       onChange={(e) => setDebtForm({ ...debtForm, credit_limit: e.target.value })}
@@ -1942,6 +2104,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
         <ReconcileBalanceModal
           debt={reconcileDebt}
           scheduledCharges={allScheduledChargesByDebt.get(reconcileDebt.id) ?? []}
+          chargesLoadError={auxLoadFailed.charges}
           onClose={() => setReconcileDebt(null)}
           onSuccess={(result) => {
             const parts: string[] = [];
@@ -1974,6 +2137,8 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
           assets={assets}
           existingSchedules={allScheduledPaymentsByDebt.get(scheduleDebt.id) ?? []}
           existingCharges={allScheduledChargesByDebt.get(scheduleDebt.id) ?? []}
+          schedulesLoadError={auxLoadFailed.cashflows || auxLoadFailed.assets}
+          chargesLoadError={auxLoadFailed.charges}
           initialTab={scheduleModalTab}
           onClose={() => setScheduleDebt(null)}
           onNavigate={onNavigate}
@@ -2008,7 +2173,10 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
               </div>
               <button
                 type="button"
-                onClick={() => setHistoryDebt(null)}
+                onClick={() => {
+                  setHistoryDebt(null);
+                  setHistoryModalError(null);
+                }}
                 aria-label="Close modal"
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
@@ -2017,6 +2185,11 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6">
+              {historyModalError && (
+                <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+                  {historyModalError}
+                </div>
+              )}
               {loadingPayments ? (
                 <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
                   Loading history...
@@ -2073,7 +2246,13 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                     return (
                       <li key={payment.id} className="py-3 first:pt-0 last:pb-0">
                         {isEditing ? (
-                          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-950/60">
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleSavePaymentEdit(payment.id);
+                            }}
+                            className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-950/60"
+                          >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex items-center gap-2">
                                 <label className="text-[11px] font-medium uppercase text-slate-500">
@@ -2160,6 +2339,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                       type="number"
                                       step="0.01"
                                       min="0"
+                                      max={MAX_MONETARY_AMOUNT}
                                       value={editPayPrincipal}
                                       onChange={(e) => setEditPayPrincipal(e.target.value)}
                                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
@@ -2173,6 +2353,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                       type="number"
                                       step="0.01"
                                       min="0"
+                                      max={MAX_MONETARY_AMOUNT}
                                       value={editPayInterest}
                                       onChange={(e) => setEditPayInterest(e.target.value)}
                                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
@@ -2187,6 +2368,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                         type="number"
                                         step="0.01"
                                         min="0"
+                                        max={MAX_MONETARY_AMOUNT}
                                         value={editPayEscrow}
                                         onChange={(e) => setEditPayEscrow(e.target.value)}
                                         className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
@@ -2215,6 +2397,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                   </label>
                                   <input
                                     type="date"
+                                    required
                                     value={editPayDate}
                                     onChange={(e) => setEditPayDate(e.target.value)}
                                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
@@ -2230,7 +2413,9 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                   <input
                                     type="number"
                                     step="0.01"
-                                    min={editPayEntryType === "adjustment" ? undefined : "0.01"}
+                                    min={editPayEntryType === "adjustment" ? -MAX_MONETARY_AMOUNT : "0.01"}
+                                    max={MAX_MONETARY_AMOUNT}
+                                    required
                                     value={editPayAmount}
                                     onChange={(e) => setEditPayAmount(e.target.value)}
                                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm tabular-nums text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
@@ -2242,6 +2427,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                   </label>
                                   <input
                                     type="date"
+                                    required
                                     value={editPayDate}
                                     onChange={(e) => setEditPayDate(e.target.value)}
                                     className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
@@ -2255,6 +2441,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                               </label>
                               <input
                                 type="text"
+                                maxLength={MAX_NOTE_LENGTH}
                                 value={editPayNote}
                                 onChange={(e) => setEditPayNote(e.target.value)}
                                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
@@ -2272,22 +2459,24 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                             <div className="flex justify-end gap-2">
                               <button
                                 type="button"
-                                onClick={() => setEditingPaymentId(null)}
+                                onClick={() => {
+                                  setEditingPaymentId(null);
+                                  setHistoryModalError(null);
+                                }}
                                 className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                               >
                                 Cancel
                               </button>
                               <button
-                                type="button"
+                                type="submit"
                                 disabled={isBusy}
-                                onClick={() => void handleSavePaymentEdit(payment.id)}
                                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                               >
                                 <Check className="h-3.5 w-3.5" />
                                 {isBusy ? "Saving..." : "Save"}
                               </button>
                             </div>
-                          </div>
+                          </form>
                         ) : (
                           <div className="flex items-center justify-between gap-3">
                             <div className="min-w-0">

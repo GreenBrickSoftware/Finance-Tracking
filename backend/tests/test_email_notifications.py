@@ -129,7 +129,14 @@ def test_settings_encryption_redaction_preserve_on_blank_and_export(
     assert db_row is not None
     assert db_row.smtp_password_encrypted is not None
     assert raw_password not in db_row.smtp_password_encrypted
-    assert decrypt_secret(db_row.smtp_password_encrypted, test_settings.SECRET_KEY) == raw_password
+    assert (
+        decrypt_secret(
+            db_row.smtp_password_encrypted,
+            test_settings.SECRET_KEY,
+            user_id=user["id"],
+        )
+        == raw_password
+    )
     original_ciphertext = db_row.smtp_password_encrypted
 
     # Update settings with blank/omitted password -> preserves encrypted password

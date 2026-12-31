@@ -9,7 +9,10 @@ from weakref import WeakKeyDictionary
 
 from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.engine import URL, make_url
-from sqlalchemy.exc import OperationalError as SQLAlchemyOperationalError
+from sqlalchemy.exc import (
+    IntegrityError as SQLAlchemyIntegrityError,
+    OperationalError as SQLAlchemyOperationalError,
+)
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import NullPool, StaticPool
 from sqlalchemy.schema import CreateIndex, CreateTable
@@ -901,7 +904,57 @@ def _migrate_non_sqlite_schema_if_needed(active_engine: Engine) -> None:
                             dialect=active_engine.dialect
                         )
                     )
-                    conn.execute(text(idx_ddl))
+                    try:
+                        with conn.begin_nested():
+                            conn.execute(text(idx_ddl))
+                    except SQLAlchemyIntegrityError:
+                        logger.error(
+                            "Could not create unique index %s on %s due to existing duplicate rows; "
+                            "resolve case-variant duplicates manually to enable DB-level enforcement.",
+                            idx.name,
+                            table_name,
+                        )
+
+
+def _ensure_sqlite_indexes(active_engine: Engine) -> None:
+    """Idempotently create any missing metadata indexes on existing SQLite tables."""
+    with active_engine.connect() as conn:
+        inspector = inspect(conn)
+        existing_tables = set(inspector.get_table_names())
+        missing_indexes: list[tuple[str, Any]] = []
+        for table_obj in Base.metadata.sorted_tables:
+            table_name = table_obj.name
+            if table_name not in existing_tables:
+                continue
+            existing_indexes = {
+                row[0]
+                for row in conn.execute(
+                    text(
+                        "SELECT name FROM sqlite_master "
+                        "WHERE type = 'index' AND tbl_name = :table_name"
+                    ),
+                    {"table_name": table_name},
+                )
+                if row[0]
+            }
+            for idx in table_obj.indexes:
+                if idx.name and idx.name not in existing_indexes:
+                    missing_indexes.append((table_name, idx))
+
+    for table_name, idx in missing_indexes:
+        idx_ddl = str(
+            CreateIndex(idx, if_not_exists=True).compile(dialect=active_engine.dialect)
+        )
+        try:
+            with active_engine.begin() as conn:
+                conn.execute(text(idx_ddl))
+        except SQLAlchemyIntegrityError:
+            logger.error(
+                "Could not create unique index %s on %s due to existing duplicate rows; "
+                "resolve case-variant duplicates manually to enable DB-level enforcement.",
+                idx.name,
+                table_name,
+            )
 
 
 def init_db(target_engine: Engine | None = None) -> None:
@@ -927,6 +980,7 @@ def init_db(target_engine: Engine | None = None) -> None:
     Base.metadata.create_all(bind=active_engine)
     if active_engine.dialect.name == "sqlite":
         _migrate_sqlite_schema_if_needed(active_engine)
+        _ensure_sqlite_indexes(active_engine)
     else:
         _migrate_non_sqlite_schema_if_needed(active_engine)
 

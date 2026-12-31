@@ -33,6 +33,12 @@ import {
   getDefaultNextPaymentDate,
   ordinalDay,
 } from "../utils/format";
+import {
+  MAX_MONETARY_AMOUNT,
+  MAX_TITLE_LENGTH,
+  isValidIsoDate,
+  roundMoney,
+} from "../utils/validation";
 
 export type DebtScheduleModalTab = "payments" | "charges";
 
@@ -41,6 +47,8 @@ interface ScheduleDebtPaymentModalProps {
   assets: AssetAccountResponse[];
   existingSchedules: ScheduledCashflowResponse[];
   existingCharges: ScheduledDebtChargeResponse[];
+  schedulesLoadError?: boolean;
+  chargesLoadError?: boolean;
   initialTab?: DebtScheduleModalTab;
   onClose: () => void;
   onChanged: (statusMessage: string) => Promise<void>;
@@ -67,6 +75,8 @@ export function ScheduleDebtPaymentModal({
   assets,
   existingSchedules,
   existingCharges,
+  schedulesLoadError = false,
+  chargesLoadError = false,
   initialTab = "payments",
   onClose,
   onChanged,
@@ -74,7 +84,9 @@ export function ScheduleDebtPaymentModal({
 }: ScheduleDebtPaymentModalProps) {
   const [activeTab, setActiveTab] = useState<DebtScheduleModalTab>(initialTab);
   const [editingSchedule, setEditingSchedule] = useState<ScheduledCashflowResponse | null>(null);
-  const [showAddForm, setShowAddForm] = useState<boolean>(existingSchedules.length === 0);
+  const [showAddForm, setShowAddForm] = useState<boolean>(
+    !schedulesLoadError && existingSchedules.length === 0
+  );
   const [saving, setSaving] = useState(false);
   const [busyScheduleId, setBusyScheduleId] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -86,12 +98,13 @@ export function ScheduleDebtPaymentModal({
     const checking = assets.filter((a) => a.account_type === "checking");
     const savings = assets.filter((a) => a.account_type === "savings");
     const bank = [...checking, ...savings];
+    const bankIds = new Set(bank.map((a) => a.id));
     const other = assets.filter(
       (a) =>
-        a.account_type === "investment" ||
-        (a.account_type === "property" &&
-          editingSchedule != null &&
-          a.id === editingSchedule.asset_account_id)
+        !bankIds.has(a.id) &&
+        (a.account_type === "investment" ||
+          a.account_type === "annuity" ||
+          (editingSchedule != null && a.id === editingSchedule.asset_account_id))
     );
     return {
       bankAccounts: bank,
@@ -127,9 +140,15 @@ export function ScheduleDebtPaymentModal({
     });
   }, [existingSchedules]);
 
-  // If all schedules were removed while the modal is open, show the create form automatically.
+  // If all schedules were removed while the modal is open, show the create form automatically
+  // unless existing schedule data failed to load.
   useEffect(() => {
-    if (existingSchedules.length === 0 && editingSchedule === null && !showAddForm) {
+    if (
+      !schedulesLoadError &&
+      existingSchedules.length === 0 &&
+      editingSchedule === null &&
+      !showAddForm
+    ) {
       setForm({
         asset_account_id: defaultBankAccountId,
         title: buildDefaultTitle(debt.name),
@@ -148,6 +167,7 @@ export function ScheduleDebtPaymentModal({
     defaultBankAccountId,
     editingSchedule,
     existingSchedules.length,
+    schedulesLoadError,
     showAddForm,
   ]);
 
@@ -162,7 +182,8 @@ export function ScheduleDebtPaymentModal({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [busyScheduleId, onClose, saving]);
 
-  const formVisible = editingSchedule !== null || showAddForm || sortedSchedules.length === 0;
+  const formVisible =
+    !schedulesLoadError && (editingSchedule !== null || showAddForm || sortedSchedules.length === 0);
   const hasAnySelectableAccount = selectableAssets.length > 0;
 
   function openNewScheduleForm() {
@@ -204,6 +225,13 @@ export function ScheduleDebtPaymentModal({
     setErrorMsg(null);
     setModalStatusMsg(null);
 
+    if (schedulesLoadError) {
+      setErrorMsg(
+        "Existing schedules or bank accounts failed to load. Close and reload debt accounts before modifying schedules."
+      );
+      return;
+    }
+
     const trimmedTitle = form.title.trim();
     const assetId = Number.parseInt(form.asset_account_id, 10);
     const amount = Number.parseFloat(form.amount);
@@ -212,21 +240,36 @@ export function ScheduleDebtPaymentModal({
       setErrorMsg("Description is required.");
       return;
     }
-    if (!Number.isInteger(assetId)) {
-      setErrorMsg("Please select a source bank account.");
+    if (trimmedTitle.length > MAX_TITLE_LENGTH) {
+      setErrorMsg(`Description must be ${MAX_TITLE_LENGTH} characters or fewer.`);
       return;
     }
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setErrorMsg("Payment amount must be greater than $0.00.");
+    if (!Number.isInteger(assetId) || !selectableAssets.some((a) => a.id === assetId)) {
+      setErrorMsg("Please select a valid source bank account.");
       return;
     }
-    if (!form.next_date) {
-      setErrorMsg("Please select a next payment date.");
+    if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_MONETARY_AMOUNT) {
+      setErrorMsg("Payment amount must be between $0.01 and $999,999,999.99.");
       return;
     }
-    if (form.end_date && form.end_date < form.next_date) {
-      setErrorMsg("End date cannot be earlier than the next payment date.");
+    const roundedAmount = roundMoney(amount);
+    if (roundedAmount < 0.01 || roundedAmount > MAX_MONETARY_AMOUNT) {
+      setErrorMsg("Payment amount must be between $0.01 and $999,999,999.99.");
       return;
+    }
+    if (!isValidIsoDate(form.next_date)) {
+      setErrorMsg("Please select a valid next payment date.");
+      return;
+    }
+    if (form.end_date) {
+      if (!isValidIsoDate(form.end_date)) {
+        setErrorMsg("Please select a valid end date.");
+        return;
+      }
+      if (form.end_date < form.next_date) {
+        setErrorMsg("End date cannot be earlier than the next payment date.");
+        return;
+      }
     }
 
     setSaving(true);
@@ -238,7 +281,7 @@ export function ScheduleDebtPaymentModal({
           linked_debt_id: debt.id,
           title: trimmedTitle,
           flow_type: editingSchedule.flow_type === "transfer" ? "transfer" : "debit",
-          amount: Number(amount.toFixed(2)),
+          amount: roundedAmount,
           frequency: form.frequency,
           next_date: form.next_date,
           end_date: form.end_date ? form.end_date : null,
@@ -257,7 +300,7 @@ export function ScheduleDebtPaymentModal({
           linked_debt_id: debt.id,
           title: trimmedTitle,
           flow_type: "debit",
-          amount: Number(amount.toFixed(2)),
+          amount: roundedAmount,
           frequency: form.frequency,
           next_date: form.next_date,
           end_date: form.end_date ? form.end_date : null,
@@ -439,14 +482,39 @@ export function ScheduleDebtPaymentModal({
         </div>
 
         {activeTab === "charges" ? (
-          <ScheduledDebtChargesPanel
-            debt={debt}
-            existingCharges={existingCharges}
-            onChanged={onChanged}
-            onClose={onClose}
-          />
+          chargesLoadError ? (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-amber-500/40 bg-amber-50 px-3.5 py-3 text-xs text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/50 dark:text-amber-200">
+                Existing estimated debt charges failed to load. Close this dialog and reload debt
+                accounts before adding or editing charges to avoid duplicates.
+              </div>
+              <div className="flex justify-end border-t border-slate-200 pt-4 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          ) : (
+            <ScheduledDebtChargesPanel
+              debt={debt}
+              existingCharges={existingCharges}
+              onChanged={onChanged}
+              onClose={onClose}
+            />
+          )
         ) : (
           <>
+
+        {schedulesLoadError && (
+          <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-50 px-3.5 py-3 text-xs text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/50 dark:text-amber-200">
+            Existing scheduled payments or bank accounts failed to load. Close this dialog and
+            reload debt accounts before creating or editing schedules to avoid duplicates.
+          </div>
+        )}
 
         {errorMsg && (
           <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
@@ -752,6 +820,7 @@ export function ScheduleDebtPaymentModal({
                   type="number"
                   step="0.01"
                   min="0.01"
+                  max={MAX_MONETARY_AMOUNT}
                   required
                   disabled={saving}
                   placeholder="0.00"

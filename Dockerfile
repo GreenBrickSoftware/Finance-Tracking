@@ -21,12 +21,22 @@ WORKDIR /app
 COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY backend/app ./app
-COPY backend/scripts ./scripts
-COPY backend/openapi.json ./openapi.json
-COPY --from=frontend-builder /frontend/dist ./static
+# Create a dedicated non-root runtime user (UID/GID 10001).
+# Note for upgrades: pre-existing root-owned /data volumes need a one-time
+# `chown -R 10001:10001 /data` so the non-root user can write SQLite WAL files.
+RUN groupadd --system --gid 10001 app \
+    && useradd --system --uid 10001 --gid app --home-dir /app --no-create-home --shell /usr/sbin/nologin app
 
-RUN mkdir -p /data
+COPY --chown=app:app backend/app ./app
+COPY --chown=app:app backend/scripts ./scripts
+COPY --chown=app:app backend/openapi.json ./openapi.json
+COPY --chown=app:app --from=frontend-builder /frontend/dist ./static
+
+RUN mkdir -p /data \
+    && chown -R app:app /app /data \
+    && chmod 0755 /data
+
+USER app
 
 EXPOSE 8000
 

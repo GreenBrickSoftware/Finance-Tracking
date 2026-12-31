@@ -38,8 +38,15 @@ import {
   formatMonthYear,
   formatPercent,
 } from "../utils/format";
+import {
+  MAX_MONETARY_AMOUNT,
+  isValidYearMonth,
+  roundMoney,
+} from "../utils/validation";
 
 type PlannerMode = "extra_payment" | "goal_date";
+
+const MAX_GOAL_HORIZON_MONTHS = 600;
 
 interface PayoffSimulatorProps {
   activeDebts: DebtAccountResponse[];
@@ -124,6 +131,7 @@ export function PayoffSimulator({
     () => savedPlan?.strategy ?? "avalanche"
   );
   const [comparison, setComparison] = useState<PayoffComparisonResponse | null>(null);
+  const [simulatedParamsKey, setSimulatedParamsKey] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [savingPlan, setSavingPlan] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -149,38 +157,109 @@ export function PayoffSimulator({
   );
 
   const minGoalMonth = useMemo(() => addMonthsToYm(1), []);
+  const maxGoalMonth = useMemo(() => addMonthsToYm(MAX_GOAL_HORIZON_MONTHS), []);
+
+  const validationError = useMemo<string | null>(() => {
+    if (!Number.isFinite(lumpSum) || lumpSum < 0 || lumpSum > MAX_MONETARY_AMOUNT) {
+      return "One-time lump sum must be between $0.00 and $999,999,999.99.";
+    }
+    if (plannerMode === "extra_payment") {
+      if (
+        !Number.isFinite(extraMonthly) ||
+        extraMonthly < 0 ||
+        extraMonthly > MAX_MONETARY_AMOUNT
+      ) {
+        return "Extra monthly payment must be between $0.00 and $999,999,999.99.";
+      }
+    } else {
+      if (!isValidYearMonth(goalMonth)) {
+        return "Enter a valid target debt-free month (YYYY-MM).";
+      }
+      if (goalMonth < minGoalMonth) {
+        return `Target debt-free month must be ${minGoalMonth} or later.`;
+      }
+      if (goalMonth > maxGoalMonth) {
+        return `Target debt-free month must be on or before ${maxGoalMonth} (50-year max horizon).`;
+      }
+    }
+    return null;
+  }, [plannerMode, extraMonthly, lumpSum, goalMonth, minGoalMonth, maxGoalMonth]);
+
+  const activeDebtsSignature = useMemo(
+    () =>
+      activeDebts
+        .map(
+          (d) =>
+            `${d.id}:${d.balance}:${d.apr}:${d.min_payment}:${d.estimated_monthly_charge ?? 0}:${d.is_active}`
+        )
+        .join("|"),
+    [activeDebts]
+  );
+
+  const currentParamsKey = useMemo(
+    () =>
+      JSON.stringify({
+        plannerMode,
+        selectedStrategy,
+        goalMonth,
+        extraMonthly: Number.isFinite(extraMonthly) ? extraMonthly : "invalid",
+        lumpSum: Number.isFinite(lumpSum) ? lumpSum : "invalid",
+        includeEstimatedCharges,
+        activeDebtsSignature,
+      }),
+    [
+      plannerMode,
+      selectedStrategy,
+      goalMonth,
+      extraMonthly,
+      lumpSum,
+      includeEstimatedCharges,
+      activeDebtsSignature,
+    ]
+  );
+
+  const isSimulationPending =
+    hasPayableDebt && !validationError && simulatedParamsKey !== currentParamsKey;
 
   useEffect(() => {
     if (!hasPayableDebt) {
       setComparison(null);
+      setSimulatedParamsKey(null);
+      setLoading(false);
       return;
     }
-    if (plannerMode === "goal_date" && !goalMonth) {
+    if (validationError) {
+      setLoading(false);
+      setErrorMsg(null);
       return;
     }
 
     let cancelled = false;
+    const requestKey = currentParamsKey;
     const timer = window.setTimeout(async () => {
       setLoading(true);
       setErrorMsg(null);
       try {
+        const safeLumpSum = Math.max(0, roundMoney(lumpSum));
+        const safeExtraMonthly = Math.max(0, roundMoney(extraMonthly));
         const result = await api.simulatePayoff(
           plannerMode === "goal_date"
             ? {
                 strategy: selectedStrategy,
                 goal_date: goalMonth,
-                lump_sum_payment: Math.max(0, Number(lumpSum.toFixed(2))),
+                lump_sum_payment: safeLumpSum,
                 include_estimated_charges: includeEstimatedCharges,
               }
             : {
                 strategy: selectedStrategy,
-                extra_monthly_payment: Math.max(0, Number(extraMonthly.toFixed(2))),
-                lump_sum_payment: Math.max(0, Number(lumpSum.toFixed(2))),
+                extra_monthly_payment: safeExtraMonthly,
+                lump_sum_payment: safeLumpSum,
                 include_estimated_charges: includeEstimatedCharges,
               }
         );
         if (!cancelled) {
           setComparison(result);
+          setSimulatedParamsKey(requestKey);
         }
       } catch (err) {
         if (!cancelled) {
@@ -207,7 +286,8 @@ export function PayoffSimulator({
     includeEstimatedCharges,
     selectedStrategy,
     hasPayableDebt,
-    activeDebts,
+    validationError,
+    currentParamsKey,
   ]);
 
   const chartData = useMemo<MergedPoint[]>(() => {
@@ -267,22 +347,31 @@ export function PayoffSimulator({
       : extraMonthly;
 
   async function handleSaveActivePlan() {
+    if (validationError) {
+      setErrorMsg(validationError);
+      return;
+    }
+    if (isSimulationPending || loading || !comparison) {
+      return;
+    }
     setSavingPlan(true);
     setErrorMsg(null);
     setSaveSuccessMsg(null);
     try {
+      const safeLumpSum = Math.max(0, roundMoney(lumpSum));
+      const safeExtraMonthly = Math.max(0, roundMoney(extraMonthly));
       const plan = await api.savePayoffPlan(
         plannerMode === "goal_date"
           ? {
               strategy: selectedStrategy,
               goal_date: goalMonth,
-              lump_sum_payment: Math.max(0, Number(lumpSum.toFixed(2))),
+              lump_sum_payment: safeLumpSum,
               include_estimated_charges: includeEstimatedCharges,
             }
           : {
               strategy: selectedStrategy,
-              extra_monthly_payment: Math.max(0, Number(extraMonthly.toFixed(2))),
-              lump_sum_payment: Math.max(0, Number(lumpSum.toFixed(2))),
+              extra_monthly_payment: safeExtraMonthly,
+              lump_sum_payment: safeLumpSum,
               include_estimated_charges: includeEstimatedCharges,
             }
       );
@@ -361,14 +450,21 @@ export function PayoffSimulator({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {loading && (
+            {(loading || isSimulationPending) && (
               <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
                 Simulating...
               </span>
             )}
             <button
               type="button"
-              disabled={savingPlan || loading || !!errorMsg || !comparison}
+              disabled={
+                savingPlan ||
+                loading ||
+                isSimulationPending ||
+                !!validationError ||
+                !!errorMsg ||
+                !comparison
+              }
               onClick={() => void handleSaveActivePlan()}
               className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
             >
@@ -476,6 +572,7 @@ export function PayoffSimulator({
                     id="sim-extra-monthly-input"
                     type="number"
                     min={0}
+                    max={MAX_MONETARY_AMOUNT}
                     step={25}
                     value={extraMonthly}
                     onChange={(e) => {
@@ -521,6 +618,7 @@ export function PayoffSimulator({
                   id="sim-goal-date-input"
                   type="month"
                   min={minGoalMonth}
+                  max={maxGoalMonth}
                   value={goalMonth}
                   onChange={(e) => {
                     setGoalMonth(e.target.value);
@@ -578,6 +676,7 @@ export function PayoffSimulator({
                   id="sim-lump-sum-input"
                   type="number"
                   min={0}
+                  max={MAX_MONETARY_AMOUNT}
                   step={100}
                   value={lumpSum}
                   onChange={(e) => {
@@ -710,9 +809,9 @@ export function PayoffSimulator({
         </div>
       )}
 
-      {errorMsg && (
+      {(validationError || errorMsg) && (
         <div className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
-          {errorMsg}
+          {validationError ?? errorMsg}
         </div>
       )}
 

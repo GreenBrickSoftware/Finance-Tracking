@@ -37,6 +37,13 @@ import {
   formatDate,
   toIsoDate,
 } from "../utils/format";
+import {
+  MAX_MONETARY_AMOUNT,
+  MAX_TITLE_LENGTH,
+  isAbortError,
+  isValidIsoDate,
+  roundMoney,
+} from "../utils/validation";
 
 interface BankRegisterPageProps {
   assetId: number;
@@ -58,6 +65,12 @@ export function BankRegisterPage({
 }: BankRegisterPageProps) {
   const todayIso = toIsoDate();
   const descriptionInputRef = useRef<HTMLInputElement | null>(null);
+  const activeAssetIdRef = useRef<number>(assetId);
+  activeAssetIdRef.current = assetId;
+  const registerRequestSeqRef = useRef(0);
+  const registerAbortRef = useRef<AbortController | null>(null);
+  const auxFetchSeqRef = useRef(0);
+  const auxFetchAbortRef = useRef<AbortController | null>(null);
 
   const [account, setAccount] = useState<AssetAccountResponse | null>(null);
   const [assets, setAssets] = useState<AssetAccountResponse[]>([]);
@@ -97,6 +110,7 @@ export function BankRegisterPage({
   const [editingEntry, setEditingEntry] = useState<CashflowLedgerResponse | null>(null);
   const [reverseTarget, setReverseTarget] = useState<BankAccountTransactionResponse | null>(null);
   const [reverseDate, setReverseDate] = useState(todayIso);
+  const [reverseError, setReverseError] = useState<string | null>(null);
   const [reversing, setReversing] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<BankAccountTransactionResponse | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -109,22 +123,39 @@ export function BankRegisterPage({
   const loadRegister = useCallback(
     async (options?: { preserveMessages?: boolean; sort?: SortOrder }) => {
       const targetSort = options?.sort ?? "newest";
+      const seq = ++registerRequestSeqRef.current;
+      auxFetchSeqRef.current += 1;
+      registerAbortRef.current?.abort();
+      auxFetchAbortRef.current?.abort();
+      auxFetchAbortRef.current = null;
+      const controller = new AbortController();
+      registerAbortRef.current = controller;
+
       setLoading(true);
+      setLoadingMore(false);
+      setSorting(false);
       setNotFound(false);
       if (!options?.preserveMessages) {
         setErrorMsg(null);
       }
       try {
         const [acc, txRes, assetList, debtList] = await Promise.all([
-          api.getAsset(assetId),
-          api.listAssetTransactions(assetId, {
-            limit: PAGE_SIZE,
-            offset: 0,
-            sort: targetSort,
-          }),
-          api.listAssets().catch(() => [] as AssetAccountResponse[]),
-          api.listDebts(true).catch(() => [] as DebtAccountResponse[]),
+          api.getAsset(assetId, { signal: controller.signal }),
+          api.listAssetTransactions(
+            assetId,
+            {
+              limit: PAGE_SIZE,
+              offset: 0,
+              sort: targetSort,
+            },
+            { signal: controller.signal }
+          ),
+          api.listAssets({ signal: controller.signal }).catch(() => [] as AssetAccountResponse[]),
+          api.listDebts(true, { signal: controller.signal }).catch(() => [] as DebtAccountResponse[]),
         ]);
+        if (seq !== registerRequestSeqRef.current || controller.signal.aborted) {
+          return;
+        }
         setAccount(acc);
         setTransactions(txRes.transactions);
         setStartingBalance(txRes.starting_balance);
@@ -133,6 +164,13 @@ export function BankRegisterPage({
         setAssets(assetList.length > 0 ? assetList : [acc]);
         setDebts(debtList);
       } catch (err) {
+        if (
+          seq !== registerRequestSeqRef.current ||
+          controller.signal.aborted ||
+          isAbortError(err)
+        ) {
+          return;
+        }
         if (err instanceof ApiError && err.status === 404) {
           setNotFound(true);
           setAccount(null);
@@ -145,17 +183,27 @@ export function BankRegisterPage({
           );
         }
       } finally {
-        setLoading(false);
+        if (seq === registerRequestSeqRef.current && !controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     },
     [assetId]
   );
 
   useEffect(() => {
+    setAccount((prev) => (prev?.id === assetId ? prev : null));
+    setTransactions([]);
+    setStartingBalance(null);
+    setTotalCount(0);
+    setEditingEntry(null);
+    setReverseTarget(null);
+    setDeleteTarget(null);
     setReconcilingBalance(false);
     setStatusMsg(null);
     setErrorMsg(null);
     setFormError(null);
+    setReverseError(null);
     setTypeFilter("all");
     setRecurrenceFilter("all");
     setSearchQuery("");
@@ -165,6 +213,12 @@ export function BankRegisterPage({
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "auto" });
     }
+    return () => {
+      registerRequestSeqRef.current += 1;
+      auxFetchSeqRef.current += 1;
+      registerAbortRef.current?.abort();
+      auxFetchAbortRef.current?.abort();
+    };
   }, [assetId, loadRegister]);
 
   useEffect(() => {
@@ -181,14 +235,33 @@ export function BankRegisterPage({
 
   async function handleLoadMore() {
     if (loadingMore || !hasMore) return;
+    const targetAssetId = assetId;
+    const regSeq = registerRequestSeqRef.current;
+    const auxSeq = ++auxFetchSeqRef.current;
+    auxFetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    auxFetchAbortRef.current = controller;
+
     setLoadingMore(true);
     setErrorMsg(null);
     try {
-      const moreRes = await api.listAssetTransactions(assetId, {
-        limit: PAGE_SIZE,
-        offset: transactions.length,
-        sort: loadedSortOrder,
-      });
+      const moreRes = await api.listAssetTransactions(
+        targetAssetId,
+        {
+          limit: PAGE_SIZE,
+          offset: transactions.length,
+          sort: loadedSortOrder,
+        },
+        { signal: controller.signal }
+      );
+      if (
+        regSeq !== registerRequestSeqRef.current ||
+        auxSeq !== auxFetchSeqRef.current ||
+        targetAssetId !== activeAssetIdRef.current ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
       setTransactions((prev) => {
         const seen = new Set(prev.map((item) => item.id));
         const uniqueMore = moreRes.transactions.filter((item) => !seen.has(item.id));
@@ -197,6 +270,15 @@ export function BankRegisterPage({
       setStartingBalance(moreRes.starting_balance);
       setTotalCount(moreRes.total_count);
     } catch (err) {
+      if (
+        regSeq !== registerRequestSeqRef.current ||
+        auxSeq !== auxFetchSeqRef.current ||
+        targetAssetId !== activeAssetIdRef.current ||
+        controller.signal.aborted ||
+        isAbortError(err)
+      ) {
+        return;
+      }
       setErrorMsg(
         err instanceof ApiError
           ? err.message
@@ -205,7 +287,14 @@ export function BankRegisterPage({
             : "Failed to load older transactions."
       );
     } finally {
-      setLoadingMore(false);
+      if (
+        regSeq === registerRequestSeqRef.current &&
+        auxSeq === auxFetchSeqRef.current &&
+        targetAssetId === activeAssetIdRef.current &&
+        !controller.signal.aborted
+      ) {
+        setLoadingMore(false);
+      }
     }
   }
 
@@ -216,23 +305,58 @@ export function BankRegisterPage({
       return;
     }
     if (sorting) return;
+    const targetAssetId = assetId;
+    const regSeq = registerRequestSeqRef.current;
+    const auxSeq = ++auxFetchSeqRef.current;
+    auxFetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    auxFetchAbortRef.current = controller;
+
     setSorting(true);
     setErrorMsg(null);
     try {
-      const res = await api.listAssetTransactions(assetId, {
-        limit: PAGE_SIZE,
-        offset: 0,
-        sort: nextOrder,
-      });
+      const res = await api.listAssetTransactions(
+        targetAssetId,
+        {
+          limit: PAGE_SIZE,
+          offset: 0,
+          sort: nextOrder,
+        },
+        { signal: controller.signal }
+      );
+      if (
+        regSeq !== registerRequestSeqRef.current ||
+        auxSeq !== auxFetchSeqRef.current ||
+        targetAssetId !== activeAssetIdRef.current ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
       setTransactions(res.transactions);
       setStartingBalance(res.starting_balance);
       setTotalCount(res.total_count);
       setLoadedSortOrder(nextOrder);
       setSortOrder(nextOrder);
     } catch (err) {
+      if (
+        regSeq !== registerRequestSeqRef.current ||
+        auxSeq !== auxFetchSeqRef.current ||
+        targetAssetId !== activeAssetIdRef.current ||
+        controller.signal.aborted ||
+        isAbortError(err)
+      ) {
+        return;
+      }
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to re-sort register.");
     } finally {
-      setSorting(false);
+      if (
+        regSeq === registerRequestSeqRef.current &&
+        auxSeq === auxFetchSeqRef.current &&
+        targetAssetId === activeAssetIdRef.current &&
+        !controller.signal.aborted
+      ) {
+        setSorting(false);
+      }
     }
   }
 
@@ -340,10 +464,19 @@ export function BankRegisterPage({
 
   async function handleSaveReconcile(event: FormEvent) {
     event.preventDefault();
-    if (!account) return;
+    if (!account || account.id !== assetId) return;
     const parsed = Number.parseFloat(reconcileInput);
-    if (!Number.isFinite(parsed)) {
-      setErrorMsg("Please enter a valid numeric balance.");
+    if (!Number.isFinite(parsed) || Math.abs(parsed) > MAX_MONETARY_AMOUNT) {
+      setErrorMsg("Please enter a valid numeric balance within ±$999,999,999.99.");
+      return;
+    }
+    const rounded = roundMoney(parsed);
+    if (Math.abs(rounded) > MAX_MONETARY_AMOUNT) {
+      setErrorMsg("Please enter a valid numeric balance within ±$999,999,999.99.");
+      return;
+    }
+    if (account.account_type === "property" && rounded < 0) {
+      setErrorMsg("Property value must be $0.00 or greater.");
       return;
     }
     setSavingReconcile(true);
@@ -351,7 +484,7 @@ export function BankRegisterPage({
     setStatusMsg(null);
     try {
       const updated = await api.updateAsset(account.id, {
-        balance: Number(parsed.toFixed(2)),
+        balance: rounded,
       });
       setReconcilingBalance(false);
       setStatusMsg(
@@ -375,7 +508,7 @@ export function BankRegisterPage({
 
   async function handleAddTransaction(event: FormEvent) {
     event.preventDefault();
-    if (!account) return;
+    if (!account || account.id !== assetId) return;
     setFormError(null);
     setErrorMsg(null);
     setStatusMsg(null);
@@ -385,16 +518,21 @@ export function BankRegisterPage({
       setFormError("Description is required and cannot be blank.");
       return;
     }
-    if (cleanedDescription.length > 150) {
-      setFormError("Description must be 150 characters or fewer.");
+    if (cleanedDescription.length > MAX_TITLE_LENGTH) {
+      setFormError(`Description must be ${MAX_TITLE_LENGTH} characters or fewer.`);
       return;
     }
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setFormError("Amount must be greater than $0.00.");
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > MAX_MONETARY_AMOUNT) {
+      setFormError("Amount must be between $0.01 and $999,999,999.99.");
       return;
     }
-    if (!postedDate) {
-      setFormError("Please choose a transaction date.");
+    const roundedAmount = roundMoney(parsedAmount);
+    if (roundedAmount < 0.01 || roundedAmount > MAX_MONETARY_AMOUNT) {
+      setFormError("Amount must be between $0.01 and $999,999,999.99.");
+      return;
+    }
+    if (!isValidIsoDate(postedDate)) {
+      setFormError("Please choose a valid transaction date.");
       return;
     }
 
@@ -402,7 +540,7 @@ export function BankRegisterPage({
     try {
       const res = await api.createAssetTransaction(account.id, {
         transaction_type: txType,
-        amount: Number(parsedAmount.toFixed(2)),
+        amount: roundedAmount,
         description: cleanedDescription,
         posted_date: postedDate,
         is_recurring: false,
@@ -424,6 +562,11 @@ export function BankRegisterPage({
 
   async function handleConfirmReverse() {
     if (!reverseTarget) return;
+    setReverseError(null);
+    if (!isValidIsoDate(reverseDate)) {
+      setReverseError("Please select a valid reversal date (YYYY-MM-DD).");
+      return;
+    }
     setReversing(true);
     setErrorMsg(null);
     setStatusMsg(null);
@@ -432,10 +575,11 @@ export function BankRegisterPage({
         posted_date: reverseDate,
       });
       setReverseTarget(null);
+      setReverseError(null);
       setStatusMsg(`Reversed "${result.original_entry.title}" and restored affected balances.`);
       await loadRegister({ preserveMessages: true, sort: sortOrder });
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to reverse transaction.");
+      setReverseError(err instanceof ApiError ? err.message : "Failed to reverse transaction.");
     } finally {
       setReversing(false);
     }
@@ -509,6 +653,7 @@ export function BankRegisterPage({
   }
 
   if (notFound || !account) {
+    const isLoadError = !notFound && Boolean(errorMsg);
     return (
       <div className="space-y-6">
         <button
@@ -522,19 +667,32 @@ export function BankRegisterPage({
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center dark:border-slate-700 dark:bg-slate-900">
           <BookOpen className="mx-auto h-10 w-10 text-slate-400" />
           <h1 className="mt-3 text-lg font-semibold text-slate-900 dark:text-white">
-            Account not found
+            {isLoadError ? "Unable to load account register" : "Account not found"}
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            This bank account may have been deleted or does not exist.
+            {isLoadError
+              ? errorMsg
+              : "This bank account may have been deleted or does not exist."}
           </p>
-          <button
-            type="button"
-            onClick={onBack}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Return to Banking &amp; Cashflow
-          </button>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+            {isLoadError && (
+              <button
+                type="button"
+                onClick={() => void loadRegister({ sort: "newest" })}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Try Again
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Return to Banking &amp; Cashflow
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -642,6 +800,9 @@ export function BankRegisterPage({
                   <input
                     type="number"
                     step="0.01"
+                    min={account.account_type === "property" ? "0" : -MAX_MONETARY_AMOUNT}
+                    max={MAX_MONETARY_AMOUNT}
+                    required
                     autoFocus
                     aria-label={
                       account.account_type === "property"
@@ -873,6 +1034,7 @@ export function BankRegisterPage({
                 type="number"
                 step="0.01"
                 min="0.01"
+                max={MAX_MONETARY_AMOUNT}
                 required
                 placeholder="0.00"
                 value={amount}
@@ -1313,6 +1475,7 @@ export function BankRegisterPage({
                               onClick={() => {
                                 setReverseTarget(tx);
                                 setReverseDate(toIsoDate());
+                                setReverseError(null);
                               }}
                               aria-label={`Reverse ${tx.description}`}
                               title={
@@ -1546,6 +1709,7 @@ export function BankRegisterPage({
                         onClick={() => {
                           setReverseTarget(tx);
                           setReverseDate(toIsoDate());
+                          setReverseError(null);
                         }}
                         aria-label={`Reverse ${tx.description}`}
                         className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-700 disabled:opacity-40 dark:text-amber-300"
@@ -1695,13 +1859,22 @@ export function BankRegisterPage({
               </div>
               <button
                 type="button"
-                onClick={() => setReverseTarget(null)}
+                onClick={() => {
+                  setReverseTarget(null);
+                  setReverseError(null);
+                }}
                 aria-label="Close modal"
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {reverseError && (
+              <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+                {reverseError}
+              </div>
+            )}
 
             <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm dark:border-slate-800 dark:bg-slate-950/60">
               <p className="font-semibold text-slate-900 dark:text-white">
@@ -1718,40 +1891,53 @@ export function BankRegisterPage({
               reversal row, and restores affected balances.
             </p>
 
-            <div className="mb-5">
-              <label
-                htmlFor="reverse-register-tx-date"
-                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
-              >
-                Reversal Date
-              </label>
-              <input
-                id="reverse-register-tx-date"
-                type="date"
-                value={reverseDate}
-                onChange={(e) => setReverseDate(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-              />
-            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleConfirmReverse();
+              }}
+            >
+              <div className="mb-5">
+                <label
+                  htmlFor="reverse-register-tx-date"
+                  className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                >
+                  Reversal Date
+                </label>
+                <input
+                  id="reverse-register-tx-date"
+                  type="date"
+                  required
+                  value={reverseDate}
+                  onChange={(e) => {
+                    setReverseDate(e.target.value);
+                    setReverseError(null);
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
 
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setReverseTarget(null)}
-                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={reversing}
-                onClick={() => void handleConfirmReverse()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-500 disabled:opacity-60 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                {reversing ? "Reversing..." : "Confirm Reversal"}
-              </button>
-            </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReverseTarget(null);
+                    setReverseError(null);
+                  }}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={reversing}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-500 disabled:opacity-60 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  {reversing ? "Reversing..." : "Confirm Reversal"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

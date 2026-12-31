@@ -23,6 +23,7 @@ import type {
   UserResponse,
 } from "../types/api";
 import { formatCurrency, formatDate } from "../utils/format";
+import { MAX_MONETARY_AMOUNT, roundMoney } from "../utils/validation";
 
 interface EmailNotificationsSectionProps {
   user: UserResponse;
@@ -30,6 +31,45 @@ interface EmailNotificationsSectionProps {
 
 const UPCOMING_DAY_OPTIONS = [1, 3, 7] as const;
 const LOW_BALANCE_DAY_OPTIONS = [7, 14, 21, 30] as const;
+
+const HAS_CRLF_OR_CONTROL = /[\r\n\0]/;
+const RFC1123_HOSTNAME_REGEX =
+  /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
+const IPV4_REGEX = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+const IPV6_REGEX = /^\[?[0-9a-fA-F:]+\]?$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function isValidSmtpHost(host: string): boolean {
+  if (!host || host.length > 255 || /[\s\r\n\0]/.test(host)) {
+    return false;
+  }
+  const ipv4Match = IPV4_REGEX.exec(host);
+  if (ipv4Match) {
+    return ipv4Match.slice(1).every((part) => {
+      const octet = Number.parseInt(part, 10);
+      return octet >= 0 && octet <= 255;
+    });
+  }
+  if (host.includes(":") && IPV6_REGEX.test(host)) {
+    return true;
+  }
+  return RFC1123_HOSTNAME_REGEX.test(host);
+}
+
+function isValidEmailAddress(email: string): boolean {
+  if (!email || email.length > 255 || /[\s\r\n\0]/.test(email)) {
+    return false;
+  }
+  const atIdx = email.indexOf("@");
+  if (atIdx <= 0 || atIdx !== email.lastIndexOf("@")) {
+    return false;
+  }
+  const domain = email.slice(atIdx + 1);
+  if (domain.includes("..") || domain.startsWith(".") || domain.endsWith(".")) {
+    return false;
+  }
+  return EMAIL_REGEX.test(email);
+}
 
 const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = {
   test: "Test",
@@ -84,6 +124,9 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
   const [lowBalanceThreshold, setLowBalanceThreshold] = useState("0.00");
   const [missedItemsEnabled, setMissedItemsEnabled] = useState(true);
 
+  // Last-saved server snapshot (prevents Alert Rules saves from persisting dirty SMTP edits)
+  const [savedSettings, setSavedSettings] = useState<EmailNotificationSettingsResponse | null>(null);
+
   // Metadata & logs
   const [configured, setConfigured] = useState(false);
   const [lastSentAt, setLastSentAt] = useState<string | null>(null);
@@ -106,6 +149,7 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
   const [runResult, setRunResult] = useState<EmailNotificationRunResponse | null>(null);
 
   const hydrateFromResponse = useCallback((data: EmailNotificationSettingsResponse) => {
+    setSavedSettings(data);
     setConfigured(data.configured);
     setEnabled(data.enabled);
     setSmtpHost(data.smtp_host);
@@ -173,11 +217,79 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
 
   function parseThresholdOrError(): number | null {
     const parsed = Number.parseFloat(lowBalanceThreshold);
-    if (!Number.isFinite(parsed) || parsed < 0) {
-      setAlertsError("Low balance threshold must be 0 or greater.");
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_MONETARY_AMOUNT) {
+      setAlertsError("Low balance threshold must be between $0.00 and $999,999,999.99.");
       return null;
     }
-    return Math.round(parsed * 100) / 100;
+    return roundMoney(parsed);
+  }
+
+  function validateSmtpFields(options: {
+    requireHostAndFrom: boolean;
+    forTestEmail?: boolean;
+  }): string | null {
+    if (HAS_CRLF_OR_CONTROL.test(smtpHost)) {
+      return "SMTP host cannot contain line breaks or control characters.";
+    }
+    if (HAS_CRLF_OR_CONTROL.test(smtpUsername)) {
+      return "SMTP username cannot contain line breaks or control characters.";
+    }
+    if (HAS_CRLF_OR_CONTROL.test(fromEmail)) {
+      return "From Email cannot contain line breaks or control characters.";
+    }
+    if (HAS_CRLF_OR_CONTROL.test(toEmail)) {
+      return "Recipient (To Email) cannot contain line breaks or control characters.";
+    }
+    if (HAS_CRLF_OR_CONTROL.test(fromName)) {
+      return "From Name cannot contain line breaks or control characters.";
+    }
+
+    const trimmedHost = smtpHost.trim();
+    const trimmedUser = smtpUsername.trim();
+    const trimmedFrom = fromEmail.trim();
+    const trimmedTo = toEmail.trim();
+    const trimmedFromName = fromName.trim();
+
+    if (trimmedHost) {
+      if (!isValidSmtpHost(trimmedHost)) {
+        return "SMTP host must be a valid hostname or IP address without spaces.";
+      }
+    } else if (options.requireHostAndFrom) {
+      if (!options.forTestEmail || !savedSettings?.smtp_host) {
+        return options.forTestEmail
+          ? "SMTP host is required to send a test email."
+          : "SMTP host is required when email notifications are enabled.";
+      }
+    }
+
+    if (trimmedUser.length > 255) {
+      return "SMTP username must be 255 characters or fewer.";
+    }
+    if (smtpPassword.length > 512) {
+      return "SMTP password must be 512 characters or fewer.";
+    }
+
+    if (trimmedFrom) {
+      if (!isValidEmailAddress(trimmedFrom)) {
+        return "From Email must be a valid email address.";
+      }
+    } else if (options.requireHostAndFrom) {
+      if (!options.forTestEmail || !savedSettings?.from_email) {
+        return options.forTestEmail
+          ? "From Email is required to send a test email."
+          : "From Email is required when email notifications are enabled.";
+      }
+    }
+
+    if (trimmedTo && !isValidEmailAddress(trimmedTo)) {
+      return "Recipient (To Email) must be a valid email address.";
+    }
+
+    if (trimmedFromName.length > 150) {
+      return "From Name must be 150 characters or fewer.";
+    }
+
+    return null;
   }
 
   async function persistSettings(origin: "smtp" | "alerts"): Promise<boolean> {
@@ -186,15 +298,81 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
     setAlertsError(null);
     setAlertsSuccess(null);
 
+    if (origin === "alerts") {
+      if (!savedSettings) {
+        setAlertsError("Notification settings have not finished loading. Please refresh and retry.");
+        return false;
+      }
+      const parsedThreshold = parseThresholdOrError();
+      if (parsedThreshold === null) return false;
+
+      setSaving(true);
+      try {
+        // Persist only Alert Rules alongside the last-saved server SMTP values so unsaved edits
+        // in the SMTP Relay card are never silently committed.
+        const updated = await api.saveNotificationSettings({
+          enabled: savedSettings.enabled,
+          smtp_host: savedSettings.smtp_host,
+          smtp_port: savedSettings.smtp_port,
+          smtp_security: savedSettings.smtp_security,
+          smtp_username: savedSettings.smtp_username,
+          smtp_password: null,
+          clear_smtp_password: false,
+          from_email: savedSettings.from_email,
+          from_name: savedSettings.from_name || "Debt & Cashflow Tracker",
+          to_email: savedSettings.to_email,
+          digest_hour_utc: savedSettings.digest_hour_utc,
+          upcoming_enabled: upcomingEnabled,
+          upcoming_days: upcomingDays,
+          low_balance_enabled: lowBalanceEnabled,
+          low_balance_days: lowBalanceDays,
+          low_balance_threshold: parsedThreshold,
+          missed_items_enabled: missedItemsEnabled,
+        });
+        setSavedSettings(updated);
+        setConfigured(updated.configured);
+        setUpcomingEnabled(updated.upcoming_enabled);
+        setUpcomingDays(updated.upcoming_days);
+        setLowBalanceEnabled(updated.low_balance_enabled);
+        setLowBalanceDays(updated.low_balance_days);
+        setLowBalanceThreshold(updated.low_balance_threshold.toFixed(2));
+        setMissedItemsEnabled(updated.missed_items_enabled);
+        setLastSentAt(updated.last_sent_at);
+        setLastError(updated.last_error);
+        setRecentLogs(updated.recent_logs);
+        setAlertsSuccess("Alert rules saved.");
+        return true;
+      } catch (err) {
+        const message =
+          err instanceof ApiError ? err.message : "Failed to save alert rules.";
+        setAlertsError(message);
+        return false;
+      } finally {
+        setSaving(false);
+      }
+    }
+
     const parsedPort = parsePortOrError();
     if (parsedPort === null) return false;
+    const fieldError = validateSmtpFields({ requireHostAndFrom: enabled });
+    if (fieldError) {
+      setSmtpError(fieldError);
+      return false;
+    }
     const secError = validateSmtpSecurityAndPassword(parsedPort, true);
     if (secError) {
       setSmtpError(secError);
       return false;
     }
-    const parsedThreshold = parseThresholdOrError();
-    if (parsedThreshold === null) return false;
+
+    let alertThreshold: number;
+    if (savedSettings) {
+      alertThreshold = savedSettings.low_balance_threshold;
+    } else {
+      const parsedThreshold = parseThresholdOrError();
+      if (parsedThreshold === null) return false;
+      alertThreshold = parsedThreshold;
+    }
 
     setSaving(true);
     try {
@@ -209,29 +387,45 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
         from_email: fromEmail.trim(),
         from_name: fromName.trim() || "Debt & Cashflow Tracker",
         to_email: toEmail.trim(),
-        upcoming_enabled: upcomingEnabled,
-        upcoming_days: upcomingDays,
-        low_balance_enabled: lowBalanceEnabled,
-        low_balance_days: lowBalanceDays,
-        low_balance_threshold: parsedThreshold,
-        missed_items_enabled: missedItemsEnabled,
         digest_hour_utc: digestHourUtc,
+        upcoming_enabled: savedSettings ? savedSettings.upcoming_enabled : upcomingEnabled,
+        upcoming_days: savedSettings ? savedSettings.upcoming_days : upcomingDays,
+        low_balance_enabled: savedSettings ? savedSettings.low_balance_enabled : lowBalanceEnabled,
+        low_balance_days: savedSettings ? savedSettings.low_balance_days : lowBalanceDays,
+        low_balance_threshold: alertThreshold,
+        missed_items_enabled: savedSettings
+          ? savedSettings.missed_items_enabled
+          : missedItemsEnabled,
       });
-      hydrateFromResponse(updated);
-      if (origin === "smtp") {
-        setSmtpSuccess("SMTP relay and email notification settings saved.");
-      } else {
-        setAlertsSuccess("Alert rules saved.");
-      }
+      setSavedSettings(updated);
+      setConfigured(updated.configured);
+      setEnabled(updated.enabled);
+      setSmtpHost(updated.smtp_host);
+      setSmtpPort(String(updated.smtp_port));
+      setSmtpSecurity(updated.smtp_security);
+      setSmtpUsername(updated.smtp_username);
+      setSavedConnection({
+        host: updated.smtp_host.trim().toLowerCase(),
+        port: String(updated.smtp_port),
+        security: updated.smtp_security,
+        username: updated.smtp_username.trim(),
+      });
+      setHasSmtpPassword(updated.has_smtp_password);
+      setSmtpPassword("");
+      setClearPassword(false);
+      setFromEmail(updated.from_email);
+      setFromName(updated.from_name || "Debt & Cashflow Tracker");
+      setToEmail(updated.to_email);
+      setDigestHourUtc(updated.digest_hour_utc);
+      setLastSentAt(updated.last_sent_at);
+      setLastError(updated.last_error);
+      setRecentLogs(updated.recent_logs);
+      setSmtpSuccess("SMTP relay and email notification settings saved.");
       return true;
     } catch (err) {
       const message =
         err instanceof ApiError ? err.message : "Failed to save email notification settings.";
-      if (origin === "smtp") {
-        setSmtpError(message);
-      } else {
-        setAlertsError(message);
-      }
+      setSmtpError(message);
       return false;
     } finally {
       setSaving(false);
@@ -271,6 +465,11 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
 
     const parsedPort = parsePortOrError();
     if (parsedPort === null) return;
+    const fieldError = validateSmtpFields({ requireHostAndFrom: true, forTestEmail: true });
+    if (fieldError) {
+      setSmtpError(fieldError);
+      return;
+    }
     const secError = validateSmtpSecurityAndPassword(parsedPort, false);
     if (secError) {
       setSmtpError(secError);
@@ -420,6 +619,7 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
                 <input
                   id="smtp-host"
                   type="text"
+                  maxLength={255}
                   placeholder="smtp.mailgun.org"
                   value={smtpHost}
                   onChange={(e) => setSmtpHost(e.target.value)}
@@ -485,6 +685,7 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
                 <input
                   id="smtp-username"
                   type="text"
+                  maxLength={255}
                   autoComplete="off"
                   placeholder="Optional for open relays"
                   value={smtpUsername}
@@ -510,6 +711,7 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
                 <input
                   id="smtp-password"
                   type="password"
+                  maxLength={512}
                   autoComplete="new-password"
                   placeholder={
                     hasSmtpPassword && !clearPassword
@@ -548,6 +750,7 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
                 <input
                   id="smtp-from-email"
                   type="email"
+                  maxLength={255}
                   placeholder="alerts@example.com"
                   value={fromEmail}
                   onChange={(e) => setFromEmail(e.target.value)}
@@ -561,6 +764,7 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
                 <input
                   id="smtp-from-name"
                   type="text"
+                  maxLength={150}
                   placeholder="Debt & Cashflow Tracker"
                   value={fromName}
                   onChange={(e) => setFromName(e.target.value)}
@@ -576,6 +780,7 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
               <input
                 id="smtp-to-email"
                 type="email"
+                maxLength={255}
                 placeholder={`Leave blank to send to ${user.email}`}
                 value={toEmail}
                 onChange={(e) => setToEmail(e.target.value)}
@@ -762,6 +967,7 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
                   id="low-balance-threshold"
                   type="number"
                   min={0}
+                  max={MAX_MONETARY_AMOUNT}
                   step="0.01"
                   disabled={!lowBalanceEnabled}
                   value={lowBalanceThreshold}

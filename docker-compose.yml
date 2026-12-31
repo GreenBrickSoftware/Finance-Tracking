@@ -1,8 +1,21 @@
 services:
+  init-data-perms:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    user: "0:0"
+    entrypoint: ["chown", "-R", "10001:10001", "/data"]
+    restart: "no"
+    volumes:
+      - ./data:/data
+
   app:
     build:
       context: .
       dockerfile: Dockerfile
+    depends_on:
+      init-data-perms:
+        condition: service_completed_successfully
     ports:
       - "${APP_PORT:-8000}:8000"
     environment:
