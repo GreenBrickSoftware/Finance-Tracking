@@ -273,7 +273,7 @@ async def ask_ai_assistant(
             question=payload.question,
             history=payload.history,
             system_instructions=system_instructions,
-            session_user=f"finance-tracking:owner:{owner_id}",
+            session_user=f"openai-user:finance-tracking:owner:{current_user.username}",
             allow_private_hosts=app_settings.ASSISTANT_ALLOW_PRIVATE_HOSTS,
         )
     except AssistantServiceError as exc:

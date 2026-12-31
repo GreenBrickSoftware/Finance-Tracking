@@ -114,6 +114,8 @@ def _build_spa_csp(index_file: Path) -> str:
         "img-src 'self' data:; "
         "font-src 'self' data:; "
         "connect-src 'self'; "
+        "manifest-src 'self'; "
+        "worker-src 'self'; "
         "object-src 'none'; "
         "base-uri 'self'; "
         "form-action 'self'; "
@@ -409,11 +411,12 @@ def create_app(static_dir: Path | str | None = None) -> FastAPI:
                     detail="Not Found",
                 )
             if candidate.is_file():
-                headers = (
-                    {"Cache-Control": "public, max-age=31536000, immutable"}
-                    if normalized.startswith("assets/")
-                    else {}
-                )
+                if normalized.startswith("assets/"):
+                    headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+                elif normalized == "sw.js":
+                    headers = {"Cache-Control": "no-cache"}
+                else:
+                    headers = {}
                 return FileResponse(candidate, headers=headers)
             if normalized == "assets" or normalized.startswith("assets/"):
                 raise HTTPException(

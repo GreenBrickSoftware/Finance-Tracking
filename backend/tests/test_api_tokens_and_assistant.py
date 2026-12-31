@@ -834,7 +834,10 @@ def test_ai_assistant_snapshot_annuity_and_mocked_chat_and_error_sanitization(
     assert captured["timeout"] == 30.0
     assert captured["headers"]["authorization"] == f"Bearer {secret_key}"
     assert captured["body"]["model"] == "openclaw:finance"
-    assert captured["body"]["user"] == f"finance-tracking:owner:{owner['id']}"
+    assert (
+        captured["body"]["user"]
+        == f"openai-user:finance-tracking:owner:{owner['username']}"
+    )
     messages = captured["body"]["messages"]
     assert messages[0]["role"] == "system"
     assert "Fixed Retirement Annuity" in messages[0]["content"]
@@ -950,7 +953,10 @@ def test_ai_assistant_snapshot_annuity_and_mocked_chat_and_error_sanitization(
             json={"question": "Summarize my workspace"},
         )
     assert other_ask_resp.status_code == 200, other_ask_resp.text
-    assert captured["body"]["user"] == f"finance-tracking:owner:{other_owner['id']}"
+    assert (
+        captured["body"]["user"]
+        == f"openai-user:finance-tracking:owner:{other_owner['username']}"
+    )
     assert captured["body"]["user"] != first_owner_session_user
 
 
