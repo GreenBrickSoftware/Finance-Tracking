@@ -37,6 +37,7 @@ from app.schemas.debt import (
     ScheduledDebtChargeResponse,
     ScheduledDebtChargeUpdate,
 )
+from app.services.audit_service import record_audit
 from app.services.debt_service import (
     ZERO,
     apply_debt_payment,
@@ -264,6 +265,16 @@ def create_debt(
         updated_at=utcnow(),
     )
     db.add(debt)
+    db.flush()
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="debt.created",
+        entity_type="debt",
+        entity_id=debt.id,
+        summary=f"Created debt '{debt.name}' (${debt.balance:.2f})",
+    )
     db.commit()
     db.refresh(debt)
     return _debt_to_response(debt, has_scheduled_payment=False, last_transaction_date=None)
@@ -322,6 +333,16 @@ def update_debt(
 
     debt.updated_at = utcnow()
     db.add(debt)
+    changed_fields = ", ".join(sorted(updates.keys())) if updates else "no fields"
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="debt.updated",
+        entity_type="debt",
+        entity_id=debt.id,
+        summary=f"Updated debt '{debt.name}' ({changed_fields})",
+    )
     db.commit()
     db.refresh(debt)
     scheduled_debt_ids = _get_debt_ids_with_active_scheduled_payments(
@@ -350,7 +371,18 @@ def delete_debt(
 ) -> MessageResponse:
     """Delete a debt account and cascade-delete its payment history."""
     debt = _get_owned_debt_or_404(db, debt_id, get_workspace_owner_id(current_user))
+    deleted_id = debt.id
+    deleted_name = debt.name
     db.delete(debt)
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="debt.deleted",
+        entity_type="debt",
+        entity_id=deleted_id,
+        summary=f"Deleted debt '{deleted_name}'",
+    )
     db.commit()
     return MessageResponse(detail="Debt account deleted")
 
@@ -413,8 +445,8 @@ def log_debt_payment(
             escrow_amount=payload.escrow_amount,
             source_asset_id=source_asset.id if source_asset is not None else None,
         )
+        db.flush()
         if source_asset is not None:
-            db.flush()
             create_ledger_entry_for_manual_debt_payment(
                 db,
                 user_id=get_workspace_owner_id(current_user),
@@ -422,6 +454,15 @@ def log_debt_payment(
                 payment=payment,
                 source_asset=source_asset,
             )
+        record_audit(
+            db,
+            workspace_owner_id=get_workspace_owner_id(current_user),
+            actor_user=current_user,
+            action="payment.created",
+            entity_type="payment",
+            entity_id=payment.id,
+            summary=f"Logged {payment.entry_type} of ${payment.amount:.2f} on '{debt.name}'",
+        )
         db.commit()
         db.refresh(payment)
     except ValueError as exc:
@@ -511,6 +552,15 @@ def edit_payment(
             old_amount=old_amount,
             note_updated="note" in updates,
         )
+        record_audit(
+            db,
+            workspace_owner_id=get_workspace_owner_id(current_user),
+            actor_user=current_user,
+            action="payment.updated",
+            entity_type="payment",
+            entity_id=payment.id,
+            summary=f"Updated {payment.entry_type} on '{debt.name}' (${payment.amount:.2f})",
+        )
         db.commit()
         db.refresh(payment)
     except ValueError as exc:
@@ -535,12 +585,25 @@ def remove_payment(
     payment = _get_owned_payment_or_404(db, payment_id, get_workspace_owner_id(current_user))
     debt = _get_owned_debt_or_404(db, payment.debt_account_id, get_workspace_owner_id(current_user))
     try:
+        deleted_payment_id = payment.id
+        deleted_entry_type = payment.entry_type
+        deleted_amount = payment.amount
+        debt_name = debt.name
         rollback_and_delete_linked_ledger_entries_for_payment(
             db,
             user_id=get_workspace_owner_id(current_user),
             payment_id=payment.id,
         )
         delete_debt_payment(db, debt, payment)
+        record_audit(
+            db,
+            workspace_owner_id=get_workspace_owner_id(current_user),
+            actor_user=current_user,
+            action="payment.deleted",
+            entity_type="payment",
+            entity_id=deleted_payment_id,
+            summary=f"Deleted {deleted_entry_type} of ${deleted_amount:.2f} on '{debt_name}'",
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -623,6 +686,16 @@ def create_scheduled_debt_charge(
         updated_at=now,
     )
     db.add(charge)
+    db.flush()
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="charge.created",
+        entity_type="debt_charge",
+        entity_id=charge.id,
+        summary=f"Created estimated charge '{charge.title}' (${charge.estimated_amount:.2f}) on '{debt.name}'",
+    )
     db.commit()
     db.refresh(charge)
     return ScheduledDebtChargeResponse.model_validate(charge)
@@ -668,6 +741,15 @@ def update_scheduled_debt_charge(
 
     charge.updated_at = utcnow()
     db.add(charge)
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="charge.updated",
+        entity_type="debt_charge",
+        entity_id=charge.id,
+        summary=f"Updated estimated charge '{charge.title}' (${charge.estimated_amount:.2f})",
+    )
     db.commit()
     db.refresh(charge)
     return ScheduledDebtChargeResponse.model_validate(charge)
@@ -681,7 +763,18 @@ def delete_scheduled_debt_charge(
 ) -> MessageResponse:
     """Delete an owned scheduled estimated debt charge."""
     charge = _get_owned_scheduled_charge_or_404(db, charge_id, get_workspace_owner_id(current_user))
+    deleted_charge_id = charge.id
+    deleted_charge_title = charge.title
     db.delete(charge)
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="charge.deleted",
+        entity_type="debt_charge",
+        entity_id=deleted_charge_id,
+        summary=f"Deleted estimated charge '{deleted_charge_title}'",
+    )
     db.commit()
     return MessageResponse(detail="Scheduled debt charge deleted")
 
@@ -744,6 +837,15 @@ def reconcile_debt(
             note=payload.note,
             reconciled_charges=reconciled_charges,
             updated_estimates_by_id=updated_estimates_map,
+        )
+        record_audit(
+            db,
+            workspace_owner_id=get_workspace_owner_id(current_user),
+            actor_user=current_user,
+            action="debt.reconciled",
+            entity_type="debt",
+            entity_id=debt.id,
+            summary=f"Reconciled debt '{debt.name}' from ${prev_bal:.2f} to ${new_bal:.2f}",
         )
         db.commit()
         db.refresh(debt)

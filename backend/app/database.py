@@ -9,7 +9,10 @@ from weakref import WeakKeyDictionary
 
 from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.engine import URL, make_url
-from sqlalchemy.exc import OperationalError as SQLAlchemyOperationalError
+from sqlalchemy.exc import (
+    IntegrityError as SQLAlchemyIntegrityError,
+    OperationalError as SQLAlchemyOperationalError,
+)
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import NullPool, StaticPool
 from sqlalchemy.schema import CreateIndex, CreateTable
@@ -636,6 +639,7 @@ def _table_needs_migration(
     if table_name == "asset_accounts":
         return (
             "'property'" not in create_sql
+            or "'annuity'" not in create_sql
             or "'primary_home'" not in create_sql
             or "'rental_property'" not in create_sql
             or "'real_estate'" not in create_sql
@@ -675,13 +679,15 @@ def _table_needs_migration(
             "low_balance_threshold",
             "missed_items_enabled",
             "digest_hour_utc",
+            "weekly_summary_enabled",
+            "weekly_summary_day",
             "last_evaluated_at",
             "last_sent_at",
             "last_error",
             "created_at",
             "updated_at",
         }
-        return not required.issubset(existing_columns)
+        return not required.issubset(existing_columns) or "weekly_summary_day" not in create_sql
     if table_name == "email_notification_logs":
         required = {
             "user_id",
@@ -693,7 +699,23 @@ def _table_needs_migration(
             "error_message",
             "sent_at",
         }
+        return not required.issubset(existing_columns) or "'weekly_summary'" not in create_sql
+    if table_name == "in_app_notifications":
+        required = {
+            "workspace_owner_id",
+            "notification_type",
+            "dedupe_key",
+            "title",
+            "body",
+            "severity",
+            "is_read",
+            "is_dismissed",
+            "read_at",
+            "created_at",
+        }
         return not required.issubset(existing_columns)
+    if table_name == "ai_assistant_settings":
+        return "system_instructions" not in existing_columns
     return False
 
 
@@ -712,6 +734,8 @@ def _migrate_sqlite_schema_if_needed(active_engine: Engine) -> None:
         "cashflow_ledger",
         "email_notification_settings",
         "email_notification_logs",
+        "in_app_notifications",
+        "ai_assistant_settings",
     )
 
     existing_columns_by_table: dict[str, set[str]] = {}
@@ -900,7 +924,93 @@ def _migrate_non_sqlite_schema_if_needed(active_engine: Engine) -> None:
                             dialect=active_engine.dialect
                         )
                     )
-                    conn.execute(text(idx_ddl))
+                    try:
+                        with conn.begin_nested():
+                            conn.execute(text(idx_ddl))
+                    except SQLAlchemyIntegrityError:
+                        logger.error(
+                            "Could not create unique index %s on %s due to existing duplicate rows; "
+                            "resolve case-variant duplicates manually to enable DB-level enforcement.",
+                            idx.name,
+                            table_name,
+                        )
+
+        if "email_notification_logs" in existing_tables:
+            log_checks = inspector.get_check_constraints("email_notification_logs")
+            log_type_ck = next(
+                (ck for ck in log_checks if ck.get("name") == "ck_email_notification_logs_type"),
+                None,
+            )
+            log_type_sql = str((log_type_ck or {}).get("sqltext") or "")
+            if "'weekly_summary'" not in log_type_sql:
+                conn.execute(
+                    text(
+                        'ALTER TABLE "email_notification_logs" '
+                        'DROP CONSTRAINT IF EXISTS "ck_email_notification_logs_type"'
+                    )
+                )
+                conn.execute(
+                    text(
+                        'ALTER TABLE "email_notification_logs" '
+                        'ADD CONSTRAINT "ck_email_notification_logs_type" '
+                        "CHECK (notification_type IN ('test', 'digest', 'upcoming', 'low_balance', 'missed', 'weekly_summary'))"
+                    )
+                )
+
+        if "email_notification_settings" in existing_tables:
+            settings_checks = inspector.get_check_constraints("email_notification_settings")
+            settings_check_names = {
+                ck.get("name") for ck in settings_checks if ck.get("name")
+            }
+            if "ck_email_notification_settings_weekly_summary_day" not in settings_check_names:
+                conn.execute(
+                    text(
+                        'ALTER TABLE "email_notification_settings" '
+                        'ADD CONSTRAINT "ck_email_notification_settings_weekly_summary_day" '
+                        "CHECK (weekly_summary_day >= 0 AND weekly_summary_day <= 6)"
+                    )
+                )
+
+
+def _ensure_sqlite_indexes(active_engine: Engine) -> None:
+    """Idempotently create any missing metadata indexes on existing SQLite tables."""
+    with active_engine.connect() as conn:
+        inspector = inspect(conn)
+        existing_tables = set(inspector.get_table_names())
+        missing_indexes: list[tuple[str, Any]] = []
+        for table_obj in Base.metadata.sorted_tables:
+            table_name = table_obj.name
+            if table_name not in existing_tables:
+                continue
+            existing_indexes = {
+                row[0]
+                for row in conn.execute(
+                    text(
+                        "SELECT name FROM sqlite_master "
+                        "WHERE type = 'index' AND tbl_name = :table_name"
+                    ),
+                    {"table_name": table_name},
+                )
+                if row[0]
+            }
+            for idx in table_obj.indexes:
+                if idx.name and idx.name not in existing_indexes:
+                    missing_indexes.append((table_name, idx))
+
+    for table_name, idx in missing_indexes:
+        idx_ddl = str(
+            CreateIndex(idx, if_not_exists=True).compile(dialect=active_engine.dialect)
+        )
+        try:
+            with active_engine.begin() as conn:
+                conn.execute(text(idx_ddl))
+        except SQLAlchemyIntegrityError:
+            logger.error(
+                "Could not create unique index %s on %s due to existing duplicate rows; "
+                "resolve case-variant duplicates manually to enable DB-level enforcement.",
+                idx.name,
+                table_name,
+            )
 
 
 def init_db(target_engine: Engine | None = None) -> None:
@@ -926,6 +1036,7 @@ def init_db(target_engine: Engine | None = None) -> None:
     Base.metadata.create_all(bind=active_engine)
     if active_engine.dialect.name == "sqlite":
         _migrate_sqlite_schema_if_needed(active_engine)
+        _ensure_sqlite_indexes(active_engine)
     else:
         _migrate_non_sqlite_schema_if_needed(active_engine)
 

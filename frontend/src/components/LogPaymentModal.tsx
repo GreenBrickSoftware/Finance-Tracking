@@ -14,6 +14,13 @@ import {
   formatPercent,
   toIsoDate,
 } from "../utils/format";
+import {
+  MAX_MONETARY_AMOUNT,
+  MAX_NOTE_LENGTH,
+  isValidIsoDate,
+  roundMoney,
+  toCents,
+} from "../utils/validation";
 
 interface LogPaymentModalProps {
   debt: DebtAccountResponse;
@@ -37,10 +44,13 @@ export function LogPaymentModal({
     const checking = assets.filter((a) => a.account_type === "checking");
     const savings = assets.filter((a) => a.account_type === "savings");
     const bank = [...checking, ...savings];
+    const bankIds = new Set(bank.map((a) => a.id));
     const other = assets.filter(
       (a) =>
-        a.account_type === "investment" ||
-        (a.account_type === "property" && defaultSourceAssetId != null && a.id === defaultSourceAssetId)
+        !bankIds.has(a.id) &&
+        (a.account_type === "investment" ||
+          a.account_type === "annuity" ||
+          (defaultSourceAssetId != null && a.id === defaultSourceAssetId))
     );
     return {
       bankAccounts: bank,
@@ -92,13 +102,31 @@ export function LogPaymentModal({
       ? parsedPrincipal + parsedInterest + parsedEscrow
       : Number.NaN;
 
-  const parsedAmount = isMortgage ? breakdownSum : Number.parseFloat(amount);
+  const breakdownSumCents =
+    Number.isFinite(parsedPrincipal) &&
+    Number.isFinite(parsedInterest) &&
+    Number.isFinite(parsedEscrow) &&
+    Math.abs(parsedPrincipal) <= MAX_MONETARY_AMOUNT &&
+    Math.abs(parsedInterest) <= MAX_MONETARY_AMOUNT &&
+    Math.abs(parsedEscrow) <= MAX_MONETARY_AMOUNT
+      ? toCents(parsedPrincipal) + toCents(parsedInterest) + toCents(parsedEscrow)
+      : Number.NaN;
+  const roundedBreakdownSum = Number.isFinite(breakdownSumCents)
+    ? breakdownSumCents / 100
+    : breakdownSum;
+
+  const parsedAmount = isMortgage ? roundedBreakdownSum : Number.parseFloat(amount);
+  const roundedAmountDisplay =
+    Number.isFinite(parsedAmount) && Math.abs(parsedAmount) <= MAX_MONETARY_AMOUNT
+      ? toCents(parsedAmount) / 100
+      : parsedAmount;
   const breakdownMismatch =
     !isMortgage &&
     hasAnyBreakdownInput &&
-    Number.isFinite(breakdownSum) &&
+    Number.isFinite(breakdownSumCents) &&
     Number.isFinite(parsedAmount) &&
-    Math.abs(breakdownSum - parsedAmount) > 0.01;
+    Math.abs(parsedAmount) <= MAX_MONETARY_AMOUNT &&
+    breakdownSumCents !== toCents(parsedAmount);
 
   const validPrincipalReduction =
     isMortgage || hasAnyBreakdownInput
@@ -182,6 +210,24 @@ export function LogPaymentModal({
     event.preventDefault();
     setErrorMsg(null);
 
+    if (!isValidIsoDate(paymentDate)) {
+      setErrorMsg("Please select a valid payment date.");
+      return;
+    }
+
+    const cleanedNote = note.trim();
+    if (cleanedNote.length > MAX_NOTE_LENGTH) {
+      setErrorMsg(`Note must be ${MAX_NOTE_LENGTH} characters or fewer.`);
+      return;
+    }
+
+    let finalAmount: number;
+    let breakdownFields: {
+      principal_amount?: number;
+      interest_amount?: number;
+      escrow_amount?: number;
+    } = {};
+
     if (isMortgage) {
       if (
         !hasAnyBreakdownInput ||
@@ -190,36 +236,81 @@ export function LogPaymentModal({
         !Number.isFinite(parsedEscrow) ||
         parsedPrincipal < 0 ||
         parsedInterest < 0 ||
-        parsedEscrow < 0
+        parsedEscrow < 0 ||
+        parsedPrincipal > MAX_MONETARY_AMOUNT ||
+        parsedInterest > MAX_MONETARY_AMOUNT ||
+        parsedEscrow > MAX_MONETARY_AMOUNT
       ) {
-        setErrorMsg("Enter valid non-negative Principal, Interest, and Escrow amounts.");
+        setErrorMsg(
+          "Enter valid Principal, Interest, and Escrow amounts between $0.00 and $999,999,999.99."
+        );
         return;
       }
-      if (!Number.isFinite(breakdownSum) || breakdownSum <= 0) {
-        setErrorMsg("Total mortgage payment (Principal + Interest + Escrow) must be greater than $0.00.");
+      const pRounded = roundMoney(parsedPrincipal);
+      const iRounded = roundMoney(parsedInterest);
+      const eRounded = roundMoney(parsedEscrow);
+      const totalCents = toCents(pRounded) + toCents(iRounded) + toCents(eRounded);
+      const totalRounded = totalCents / 100;
+      if (totalRounded <= 0) {
+        setErrorMsg(
+          "Total mortgage payment (Principal + Interest + Escrow) must be at least $0.01."
+        );
         return;
       }
+      if (totalRounded > MAX_MONETARY_AMOUNT) {
+        setErrorMsg("Total mortgage payment cannot exceed $999,999,999.99.");
+        return;
+      }
+      finalAmount = totalRounded;
+      breakdownFields = {
+        principal_amount: pRounded,
+        interest_amount: iRounded,
+        escrow_amount: eRounded,
+      };
     } else {
-      if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-        setErrorMsg("Payment amount must be greater than $0.00.");
+      if (
+        !Number.isFinite(parsedAmount) ||
+        parsedAmount <= 0 ||
+        parsedAmount > MAX_MONETARY_AMOUNT
+      ) {
+        setErrorMsg("Payment amount must be between $0.01 and $999,999,999.99.");
         return;
       }
+      const roundedAmount = roundMoney(parsedAmount);
+      if (roundedAmount < 0.01 || roundedAmount > MAX_MONETARY_AMOUNT) {
+        setErrorMsg("Payment amount must be between $0.01 and $999,999,999.99.");
+        return;
+      }
+      finalAmount = roundedAmount;
+
       if (hasAnyBreakdownInput) {
         if (
           !Number.isFinite(parsedPrincipal) ||
           !Number.isFinite(parsedInterest) ||
           parsedPrincipal < 0 ||
-          parsedInterest < 0
+          parsedInterest < 0 ||
+          parsedPrincipal > MAX_MONETARY_AMOUNT ||
+          parsedInterest > MAX_MONETARY_AMOUNT
         ) {
-          setErrorMsg("Principal and Interest must be valid non-negative numbers.");
-          return;
-        }
-        if (Math.abs(breakdownSum - parsedAmount) > 0.01) {
           setErrorMsg(
-            `Principal + Interest (${formatCurrency(breakdownSum)}) must equal Total Payment (${formatCurrency(parsedAmount)}).`
+            "Principal and Interest must be valid amounts between $0.00 and $999,999,999.99."
           );
           return;
         }
+        const pRounded = roundMoney(parsedPrincipal);
+        const iRounded = roundMoney(parsedInterest);
+        const sumCents = toCents(pRounded) + toCents(iRounded);
+        const amountCents = toCents(roundedAmount);
+        if (sumCents !== amountCents) {
+          setErrorMsg(
+            `Principal + Interest (${formatCurrency(sumCents / 100)}) must equal Total Payment (${formatCurrency(roundedAmount)}).`
+          );
+          return;
+        }
+        breakdownFields = {
+          principal_amount: pRounded,
+          interest_amount: iRounded,
+        };
       }
     }
 
@@ -227,21 +318,10 @@ export function LogPaymentModal({
     try {
       const payment = await api.createDebtPayment(debt.id, {
         entry_type: "payment",
-        amount: Number(parsedAmount.toFixed(2)),
-        ...(isMortgage
-          ? {
-              principal_amount: Number(parsedPrincipal.toFixed(2)),
-              interest_amount: Number(parsedInterest.toFixed(2)),
-              escrow_amount: Number(parsedEscrow.toFixed(2)),
-            }
-          : hasAnyBreakdownInput
-            ? {
-                principal_amount: Number(parsedPrincipal.toFixed(2)),
-                interest_amount: Number(parsedInterest.toFixed(2)),
-              }
-            : {}),
+        amount: finalAmount,
+        ...breakdownFields,
         payment_date: paymentDate,
-        note: note.trim() ? note.trim() : null,
+        note: cleanedNote ? cleanedNote : null,
         source_asset_id: selectedSourceAsset ? selectedSourceAsset.id : null,
       });
       onSuccess(payment);
@@ -360,6 +440,7 @@ export function LogPaymentModal({
                     type="number"
                     step="0.01"
                     min="0"
+                    max={MAX_MONETARY_AMOUNT}
                     placeholder="0.00"
                     value={principalAmount}
                     onChange={(e) => setPrincipalAmount(e.target.value)}
@@ -378,6 +459,7 @@ export function LogPaymentModal({
                     type="number"
                     step="0.01"
                     min="0"
+                    max={MAX_MONETARY_AMOUNT}
                     placeholder="0.00"
                     value={interestAmount}
                     onChange={(e) => setInterestAmount(e.target.value)}
@@ -396,6 +478,7 @@ export function LogPaymentModal({
                     type="number"
                     step="0.01"
                     min="0"
+                    max={MAX_MONETARY_AMOUNT}
                     placeholder="0.00"
                     value={escrowAmount}
                     onChange={(e) => setEscrowAmount(e.target.value)}
@@ -409,7 +492,7 @@ export function LogPaymentModal({
                   Total Payment (P + I + E)
                 </span>
                 <span className="font-bold tabular-nums text-slate-900 dark:text-white">
-                  {formatCurrency(Number.isFinite(breakdownSum) ? breakdownSum : 0)}
+                  {formatCurrency(Number.isFinite(roundedBreakdownSum) ? roundedBreakdownSum : 0)}
                 </span>
               </div>
 
@@ -453,6 +536,7 @@ export function LogPaymentModal({
                   type="number"
                   step="0.01"
                   min="0.01"
+                  max={MAX_MONETARY_AMOUNT}
                   required
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
@@ -519,6 +603,7 @@ export function LogPaymentModal({
                           type="number"
                           step="0.01"
                           min="0"
+                          max={MAX_MONETARY_AMOUNT}
                           placeholder="0.00"
                           value={principalAmount}
                           onChange={(e) => setPrincipalAmount(e.target.value)}
@@ -537,6 +622,7 @@ export function LogPaymentModal({
                           type="number"
                           step="0.01"
                           min="0"
+                          max={MAX_MONETARY_AMOUNT}
                           placeholder="0.00"
                           value={interestAmount}
                           onChange={(e) => setInterestAmount(e.target.value)}
@@ -548,30 +634,36 @@ export function LogPaymentModal({
                     {breakdownMismatch && (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
                         <span>
-                          P + I ({formatCurrency(breakdownSum)}) ≠ Total (
-                          {formatCurrency(parsedAmount)}).
+                          P + I ({formatCurrency(roundedBreakdownSum)}) ≠ Total (
+                          {formatCurrency(roundedAmountDisplay)}).
                         </span>
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => setAmount(breakdownSum.toFixed(2))}
+                            onClick={() => setAmount(roundedBreakdownSum.toFixed(2))}
                             className="font-semibold underline"
                           >
                             Sync Total
                           </button>
-                          {Number.isFinite(parsedInterest) && parsedAmount >= parsedInterest && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPrincipalAmount(
-                                  Math.max(0, parsedAmount - parsedInterest).toFixed(2)
-                                )
-                              }
-                              className="font-semibold underline"
-                            >
-                              Adjust Principal
-                            </button>
-                          )}
+                          {Number.isFinite(parsedInterest) &&
+                            toCents(parsedAmount) >= toCents(parsedInterest) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPrincipalAmount(
+                                    (
+                                      Math.max(
+                                        0,
+                                        toCents(parsedAmount) - toCents(parsedInterest)
+                                      ) / 100
+                                    ).toFixed(2)
+                                  )
+                                }
+                                className="font-semibold underline"
+                              >
+                                Adjust Principal
+                              </button>
+                            )}
                         </div>
                       </div>
                     )}

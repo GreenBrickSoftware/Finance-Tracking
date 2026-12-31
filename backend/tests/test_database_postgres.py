@@ -223,7 +223,7 @@ def test_all_orm_tables_and_indexes_compile_cleanly_under_postgresql_dialect() -
     pg_dialect = postgresql.dialect()
     sqlite_dialect = sqlite.dialect()
 
-    assert len(Base.metadata.sorted_tables) == 10
+    assert len(Base.metadata.sorted_tables) == 15
 
     for table in Base.metadata.sorted_tables:
         pg_ddl = str(CreateTable(table).compile(dialect=pg_dialect))
@@ -357,6 +357,23 @@ def test_migrate_non_sqlite_schema_noop_when_up_to_date() -> None:
         def get_indexes(self, table_name: str) -> list[dict[str, Any]]:
             return [{"name": idx.name} for idx in Base.metadata.tables[table_name].indexes]
 
+        def get_check_constraints(self, table_name: str) -> list[dict[str, Any]]:
+            if table_name == "email_notification_logs":
+                return [
+                    {
+                        "name": "ck_email_notification_logs_type",
+                        "sqltext": "notification_type IN ('test', 'digest', 'upcoming', 'low_balance', 'missed', 'weekly_summary')",
+                    }
+                ]
+            if table_name == "email_notification_settings":
+                return [
+                    {
+                        "name": "ck_email_notification_settings_weekly_summary_day",
+                        "sqltext": "weekly_summary_day >= 0 AND weekly_summary_day <= 6",
+                    }
+                ]
+            return []
+
     pg_engine = create_db_engine(database_url="postgresql://finance:pw@postgres:5432/ft")
     try:
 
@@ -371,6 +388,68 @@ def test_migrate_non_sqlite_schema_noop_when_up_to_date() -> None:
             _migrate_non_sqlite_schema_if_needed(pg_engine)
 
         assert executed_sql == []
+    finally:
+        pg_engine.dispose()
+
+
+def test_migrate_non_sqlite_schema_updates_weekly_summary_check_constraints() -> None:
+    executed_sql: list[str] = []
+
+    class _FakeConn:
+        def execute(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
+            executed_sql.append(str(statement))
+            return MagicMock()
+
+    class _LegacyWeeklyInspector:
+        def get_table_names(self) -> list[str]:
+            return ["email_notification_settings", "email_notification_logs"]
+
+        def get_columns(self, table_name: str) -> list[dict[str, Any]]:
+            return [{"name": col.name} for col in Base.metadata.tables[table_name].columns]
+
+        def get_indexes(self, table_name: str) -> list[dict[str, Any]]:
+            return [{"name": idx.name} for idx in Base.metadata.tables[table_name].indexes]
+
+        def get_check_constraints(self, table_name: str) -> list[dict[str, Any]]:
+            if table_name == "email_notification_logs":
+                return [
+                    {
+                        "name": "ck_email_notification_logs_type",
+                        "sqltext": "notification_type IN ('test', 'digest', 'upcoming', 'low_balance', 'missed')",
+                    }
+                ]
+            return []
+
+    pg_engine = create_db_engine(database_url="postgresql://finance:pw@postgres:5432/ft")
+    try:
+
+        @contextmanager
+        def _fake_begin() -> Any:
+            yield _FakeConn()
+
+        with (
+            patch.object(pg_engine, "begin", _fake_begin),
+            patch.object(database_module, "inspect", return_value=_LegacyWeeklyInspector()),
+        ):
+            _migrate_non_sqlite_schema_if_needed(pg_engine)
+
+        assert any(
+            'ALTER TABLE "email_notification_logs" DROP CONSTRAINT IF EXISTS "ck_email_notification_logs_type"'
+            in stmt
+            for stmt in executed_sql
+        )
+        assert any(
+            'ALTER TABLE "email_notification_logs" ADD CONSTRAINT "ck_email_notification_logs_type" '
+            "CHECK (notification_type IN ('test', 'digest', 'upcoming', 'low_balance', 'missed', 'weekly_summary'))"
+            in stmt
+            for stmt in executed_sql
+        )
+        assert any(
+            'ALTER TABLE "email_notification_settings" ADD CONSTRAINT "ck_email_notification_settings_weekly_summary_day" '
+            "CHECK (weekly_summary_day >= 0 AND weekly_summary_day <= 6)"
+            in stmt
+            for stmt in executed_sql
+        )
     finally:
         pg_engine.dispose()
 

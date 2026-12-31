@@ -40,6 +40,12 @@ import {
   formatDate,
   toIsoDate,
 } from "../utils/format";
+import {
+  MAX_MONETARY_AMOUNT,
+  MAX_TITLE_LENGTH,
+  isValidIsoDate,
+  roundMoney,
+} from "../utils/validation";
 
 interface CashflowSchedulerProps {
   assets: AssetAccountResponse[];
@@ -123,6 +129,7 @@ export function CashflowScheduler({
   const [editingLedgerEntry, setEditingLedgerEntry] = useState<CashflowLedgerResponse | null>(null);
   const [reverseTarget, setReverseTarget] = useState<CashflowLedgerResponse | null>(null);
   const [reverseDate, setReverseDate] = useState<string>(toIsoDate());
+  const [reverseError, setReverseError] = useState<string | null>(null);
   const [reversing, setReversing] = useState(false);
   const [deleteLedgerTarget, setDeleteLedgerTarget] = useState<CashflowLedgerResponse | null>(null);
   const [deletingLedger, setDeletingLedger] = useState(false);
@@ -227,20 +234,44 @@ export function CashflowScheduler({
     event.preventDefault();
     setErrorMsg(null);
 
+    const cleanedTitle = form.title.trim();
     const amount = Number.parseFloat(form.amount);
     const assetId = Number.parseInt(form.asset_account_id, 10);
 
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setErrorMsg("Amount must be greater than $0.00.");
+    if (!cleanedTitle) {
+      setErrorMsg("Title is required.");
+      return;
+    }
+    if (cleanedTitle.length > MAX_TITLE_LENGTH) {
+      setErrorMsg(`Title must be ${MAX_TITLE_LENGTH} characters or fewer.`);
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_MONETARY_AMOUNT) {
+      setErrorMsg("Amount must be between $0.01 and $999,999,999.99.");
+      return;
+    }
+    const roundedAmount = roundMoney(amount);
+    if (roundedAmount < 0.01 || roundedAmount > MAX_MONETARY_AMOUNT) {
+      setErrorMsg("Amount must be between $0.01 and $999,999,999.99.");
       return;
     }
     if (!Number.isInteger(assetId)) {
       setErrorMsg("Please select an account first.");
       return;
     }
-    if (form.end_date && form.end_date < form.next_date) {
-      setErrorMsg("End date cannot be earlier than the next scheduled date.");
+    if (!isValidIsoDate(form.next_date)) {
+      setErrorMsg("Please select a valid next scheduled date.");
       return;
+    }
+    if (form.end_date) {
+      if (!isValidIsoDate(form.end_date)) {
+        setErrorMsg("Please select a valid end date.");
+        return;
+      }
+      if (form.end_date < form.next_date) {
+        setErrorMsg("End date cannot be earlier than the next scheduled date.");
+        return;
+      }
     }
 
     let payload: ScheduledCashflowCreate;
@@ -260,9 +291,9 @@ export function CashflowScheduler({
         asset_account_id: assetId,
         to_asset_account_id,
         linked_debt_id,
-        title: form.title.trim(),
+        title: cleanedTitle,
         flow_type: "transfer",
-        amount: Number(amount.toFixed(2)),
+        amount: roundedAmount,
         frequency: form.frequency,
         next_date: form.next_date,
         end_date: form.end_date ? form.end_date : null,
@@ -277,9 +308,9 @@ export function CashflowScheduler({
         asset_account_id: assetId,
         to_asset_account_id: null,
         linked_debt_id: legacyDebtId,
-        title: form.title.trim(),
+        title: cleanedTitle,
         flow_type: form.flow_type,
-        amount: Number(amount.toFixed(2)),
+        amount: roundedAmount,
         frequency: form.frequency,
         next_date: form.next_date,
         end_date: form.end_date ? form.end_date : null,
@@ -307,6 +338,11 @@ export function CashflowScheduler({
 
   async function handleConfirmReverse() {
     if (!reverseTarget) return;
+    setReverseError(null);
+    if (!isValidIsoDate(reverseDate)) {
+      setReverseError("Please select a valid reversal date (YYYY-MM-DD).");
+      return;
+    }
     setReversing(true);
     setErrorMsg(null);
     try {
@@ -315,9 +351,12 @@ export function CashflowScheduler({
       });
       const title = result.original_entry.title;
       setReverseTarget(null);
+      setReverseError(null);
       await onChanged(`Reversed "${title}" and restored affected balances.`);
     } catch (err) {
-      setErrorMsg(err instanceof ApiError ? err.message : "Failed to reverse ledger transaction.");
+      setReverseError(
+        err instanceof ApiError ? err.message : "Failed to reverse ledger transaction."
+      );
     } finally {
       setReversing(false);
     }
@@ -871,6 +910,7 @@ export function CashflowScheduler({
                               disabled={isEditOrReverseDisabled}
                               onClick={() => {
                                 setErrorMsg(null);
+                                setReverseError(null);
                                 setReverseTarget(entry);
                                 setReverseDate(toIsoDate());
                               }}
@@ -1124,6 +1164,7 @@ export function CashflowScheduler({
                     type="number"
                     step="0.01"
                     min="0.01"
+                    max={MAX_MONETARY_AMOUNT}
                     required
                     value={form.amount}
                     onChange={(e) => setForm({ ...form, amount: e.target.value })}
@@ -1262,13 +1303,22 @@ export function CashflowScheduler({
               </div>
               <button
                 type="button"
-                onClick={() => setReverseTarget(null)}
+                onClick={() => {
+                  setReverseTarget(null);
+                  setReverseError(null);
+                }}
                 aria-label="Close modal"
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {reverseError && (
+              <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+                {reverseError}
+              </div>
+            )}
 
             <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm dark:border-slate-800 dark:bg-slate-950/60">
               <p className="font-semibold text-slate-900 dark:text-white">{reverseTarget.title}</p>
@@ -1285,40 +1335,53 @@ export function CashflowScheduler({
               balances.
             </p>
 
-            <div className="mb-5">
-              <label
-                htmlFor="reverse-posted-date"
-                className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
-              >
-                Reversal Date
-              </label>
-              <input
-                id="reverse-posted-date"
-                type="date"
-                value={reverseDate}
-                onChange={(e) => setReverseDate(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-              />
-            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleConfirmReverse();
+              }}
+            >
+              <div className="mb-5">
+                <label
+                  htmlFor="reverse-posted-date"
+                  className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                >
+                  Reversal Date
+                </label>
+                <input
+                  id="reverse-posted-date"
+                  type="date"
+                  required
+                  value={reverseDate}
+                  onChange={(e) => {
+                    setReverseDate(e.target.value);
+                    setReverseError(null);
+                  }}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
 
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setReverseTarget(null)}
-                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={reversing}
-                onClick={() => void handleConfirmReverse()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-500 disabled:opacity-60 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                {reversing ? "Reversing..." : "Confirm Reversal"}
-              </button>
-            </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReverseTarget(null);
+                    setReverseError(null);
+                  }}
+                  className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={reversing}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-500 disabled:opacity-60 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  {reversing ? "Reversing..." : "Confirm Reversal"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

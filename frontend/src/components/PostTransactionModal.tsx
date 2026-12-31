@@ -28,6 +28,13 @@ import {
   formatShortDate,
   toIsoDate,
 } from "../utils/format";
+import {
+  MAX_MONETARY_AMOUNT,
+  MAX_TITLE_LENGTH,
+  isValidIsoDate,
+  roundMoney,
+  toCents,
+} from "../utils/validation";
 
 export interface PostTransactionCandidate {
   id: number;
@@ -162,11 +169,28 @@ export function PostTransactionModal({
     Number.isFinite(parsedEscrow)
       ? parsedPrincipal + parsedInterest + parsedEscrow
       : Number.NaN;
+  const breakdownSumCents =
+    Number.isFinite(parsedPrincipal) &&
+    Number.isFinite(parsedInterest) &&
+    Number.isFinite(parsedEscrow) &&
+    Math.abs(parsedPrincipal) <= MAX_MONETARY_AMOUNT &&
+    Math.abs(parsedInterest) <= MAX_MONETARY_AMOUNT &&
+    Math.abs(parsedEscrow) <= MAX_MONETARY_AMOUNT
+      ? toCents(parsedPrincipal) + toCents(parsedInterest) + toCents(parsedEscrow)
+      : Number.NaN;
+  const roundedBreakdownSum = Number.isFinite(breakdownSumCents)
+    ? breakdownSumCents / 100
+    : breakdownSum;
+  const roundedAmountDisplay =
+    Number.isFinite(parsedAmount) && Math.abs(parsedAmount) <= MAX_MONETARY_AMOUNT
+      ? toCents(parsedAmount) / 100
+      : parsedAmount;
   const breakdownMismatch =
     hasBreakdownInput &&
-    Number.isFinite(breakdownSum) &&
+    Number.isFinite(breakdownSumCents) &&
     Number.isFinite(parsedAmount) &&
-    Math.abs(breakdownSum - parsedAmount) > 0.01;
+    Math.abs(parsedAmount) <= MAX_MONETARY_AMOUNT &&
+    breakdownSumCents !== toCents(parsedAmount);
 
   function updateBreakdownField(
     field: "principal" | "interest" | "escrow",
@@ -183,8 +207,18 @@ export function PostTransactionModal({
       const p = parseBreakdownField(nextP);
       const i = parseBreakdownField(nextI);
       const e = parseBreakdownField(nextE);
-      if (Number.isFinite(p) && Number.isFinite(i) && Number.isFinite(e) && p >= 0 && i >= 0 && e >= 0) {
-        setAmount((p + i + e).toFixed(2));
+      if (
+        Number.isFinite(p) &&
+        Number.isFinite(i) &&
+        Number.isFinite(e) &&
+        p >= 0 &&
+        i >= 0 &&
+        e >= 0 &&
+        p <= MAX_MONETARY_AMOUNT &&
+        i <= MAX_MONETARY_AMOUNT &&
+        e <= MAX_MONETARY_AMOUNT
+      ) {
+        setAmount(((toCents(p) + toCents(i) + toCents(e)) / 100).toFixed(2));
       }
     }
   }
@@ -245,8 +279,21 @@ export function PostTransactionModal({
       setErrorMsg("Title cannot be blank.");
       return;
     }
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setErrorMsg("Amount must be greater than $0.00.");
+    if (cleanedTitle.length > MAX_TITLE_LENGTH) {
+      setErrorMsg(`Title must be ${MAX_TITLE_LENGTH} characters or fewer.`);
+      return;
+    }
+    if (!isValidIsoDate(postedDate)) {
+      setErrorMsg("Please select a valid posted date.");
+      return;
+    }
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > MAX_MONETARY_AMOUNT) {
+      setErrorMsg("Amount must be between $0.01 and $999,999,999.99.");
+      return;
+    }
+    const roundedAmount = roundMoney(parsedAmount);
+    if (roundedAmount < 0.01 || roundedAmount > MAX_MONETARY_AMOUNT) {
+      setErrorMsg("Amount must be between $0.01 and $999,999,999.99.");
       return;
     }
     if (!Number.isInteger(sourceAssetIdNum)) {
@@ -266,28 +313,39 @@ export function PostTransactionModal({
         !Number.isFinite(parsedEscrow) ||
         parsedPrincipal < 0 ||
         parsedInterest < 0 ||
-        parsedEscrow < 0
+        parsedEscrow < 0 ||
+        parsedPrincipal > MAX_MONETARY_AMOUNT ||
+        parsedInterest > MAX_MONETARY_AMOUNT ||
+        parsedEscrow > MAX_MONETARY_AMOUNT
       ) {
-        setErrorMsg("Principal, Interest, and Escrow must be valid non-negative numbers.");
+        setErrorMsg(
+          "Principal, Interest, and Escrow must be valid amounts between $0.00 and $999,999,999.99."
+        );
         return;
       }
-      if (Math.abs(breakdownSum - parsedAmount) > 0.01) {
+      const roundedPrincipal = roundMoney(parsedPrincipal);
+      const roundedInterest = roundMoney(parsedInterest);
+      const roundedEscrow = isMortgagePayment ? roundMoney(parsedEscrow) : 0;
+      const sumCents =
+        toCents(roundedPrincipal) + toCents(roundedInterest) + toCents(roundedEscrow);
+      const roundedBreakdownSum = sumCents / 100;
+      if (sumCents !== toCents(roundedAmount)) {
         setErrorMsg(
           isMortgagePayment
-            ? `Principal + Interest + Escrow (${formatCurrency(breakdownSum)}) must equal Total Payment (${formatCurrency(parsedAmount)}).`
-            : `Principal + Interest (${formatCurrency(breakdownSum)}) must equal Total Payment (${formatCurrency(parsedAmount)}).`
+            ? `Principal + Interest + Escrow (${formatCurrency(roundedBreakdownSum)}) must equal Total Payment (${formatCurrency(roundedAmount)}).`
+            : `Principal + Interest (${formatCurrency(roundedBreakdownSum)}) must equal Total Payment (${formatCurrency(roundedAmount)}).`
         );
         return;
       }
       breakdownFields = isMortgagePayment
         ? {
-            principal_amount: Number(parsedPrincipal.toFixed(2)),
-            interest_amount: Number(parsedInterest.toFixed(2)),
-            escrow_amount: Number(parsedEscrow.toFixed(2)),
+            principal_amount: roundedPrincipal,
+            interest_amount: roundedInterest,
+            escrow_amount: roundedEscrow,
           }
         : {
-            principal_amount: Number(parsedPrincipal.toFixed(2)),
-            interest_amount: Number(parsedInterest.toFixed(2)),
+            principal_amount: roundedPrincipal,
+            interest_amount: roundedInterest,
           };
     }
 
@@ -305,7 +363,7 @@ export function PostTransactionModal({
       }
       payload = {
         title: cleanedTitle,
-        amount: Number(parsedAmount.toFixed(2)),
+        amount: roundedAmount,
         ...breakdownFields,
         posted_date: postedDate,
         asset_account_id: sourceAssetIdNum,
@@ -317,7 +375,7 @@ export function PostTransactionModal({
         !isDeposit && debitLinkedDebtId ? Number.parseInt(debitLinkedDebtId, 10) : null;
       payload = {
         title: cleanedTitle,
-        amount: Number(parsedAmount.toFixed(2)),
+        amount: roundedAmount,
         ...breakdownFields,
         posted_date: postedDate,
         asset_account_id: sourceAssetIdNum,
@@ -505,6 +563,7 @@ export function PostTransactionModal({
                 type="number"
                 step="0.01"
                 min="0.01"
+                max={MAX_MONETARY_AMOUNT}
                 required
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
@@ -712,6 +771,7 @@ export function PostTransactionModal({
                         type="number"
                         step="0.01"
                         min="0"
+                        max={MAX_MONETARY_AMOUNT}
                         placeholder="0.00"
                         value={principalAmount}
                         onChange={(e) => updateBreakdownField("principal", e.target.value)}
@@ -730,6 +790,7 @@ export function PostTransactionModal({
                         type="number"
                         step="0.01"
                         min="0"
+                        max={MAX_MONETARY_AMOUNT}
                         placeholder="0.00"
                         value={interestAmount}
                         onChange={(e) => updateBreakdownField("interest", e.target.value)}
@@ -749,6 +810,7 @@ export function PostTransactionModal({
                           type="number"
                           step="0.01"
                           min="0"
+                          max={MAX_MONETARY_AMOUNT}
                           placeholder="0.00"
                           value={escrowAmount}
                           onChange={(e) => updateBreakdownField("escrow", e.target.value)}
@@ -762,25 +824,30 @@ export function PostTransactionModal({
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
                       <span>
                         {isMortgagePayment ? "P + I + E" : "P + I"} sum (
-                        {formatCurrency(breakdownSum)}) differs from Total Payment (
-                        {formatCurrency(parsedAmount)}).
+                        {formatCurrency(roundedBreakdownSum)}) differs from Total Payment (
+                        {formatCurrency(roundedAmountDisplay)}).
                       </span>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setAmount(breakdownSum.toFixed(2))}
+                          onClick={() => setAmount(roundedBreakdownSum.toFixed(2))}
                           className="shrink-0 font-semibold underline"
                         >
                           Sync Total
                         </button>
                         {!isMortgagePayment &&
                           Number.isFinite(parsedInterest) &&
-                          parsedAmount >= parsedInterest && (
+                          toCents(parsedAmount) >= toCents(parsedInterest) && (
                             <button
                               type="button"
                               onClick={() =>
                                 setPrincipalAmount(
-                                  Math.max(0, parsedAmount - parsedInterest).toFixed(2)
+                                  (
+                                    Math.max(
+                                      0,
+                                      toCents(parsedAmount) - toCents(parsedInterest)
+                                    ) / 100
+                                  ).toFixed(2)
                                 )
                               }
                               className="shrink-0 font-semibold underline"

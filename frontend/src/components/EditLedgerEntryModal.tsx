@@ -24,6 +24,13 @@ import {
   formatAccountLabel,
   formatCurrency,
 } from "../utils/format";
+import {
+  MAX_MONETARY_AMOUNT,
+  MAX_TITLE_LENGTH,
+  isValidIsoDate,
+  roundMoney,
+  toCents,
+} from "../utils/validation";
 
 interface EditLedgerEntryModalProps {
   entry: CashflowLedgerResponse;
@@ -138,12 +145,6 @@ export function EditLedgerEntryModal({
   const parsedPrincipal = parseBreakdownField(principalAmount);
   const parsedInterest = parseBreakdownField(interestAmount);
   const parsedEscrow = isMortgagePayment ? parseBreakdownField(escrowAmount) : 0;
-  const breakdownSum =
-    Number.isFinite(parsedPrincipal) &&
-    Number.isFinite(parsedInterest) &&
-    Number.isFinite(parsedEscrow)
-      ? parsedPrincipal + parsedInterest + parsedEscrow
-      : Number.NaN;
 
   function updateBreakdownField(
     field: "principal" | "interest" | "escrow",
@@ -223,8 +224,21 @@ export function EditLedgerEntryModal({
       setErrorMsg("Title cannot be blank.");
       return;
     }
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setErrorMsg("Amount must be greater than $0.00.");
+    if (cleanedTitle.length > MAX_TITLE_LENGTH) {
+      setErrorMsg(`Title must be ${MAX_TITLE_LENGTH} characters or fewer.`);
+      return;
+    }
+    if (!isValidIsoDate(postedDate)) {
+      setErrorMsg("Please select a valid posted date.");
+      return;
+    }
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > MAX_MONETARY_AMOUNT) {
+      setErrorMsg("Amount must be between $0.01 and $999,999,999.99.");
+      return;
+    }
+    const roundedAmount = roundMoney(parsedAmount);
+    if (roundedAmount < 0.01 || roundedAmount > MAX_MONETARY_AMOUNT) {
+      setErrorMsg("Amount must be between $0.01 and $999,999,999.99.");
       return;
     }
     if (!Number.isInteger(sourceAssetIdNum)) {
@@ -244,28 +258,40 @@ export function EditLedgerEntryModal({
         !Number.isFinite(parsedEscrow) ||
         parsedPrincipal < 0 ||
         parsedInterest < 0 ||
-        parsedEscrow < 0
+        parsedEscrow < 0 ||
+        parsedPrincipal > MAX_MONETARY_AMOUNT ||
+        parsedInterest > MAX_MONETARY_AMOUNT ||
+        parsedEscrow > MAX_MONETARY_AMOUNT
       ) {
-        setErrorMsg("Principal, Interest, and Escrow must be valid non-negative numbers.");
+        setErrorMsg(
+          "Principal, Interest, and Escrow must be valid amounts between $0.00 and $999,999,999.99."
+        );
         return;
       }
-      if (Math.abs(breakdownSum - parsedAmount) > 0.01) {
+      const roundedPrincipal = roundMoney(parsedPrincipal);
+      const roundedInterest = roundMoney(parsedInterest);
+      const roundedEscrow = isMortgagePayment ? roundMoney(parsedEscrow) : 0;
+      const sumCents =
+        toCents(roundedPrincipal) + toCents(roundedInterest) + toCents(roundedEscrow);
+      const roundedBreakdownSum = sumCents / 100;
+      if (sumCents !== toCents(roundedAmount)) {
         setErrorMsg(
           isMortgagePayment
-            ? `Principal + Interest + Escrow (${formatCurrency(breakdownSum)}) must equal Total Payment (${formatCurrency(parsedAmount)}).`
-            : `Principal + Interest (${formatCurrency(breakdownSum)}) must equal Total Payment (${formatCurrency(parsedAmount)}).`
+            ? `Principal + Interest + Escrow (${formatCurrency(roundedBreakdownSum)}) must equal Total Payment (${formatCurrency(roundedAmount)}).`
+            : `Principal + Interest (${formatCurrency(roundedBreakdownSum)}) must equal Total Payment (${formatCurrency(roundedAmount)}).`
         );
         return;
       }
       breakdownFields = isMortgagePayment
         ? {
-            principal_amount: Number(parsedPrincipal.toFixed(2)),
-            interest_amount: Number(parsedInterest.toFixed(2)),
-            escrow_amount: Number(parsedEscrow.toFixed(2)),
+            principal_amount: roundedPrincipal,
+            interest_amount: roundedInterest,
+            escrow_amount: roundedEscrow,
           }
         : {
-            principal_amount: Number(parsedPrincipal.toFixed(2)),
-            interest_amount: Number(parsedInterest.toFixed(2)),
+            principal_amount: roundedPrincipal,
+            interest_amount: roundedInterest,
+            ...(hadInitialBreakdown ? { escrow_amount: null } : {}),
           };
     } else if (hadInitialBreakdown && isDebtPayment) {
       breakdownFields = {
@@ -289,7 +315,7 @@ export function EditLedgerEntryModal({
       }
       payload = {
         title: cleanedTitle,
-        amount: Number(parsedAmount.toFixed(2)),
+        amount: roundedAmount,
         ...breakdownFields,
         posted_date: postedDate,
         asset_account_id: sourceAssetIdNum,
@@ -302,7 +328,7 @@ export function EditLedgerEntryModal({
       payload = {
         title: cleanedTitle,
         flow_type: nonTransferFlowType,
-        amount: Number(parsedAmount.toFixed(2)),
+        amount: roundedAmount,
         ...breakdownFields,
         posted_date: postedDate,
         asset_account_id: sourceAssetIdNum,
@@ -467,6 +493,7 @@ export function EditLedgerEntryModal({
                 type="number"
                 step="0.01"
                 min="0.01"
+                max={MAX_MONETARY_AMOUNT}
                 required
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
@@ -652,6 +679,7 @@ export function EditLedgerEntryModal({
                         type="number"
                         step="0.01"
                         min="0"
+                        max={MAX_MONETARY_AMOUNT}
                         placeholder="0.00"
                         value={principalAmount}
                         onChange={(e) => updateBreakdownField("principal", e.target.value)}
@@ -670,6 +698,7 @@ export function EditLedgerEntryModal({
                         type="number"
                         step="0.01"
                         min="0"
+                        max={MAX_MONETARY_AMOUNT}
                         placeholder="0.00"
                         value={interestAmount}
                         onChange={(e) => updateBreakdownField("interest", e.target.value)}
@@ -689,6 +718,7 @@ export function EditLedgerEntryModal({
                           type="number"
                           step="0.01"
                           min="0"
+                          max={MAX_MONETARY_AMOUNT}
                           placeholder="0.00"
                           value={escrowAmount}
                           onChange={(e) => updateBreakdownField("escrow", e.target.value)}

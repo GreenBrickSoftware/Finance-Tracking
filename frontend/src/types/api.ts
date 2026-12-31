@@ -10,7 +10,7 @@ export type DebtCategory =
 
 export type DebtEntryType = "payment" | "charge" | "interest_charge" | "fee" | "adjustment";
 
-export type AssetAccountType = "checking" | "savings" | "investment" | "property";
+export type AssetAccountType = "checking" | "savings" | "investment" | "annuity" | "property";
 
 export type AssetSubtype =
   | "401k"
@@ -754,7 +754,13 @@ export interface DashboardSummaryResponse {
 // Email Notifications & SMTP Relay (GRE-22)
 export type SmtpSecurity = "starttls" | "ssl" | "none";
 
-export type NotificationType = "test" | "digest" | "upcoming" | "low_balance" | "missed";
+export type NotificationType =
+  | "test"
+  | "digest"
+  | "upcoming"
+  | "low_balance"
+  | "missed"
+  | "weekly_summary";
 
 export type NotificationDeliveryStatus = "sent" | "failed";
 
@@ -787,6 +793,8 @@ export interface EmailNotificationSettingsSummary {
   low_balance_threshold: number;
   missed_items_enabled: boolean;
   digest_hour_utc: number;
+  weekly_summary_enabled: boolean;
+  weekly_summary_day: number;
   last_evaluated_at: string | null;
   last_sent_at: string | null;
   last_error: string | null;
@@ -817,6 +825,8 @@ export interface EmailNotificationSettingsUpdate {
   low_balance_threshold: number;
   missed_items_enabled: boolean;
   digest_hour_utc: number;
+  weekly_summary_enabled: boolean;
+  weekly_summary_day: number;
 }
 
 export interface EmailNotificationTestRequest {
@@ -874,6 +884,7 @@ export interface MissedAlertItem {
 export interface EmailNotificationRunRequest {
   dry_run?: boolean;
   as_of_date?: string | null;
+  include_weekly_summary?: boolean;
 }
 
 export interface EmailNotificationRunResponse {
@@ -891,4 +902,184 @@ export interface EmailNotificationRunResponse {
   skipped_as_duplicate: boolean;
   detail: string;
   log: EmailNotificationLogResponse | null;
+}
+
+// Household Audit Trail (#4)
+export interface AuditLogResponse {
+  id: number;
+  workspace_owner_id: number;
+  actor_user_id: number | null;
+  actor_username: string;
+  action: string;
+  entity_type: string;
+  entity_id: number | null;
+  summary: string;
+  created_at: string;
+}
+
+export interface AuditLogListResponse {
+  items: AuditLogResponse[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+// In-App Notification Center (#5)
+export type InAppNotificationType =
+  | "upcoming"
+  | "low_balance"
+  | "missed"
+  | "weekly_summary";
+
+export type InAppNotificationSeverity = "info" | "warning" | "danger";
+
+export interface InAppNotificationResponse {
+  id: number;
+  workspace_owner_id: number;
+  notification_type: InAppNotificationType;
+  dedupe_key: string;
+  title: string;
+  body: string;
+  severity: InAppNotificationSeverity;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface InAppNotificationListResponse {
+  items: InAppNotificationResponse[];
+  unread_count: number;
+  total: number;
+}
+
+// Historical Reports & Charts (#8)
+export interface HistoricalMonthPoint {
+  month: string;
+  ending_debt_balance: number;
+  payments: number;
+  charges: number;
+  interest: number;
+  fees: number;
+  adjustments: number;
+  net_balance_change: number;
+}
+
+export interface HistoricalDebtSummary {
+  debt_account_id: number;
+  name: string;
+  category: DebtCategory;
+  is_active: boolean;
+  starting_balance: number;
+  ending_balance: number;
+  current_balance: number;
+  total_payments: number;
+  total_charges: number;
+  total_interest: number;
+  total_fees: number;
+  total_adjustments: number;
+  net_balance_change: number;
+}
+
+export interface HistoricalReportResponse {
+  from_month: string;
+  to_month: string;
+  months: HistoricalMonthPoint[];
+  total_payments: number;
+  total_charges: number;
+  total_interest: number;
+  total_fees: number;
+  total_adjustments: number;
+  current_total_debt: number;
+  current_total_assets: number;
+  current_liquid_assets: number;
+  current_investment_assets: number;
+  current_property_total: number;
+  current_net_worth: number;
+  debts: HistoricalDebtSummary[];
+}
+
+// Fine-Grained API Tokens (#10)
+export type ApiTokenScope =
+  | "read:debts"
+  | "write:debts"
+  | "read:assets"
+  | "write:assets"
+  | "read:cashflows"
+  | "write:cashflows"
+  | "read:analytics"
+  | "read:notifications"
+  | "write:notifications"
+  | "read:audit"
+  | "read:export";
+
+export type ApiTokenStatus = "active" | "revoked" | "expired";
+
+export interface ApiTokenCreateRequest {
+  name: string;
+  scopes: ApiTokenScope[];
+  expires_in_days?: number | null;
+}
+
+export interface ApiTokenResponse {
+  id: number;
+  name: string;
+  token_prefix: string;
+  scopes: ApiTokenScope[];
+  status: ApiTokenStatus;
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface ApiTokenCreateResponse extends ApiTokenResponse {
+  token: string;
+}
+
+// In-App AI Assistant (#11)
+export interface AssistantChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AiAssistantSettingsResponse {
+  configured: boolean;
+  enabled: boolean;
+  provider_name: string;
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+  allow_member_access: boolean;
+  system_instructions: string;
+  updated_at: string | null;
+}
+
+export interface AiAssistantSettingsUpdate {
+  enabled: boolean;
+  provider_name: string;
+  base_url: string;
+  model: string;
+  api_key?: string | null;
+  clear_api_key?: boolean;
+  allow_member_access: boolean;
+  system_instructions?: string;
+}
+
+export interface AiAssistantStatusResponse {
+  enabled: boolean;
+  available: boolean;
+  provider_name: string;
+  model: string;
+}
+
+export interface AssistantAskRequest {
+  question: string;
+  history: AssistantChatMessage[];
+}
+
+export interface AssistantAskResponse {
+  answer: string;
+  provider_name: string;
+  model: string;
+  generated_at: string;
 }

@@ -14,10 +14,12 @@ import {
   formatDate,
   toIsoDate,
 } from "../utils/format";
+import { MAX_MONETARY_AMOUNT, isValidIsoDate } from "../utils/validation";
 
 interface ReconcileBalanceModalProps {
   debt: DebtAccountResponse;
   scheduledCharges: ScheduledDebtChargeResponse[];
+  chargesLoadError?: boolean;
   onClose: () => void;
   onSuccess: (result: DebtReconcileResponse) => void;
 }
@@ -76,6 +78,7 @@ function distributeAcrossSchedules(
 export function ReconcileBalanceModal({
   debt,
   scheduledCharges,
+  chargesLoadError = false,
   onClose,
   onSuccess,
 }: ReconcileBalanceModalProps) {
@@ -117,7 +120,10 @@ export function ReconcileBalanceModal({
   );
 
   const parsedStatement = Number.parseFloat(statementBalance);
-  const isValidStatement = Number.isFinite(parsedStatement) && parsedStatement >= 0;
+  const isValidStatement =
+    Number.isFinite(parsedStatement) &&
+    parsedStatement >= 0 &&
+    parsedStatement <= MAX_MONETARY_AMOUNT;
   const delta = isValidStatement ? roundMoney(parsedStatement - debt.balance) : 0;
 
   const parsedSpend = parseMoneyOrZero(newSpendInput);
@@ -230,7 +236,9 @@ export function ReconcileBalanceModal({
 
   const canSubmit =
     !submitting &&
+    !chargesLoadError &&
     isValidStatement &&
+    isValidIsoDate(entryDate) &&
     Math.abs(unallocated) < 0.001 &&
     !hasPerScheduleMismatch &&
     (delta !== 0 ||
@@ -244,8 +252,20 @@ export function ReconcileBalanceModal({
     event.preventDefault();
     setErrorMsg(null);
 
+    if (chargesLoadError) {
+      setErrorMsg(
+        "Estimated debt charge schedules failed to load. Close and reload debt accounts before reconciling."
+      );
+      return;
+    }
+
     if (!isValidStatement) {
-      setErrorMsg("Enter a valid non-negative statement balance.");
+      setErrorMsg("Enter a valid statement balance between $0.00 and $999,999,999.99.");
+      return;
+    }
+
+    if (!isValidIsoDate(entryDate)) {
+      setErrorMsg("Please select a valid statement date.");
       return;
     }
 
@@ -253,13 +273,17 @@ export function ReconcileBalanceModal({
       if (
         !Number.isFinite(parsedSpend) ||
         parsedSpend < 0 ||
+        parsedSpend > MAX_MONETARY_AMOUNT ||
         !Number.isFinite(parsedInterest) ||
         parsedInterest < 0 ||
+        parsedInterest > MAX_MONETARY_AMOUNT ||
         !Number.isFinite(parsedFee) ||
         parsedFee < 0 ||
-        !Number.isFinite(parsedAdjustment)
+        parsedFee > MAX_MONETARY_AMOUNT ||
+        !Number.isFinite(parsedAdjustment) ||
+        Math.abs(parsedAdjustment) > MAX_MONETARY_AMOUNT
       ) {
-        setErrorMsg("Enter valid non-negative amounts for new spend, interest, and fees.");
+        setErrorMsg("Enter valid bounded amounts (up to $999,999,999.99) for new spend, interest, fees, and adjustments.");
         return;
       }
     }
@@ -326,7 +350,7 @@ export function ReconcileBalanceModal({
         adjustment_amount: Number(effectiveAdjustment.toFixed(2)),
         payment_amount: Number(effectivePayment.toFixed(2)),
         note: note.trim() ? note.trim() : null,
-        reconciled_charge_ids: selectedChargeIds,
+        reconciled_charge_ids: selectedSchedules.map((s) => s.id),
         updated_charge_estimates: updatedEstimates,
       });
       onSuccess(result);
@@ -396,6 +420,13 @@ export function ReconcileBalanceModal({
           </div>
         </div>
 
+        {chargesLoadError && (
+          <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/50 dark:text-amber-200">
+            Scheduled estimated charges failed to load. Close this modal and reload the page before
+            reconciling so due charge schedules stay synchronized.
+          </div>
+        )}
+
         {errorMsg && (
           <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
             {errorMsg}
@@ -416,6 +447,7 @@ export function ReconcileBalanceModal({
                 type="number"
                 step="0.01"
                 min="0"
+                max={MAX_MONETARY_AMOUNT}
                 required
                 value={statementBalance}
                 onChange={(e) => handleStatementBalanceChange(e.target.value)}

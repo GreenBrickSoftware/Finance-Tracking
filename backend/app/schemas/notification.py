@@ -63,6 +63,20 @@ class NotificationType(StrEnum):
     upcoming = "upcoming"
     low_balance = "low_balance"
     missed = "missed"
+    weekly_summary = "weekly_summary"
+
+
+class InAppNotificationType(StrEnum):
+    upcoming = "upcoming"
+    low_balance = "low_balance"
+    missed = "missed"
+    weekly_summary = "weekly_summary"
+
+
+class InAppNotificationSeverity(StrEnum):
+    info = "info"
+    warning = "warning"
+    danger = "danger"
 
 
 class NotificationDeliveryStatus(StrEnum):
@@ -101,6 +115,8 @@ class EmailNotificationSettingsSummary(BaseModel):
     low_balance_threshold: MoneyDecimal = Decimal("0.00")
     missed_items_enabled: bool = True
     digest_hour_utc: int = 13
+    weekly_summary_enabled: bool = False
+    weekly_summary_day: int = Field(default=0, ge=0, le=6)
     last_evaluated_at: datetime | None = None
     last_sent_at: datetime | None = None
     last_error: str | None = None
@@ -135,6 +151,8 @@ class EmailNotificationSettingsUpdate(BaseModel):
     )
     missed_items_enabled: bool = True
     digest_hour_utc: int = Field(default=13, ge=0, le=23)
+    weekly_summary_enabled: bool = False
+    weekly_summary_day: int = Field(default=0, ge=0, le=6)
 
     @field_validator("smtp_host")
     @classmethod
@@ -282,6 +300,7 @@ class MissedAlertItem(BaseModel):
 class EmailNotificationRunRequest(BaseModel):
     dry_run: bool = False
     as_of_date: date | None = None
+    include_weekly_summary: bool = False
 
 
 class EmailNotificationRunResponse(BaseModel):
@@ -299,3 +318,24 @@ class EmailNotificationRunResponse(BaseModel):
     skipped_as_duplicate: bool = False
     detail: str
     log: EmailNotificationLogResponse | None = None
+
+
+class InAppNotificationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    workspace_owner_id: int
+    notification_type: InAppNotificationType
+    dedupe_key: str
+    title: str
+    body: str
+    severity: InAppNotificationSeverity
+    is_read: bool
+    read_at: datetime | None = None
+    created_at: datetime
+
+
+class InAppNotificationListResponse(BaseModel):
+    items: list[InAppNotificationResponse] = Field(default_factory=list)
+    unread_count: int
+    total: int

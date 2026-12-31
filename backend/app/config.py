@@ -38,16 +38,26 @@ class Settings(BaseSettings):
     LOGIN_RATE_LIMIT_ATTEMPTS: int = 10
     LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 60
     LOGIN_RATE_LIMIT_MAX_KEYS: int = 10000
+    REGISTER_RATE_LIMIT_ATTEMPTS: int = 5
+    REGISTER_RATE_LIMIT_WINDOW_SECONDS: int = 300
+    PASSWORD_CHANGE_RATE_LIMIT_ATTEMPTS: int = 5
+    PASSWORD_CHANGE_RATE_LIMIT_WINDOW_SECONDS: int = 300
+    ASSISTANT_ASK_RATE_LIMIT_ATTEMPTS: int = 20
+    ASSISTANT_ASK_RATE_LIMIT_WINDOW_SECONDS: int = 60
+
+    SMTP_ENCRYPTION_KEY: str | None = None
+    SMTP_ENCRYPTION_FALLBACK_KEYS: str = ""
 
     EMAIL_SCHEDULER_ENABLED: bool = True
     EMAIL_SCHEDULER_INTERVAL_MINUTES: int = 60
     SMTP_TIMEOUT_SECONDS: int = 15
     SMTP_ALLOW_PRIVATE_HOSTS: bool = False
     SMTP_ALLOWED_PORTS: str = "25,465,587,2525"
+    ASSISTANT_ALLOW_PRIVATE_HOSTS: bool = False
 
-    @field_validator("DATABASE_URL", mode="before")
+    @field_validator("DATABASE_URL", "SMTP_ENCRYPTION_KEY", mode="before")
     @classmethod
-    def _normalize_empty_database_url(cls, value: str | None) -> str | None:
+    def _normalize_empty_optional_string(cls, value: str | None) -> str | None:
         if value is None:
             return None
         if isinstance(value, str):
@@ -81,6 +91,26 @@ class Settings(BaseSettings):
             for origin in self.CORS_ORIGINS.split(",")
             if origin.strip()
         ]
+
+    @property
+    def smtp_encryption_keys(self) -> list[str]:
+        """Return ordered SMTP encryption key material (primary first, then fallbacks).
+
+        Prefers dedicated SMTP_ENCRYPTION_KEY when set (key separation from SECRET_KEY),
+        followed by any comma-separated SMTP_ENCRYPTION_FALLBACK_KEYS and SECRET_KEY
+        so previously encrypted credentials stay decryptable across rotations.
+        """
+        keys: list[str] = []
+        if self.SMTP_ENCRYPTION_KEY:
+            keys.append(self.SMTP_ENCRYPTION_KEY)
+        for raw in self.SMTP_ENCRYPTION_FALLBACK_KEYS.split(","):
+            cleaned = raw.strip()
+            if cleaned and cleaned not in keys:
+                keys.append(cleaned)
+        secret = (self.SECRET_KEY or "").strip()
+        if secret and secret not in keys:
+            keys.append(secret)
+        return keys
 
 
 @lru_cache

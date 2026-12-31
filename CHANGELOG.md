@@ -4,6 +4,40 @@ All notable changes to the **GreenBrickSoftware Debt & Cashflow Tracker** (`Fina
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-31
+
+### Added
+
+- **Shared Workspace Multi-User Accounts & Roles:**
+  - Added `owner`, `full`, and `read_only` workspace roles anchored to an Owner account (`users.workspace_owner_id`), with backwards-compatible migration keeping existing users as Owners.
+  - Added direct member creation, role updates, password resets (with immediate session revocation via `token_version`), member removal, and one-time SHA-256-hashed invitation links (with optional SMTP email delivery) in **Settings → Users & Access**.
+- **Annuity Asset Account Type:**
+  - Added `annuity` to `AssetAccountType` across backend models, SQLite/PostgreSQL migrations, OpenAPI schema, forecast/net-worth totals, **Banking & Cashflow**, historical reports, and AI snapshots.
+- **Household Audit Trail:**
+  - Added append-only `audit_logs` tracking 38 action types across auth, members/invites, debts, payments, assets, cashflows, ledger, payoff plans, notifications, API tokens, AI settings, and backups/exports (secrets strictly redacted), with an Owner-only searchable/paged **Audit Trail** view in Settings.
+- **In-App Notification Center:**
+  - Added deduplicated `in_app_notifications` with soft-dismiss (`is_dismissed`), header/sidebar `NotificationBell` popover with unread badge, and full **Notifications** page (works with or without SMTP).
+- **Historical Reports & Charts:**
+  - Added `GET /api/analytics/reports/history` and the **Reports** page with `3M`/`6M`/`12M`/`24M`/`YTD` presets, custom month pickers, Recharts balance/activity charts, and per-debt summaries.
+- **Weekly Summary Email:**
+  - Added opt-in `weekly_summary_enabled` and `weekly_summary_day` (`0=Mon..6=Sun`) settings with ISO-week deduplication, safe PostgreSQL `CheckConstraint` migration, and clean HTML/text summary emails.
+- **Fine-Grained API Tokens:**
+  - Added Owner-managed `api_tokens` (SHA-256 hash stored, one-time plaintext display) with 11 explicit `read:*`/`write:*` scopes, fail-closed `Authorization: Bearer` enforcement (admin/token/member/assistant routes hard-blocked), and throttled `last_used_at` tracking.
+- **In-App AI Assistant (OpenClaw / OpenAI-Compatible):**
+  - Added Owner-only AI Assistant settings (encrypted API key bound to `base_url`, optional `system_instructions`, member access toggle, outbound SSRF validation, no-redirect opener, and per-request rate limiting).
+  - Added read-only **Ask AI** slide-over drawer with expand/full-screen toggle, zero-dependency XSS-safe Markdown rendering (tables, headings, code blocks, lists), and isolated per-user session keys (`openai-user:finance-tracking:<role>:<username>`).
+- **Mobile PWA Support:**
+  - Added `manifest.webmanifest`, generated PNG app icons (`180×180`, `192×192`, `512×512`), app-shell-only service worker (`/sw.js`, fail-closed exclusion for `/api`, `/health`, `/openapi.json`, `/docs`, `/redoc`, `/sw.js`), iOS safe-area padding, and `manifest-src`/`worker-src` CSP directives.
+- **Dev Environment & GHCR Workflow:**
+  - Added `docker-compose.dev.yml` and `:dev` GHCR image publishing on pushes to `dev`.
+
+### Security
+
+- **Medium Fixes (#24, #28):** Added `SELECT ... FOR UPDATE` row-level locking on PostgreSQL, SQLite write serialization on mutating requests, unique `cashflow_ledger.reversed_entry_id`, and exact `applied_balance_delta` tracking on `debt_payments` to prevent phantom debt after clamped overpayments/adjustments.
+- **Low/Info Audit Sweep (#32–#37, #39–#41, #44–#50):**
+  - Added auth rate limiting & case-insensitive unique indexes on `users`, constant-time Argon2id dummy verification on login, strict CSP/Permissions-Policy/conditional HSTS headers, non-root `USER app` (`10001:10001`) container with `init-data-perms` volume migration service, SHA-pinned GitHub Actions, `v2$` PBKDF2-HMAC-SHA256 SMTP encryption with `v1` fallback, and hardened `find_linked_debt_payment()` fallback.
+  - Added shared frontend validation helpers, integer-cent split checks, `AbortController` cancellation & stale-view clearing in `BankRegisterPage`, `loadDebts` auth/partial-failure guards, decoupled SMTP/alert validation, naive UTC timestamp normalization, and `encodeURIComponent` hash navigation.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

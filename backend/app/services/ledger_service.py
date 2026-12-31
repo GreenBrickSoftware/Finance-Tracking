@@ -30,6 +30,22 @@ def _format_debt_payment_note(
     return f"{prefix}: {title}"
 
 
+def _is_compatible_legacy_payment_note(
+    payment_note: str | None,
+    entry: CashflowLedger,
+) -> bool:
+    """Verify a legacy unlinked DebtPayment note matches a ledger-created payment for entry."""
+    if not payment_note:
+        return False
+    expected_suffix = f": {entry.title}"
+    if entry.flow_type == CashflowType.transfer.value:
+        return payment_note.startswith("Transfer from ") and payment_note.endswith(expected_suffix)
+    return payment_note in (
+        f"Posted from ledger{expected_suffix}",
+        f"Posted from scheduled cashflow{expected_suffix}",
+    )
+
+
 def format_manual_debt_payment_ledger_title(
     debt_name: str,
     note: str | None = None,
@@ -207,32 +223,56 @@ def find_linked_debt_payment(
             return payment, debt
         return None, None
 
-    # Fallback for legacy ledger entries created before linked_payment_id existed.
+    # Guarded fallback for legacy ledger entries created before linked_payment_id existed.
+    # Never match payments already referenced by another ledger row, funded from a different
+    # asset account, whose note does not match a ledger-originated payment for this entry,
+    # or when multiple candidate payments match ambiguously.
     if entry.linked_debt_id is not None and entry.flow_type in (
         CashflowType.debit.value,
         CashflowType.transfer.value,
     ):
         debt = db.scalar(
-            select(DebtAccount).where(
-                DebtAccount.id == entry.linked_debt_id,
-                DebtAccount.user_id == user_id,
+            lock_for_update(
+                select(DebtAccount).where(
+                    DebtAccount.id == entry.linked_debt_id,
+                    DebtAccount.user_id == user_id,
+                ),
+                db,
             )
         )
         if debt is None:
             return None, None
-        payment = db.scalar(
-            select(DebtPayment)
-            .where(
-                DebtPayment.user_id == user_id,
-                DebtPayment.debt_account_id == debt.id,
-                DebtPayment.entry_type == DebtEntryType.payment.value,
-                DebtPayment.amount == to_money(entry.amount),
-                DebtPayment.payment_date == entry.posted_date,
-            )
-            .order_by(DebtPayment.id.desc())
+
+        referenced_payment_ids = select(CashflowLedger.linked_payment_id).where(
+            CashflowLedger.user_id == user_id,
+            CashflowLedger.linked_payment_id.is_not(None),
         )
-        if payment is not None:
-            return payment, debt
+        candidates = list(
+            db.scalars(
+                lock_for_update(
+                    select(DebtPayment)
+                    .where(
+                        DebtPayment.user_id == user_id,
+                        DebtPayment.debt_account_id == debt.id,
+                        DebtPayment.entry_type == DebtEntryType.payment.value,
+                        DebtPayment.amount == to_money(entry.amount),
+                        DebtPayment.payment_date == entry.posted_date,
+                        DebtPayment.id.not_in(referenced_payment_ids),
+                        or_(
+                            DebtPayment.source_asset_id == entry.asset_account_id,
+                            DebtPayment.source_asset_id.is_(None),
+                        ),
+                    )
+                    .order_by(DebtPayment.id.desc()),
+                    db,
+                )
+            )
+        )
+        compatible = [
+            cand for cand in candidates if _is_compatible_legacy_payment_note(cand.note, entry)
+        ]
+        if len(compatible) == 1:
+            return compatible[0], debt
     return None, None
 
 

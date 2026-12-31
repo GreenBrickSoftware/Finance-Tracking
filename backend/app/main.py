@@ -1,6 +1,9 @@
 import asyncio
+import base64
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
+import hashlib
+from html.parser import HTMLParser
 import logging
 from pathlib import Path
 from typing import Any
@@ -14,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic.json_schema import models_json_schema
 from sqlalchemy.orm import Session
 
+from app.auth import is_secure_request
 from app.config import get_settings, validate_secret_key
 from app.database import (
     check_db_connection,
@@ -28,7 +32,10 @@ from app.database import (
     should_serialize_sqlite_writes,
 )
 from app.routers.analytics import router as analytics_router
+from app.routers.api_tokens import router as api_tokens_router
 from app.routers.assets import router as assets_router
+from app.routers.assistant import router as assistant_router
+from app.routers.audit import router as audit_router
 from app.routers.auth import router as auth_router
 from app.routers.cashflows import router as cashflows_router
 from app.routers.debts import router as debts_router
@@ -43,6 +50,77 @@ logger = logging.getLogger(__name__)
 RESERVED_BACKEND_PREFIXES = frozenset({"api", "health", "openapi.json", "docs", "redoc"})
 _SQLITE_READ_RETRY_DELAYS: tuple[float, ...] = (0.05, 0.15)
 _MUTATING_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+_HSTS_HEADER_VALUE = "max-age=31536000; includeSubDomains"
+_API_CSP_HEADER_VALUE = "default-src 'none'; frame-ancestors 'none'"
+_EXECUTABLE_SCRIPT_TYPES = frozenset({"", "text/javascript", "application/javascript", "module"})
+
+
+class _InlineScriptHashParser(HTMLParser):
+    """Extract SHA-256 CSP hashes for inline executable <script> blocks in index.html."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self._in_inline_script = False
+        self._chunks: list[str] = []
+        self.hashes: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "script":
+            return
+        attr_map = {k.lower(): v for k, v in attrs}
+        if "src" in attr_map:
+            return
+        script_type = (attr_map.get("type") or "").strip().lower()
+        if script_type in _EXECUTABLE_SCRIPT_TYPES:
+            self._in_inline_script = True
+            self._chunks = []
+
+    def handle_data(self, data: str) -> None:
+        if self._in_inline_script:
+            self._chunks.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "script" and self._in_inline_script:
+            body = "".join(self._chunks)
+            if body:
+                digest = base64.b64encode(
+                    hashlib.sha256(body.encode("utf-8")).digest()
+                ).decode("ascii")
+                token = f"'sha256-{digest}'"
+                if token not in self.hashes:
+                    self.hashes.append(token)
+            self._in_inline_script = False
+            self._chunks = []
+
+
+def _build_spa_csp(index_file: Path) -> str:
+    """Build a restrictive Content-Security-Policy compatible with the Vite/React SPA."""
+    inline_hashes: list[str] = []
+    if index_file.is_file():
+        try:
+            parser = _InlineScriptHashParser()
+            parser.feed(index_file.read_text(encoding="utf-8"))
+            parser.close()
+            inline_hashes = parser.hashes
+        except OSError:
+            inline_hashes = []
+
+    script_src = " ".join(["'self'", *inline_hashes])
+    return (
+        "default-src 'self'; "
+        f"script-src {script_src}; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "font-src 'self' data:; "
+        "connect-src 'self'; "
+        "manifest-src 'self'; "
+        "worker-src 'self'; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'; "
+        "frame-ancestors 'none'"
+    )
 
 
 class SqliteResilienceMiddleware:
@@ -217,6 +295,19 @@ def create_app(static_dir: Path | str | None = None) -> FastAPI:
             return True
         return False
 
+    spa_csp_cache: dict[str, Any] = {"mtime_ns": None, "value": None}
+
+    def _get_spa_csp() -> str:
+        index_file = resolved_static_dir / "index.html"
+        try:
+            mtime_ns = index_file.stat().st_mtime_ns
+        except OSError:
+            mtime_ns = None
+        if spa_csp_cache["value"] is None or spa_csp_cache["mtime_ns"] != mtime_ns:
+            spa_csp_cache["mtime_ns"] = mtime_ns
+            spa_csp_cache["value"] = _build_spa_csp(index_file)
+        return str(spa_csp_cache["value"])
+
     @application.middleware("http")
     async def add_security_headers(request: Request, call_next: Any) -> Response:
         """Attach baseline security headers and enforce Origin/Referer CSRF check on cookie mutations."""
@@ -241,8 +332,23 @@ def create_app(static_dir: Path | str | None = None) -> FastAPI:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Permissions-Policy", _PERMISSIONS_POLICY)
+        if is_secure_request(request):
+            response.headers.setdefault("Strict-Transport-Security", _HSTS_HEADER_VALUE)
+
+        path = request.url.path
+        if path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
+            response.headers.setdefault("Content-Security-Policy", _API_CSP_HEADER_VALUE)
+        elif path in ("/health", "/openapi.json"):
+            response.headers.setdefault("Content-Security-Policy", _API_CSP_HEADER_VALUE)
+        elif not (
+            path == "/docs"
+            or path.startswith("/docs/")
+            or path == "/redoc"
+            or path.startswith("/redoc/")
+        ):
+            response.headers.setdefault("Content-Security-Policy", _get_spa_csp())
         return response
 
     application.include_router(auth_router)
@@ -253,6 +359,9 @@ def create_app(static_dir: Path | str | None = None) -> FastAPI:
     application.include_router(cashflows_router)
     application.include_router(analytics_router)
     application.include_router(notifications_router)
+    application.include_router(audit_router)
+    application.include_router(api_tokens_router)
+    application.include_router(assistant_router)
 
     @application.get("/health", response_model=HealthResponse, tags=["system"])
     def health_check(db: Session = Depends(get_db)) -> HealthResponse:
@@ -302,11 +411,12 @@ def create_app(static_dir: Path | str | None = None) -> FastAPI:
                     detail="Not Found",
                 )
             if candidate.is_file():
-                headers = (
-                    {"Cache-Control": "public, max-age=31536000, immutable"}
-                    if normalized.startswith("assets/")
-                    else {}
-                )
+                if normalized.startswith("assets/"):
+                    headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+                elif normalized == "sw.js":
+                    headers = {"Cache-Control": "no-cache"}
+                else:
+                    headers = {}
                 return FileResponse(candidate, headers=headers)
             if normalized == "assets" or normalized.startswith("assets/"):
                 raise HTTPException(

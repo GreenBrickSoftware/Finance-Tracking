@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.auth import login_rate_limiter
+from app.auth import reset_all_rate_limiters
 from app.config import Settings, get_settings
 from app.database import create_db_engine, get_db, init_db
 from app.main import app
@@ -73,7 +73,7 @@ def client(
     def override_get_settings() -> Settings:
         return test_settings
 
-    login_rate_limiter.reset()
+    reset_all_rate_limiters()
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_settings] = override_get_settings
 
@@ -82,4 +82,4 @@ def client(
             yield test_client
     finally:
         app.dependency_overrides.clear()
-        login_rate_limiter.reset()
+        reset_all_rate_limiters()
