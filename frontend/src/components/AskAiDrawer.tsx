@@ -11,6 +11,7 @@ import {
 import { ApiError, api } from "../api/client";
 import type { AssistantChatMessage } from "../types/api";
 import { formatDateTime } from "../utils/format";
+import { SafeMarkdown } from "./SafeMarkdown";
 
 interface AskAiDrawerProps {
   open: boolean;
@@ -279,13 +280,17 @@ export function AskAiDrawer({
                     className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}
                   >
                     <div
-                      className={`max-w-[90%] rounded-2xl px-4 py-3 text-sm ${
+                      className={`min-w-0 max-w-[90%] rounded-2xl px-4 py-3 text-sm ${
                         isUser
                           ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-slate-950"
                           : "border border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
                       }`}
                     >
-                      {renderPlainTextParagraphs(msg.content)}
+                      {isUser ? (
+                        renderPlainTextParagraphs(msg.content)
+                      ) : (
+                        <SafeMarkdown content={msg.content} />
+                      )}
                     </div>
                     {!isUser && (msg.providerName || msg.generatedAt) && (
                       <span className="mt-1 px-1 text-[11px] text-slate-400 dark:text-slate-500">

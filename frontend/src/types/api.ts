@@ -1050,6 +1050,7 @@ export interface AiAssistantSettingsResponse {
   model: string;
   has_api_key: boolean;
   allow_member_access: boolean;
+  system_instructions: string;
   updated_at: string | null;
 }
 
@@ -1061,6 +1062,7 @@ export interface AiAssistantSettingsUpdate {
   api_key?: string | null;
   clear_api_key?: boolean;
   allow_member_access: boolean;
+  system_instructions?: string;
 }
 
 export interface AiAssistantStatusResponse {

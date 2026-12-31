@@ -4083,6 +4083,12 @@
             "title": "Allow Member Access",
             "default": true
           },
+          "system_instructions": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "System Instructions",
+            "default": ""
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -4145,6 +4151,12 @@
             "type": "boolean",
             "title": "Allow Member Access",
             "default": true
+          },
+          "system_instructions": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "System Instructions",
+            "default": ""
           }
         },
         "type": "object",

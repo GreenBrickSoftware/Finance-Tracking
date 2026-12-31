@@ -877,6 +877,9 @@ class AiAssistantSettings(Base):
     allow_member_access: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()
     )
+    system_instructions: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=text("''")
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )

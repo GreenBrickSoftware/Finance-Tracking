@@ -834,6 +834,7 @@ def test_ai_assistant_snapshot_annuity_and_mocked_chat_and_error_sanitization(
     assert captured["timeout"] == 30.0
     assert captured["headers"]["authorization"] == f"Bearer {secret_key}"
     assert captured["body"]["model"] == "openclaw:finance"
+    assert captured["body"]["user"] == f"finance-tracking:owner:{owner['id']}"
     messages = captured["body"]["messages"]
     assert messages[0]["role"] == "system"
     assert "Fixed Retirement Annuity" in messages[0]["content"]
@@ -915,6 +916,207 @@ def test_ai_assistant_snapshot_annuity_and_mocked_chat_and_error_sanitization(
     assert secret_key not in redacted
     assert "sk-anotherkey12345" not in redacted
     assert "\n" not in redacted
+
+    # Verify a second owner workspace sends a different outbound "user" session key.
+    _logout(client)
+    other_owner = _register(client, "snap_owner_two", "snap_owner_two@example.com")
+    assert other_owner["id"] != owner["id"]
+    other_put_resp = client.put(
+        "/api/assistant/settings",
+        json={
+            "enabled": True,
+            "provider_name": "OpenClaw",
+            "base_url": "http://openclaw:18789/v1",
+            "model": "openclaw:finance",
+            "allow_member_access": True,
+        },
+    )
+    assert other_put_resp.status_code == 200
+
+    first_owner_session_user = captured["body"]["user"]
+    captured.clear()
+    with (
+        patch(
+            "app.services.assistant_service.socket.getaddrinfo",
+            side_effect=_fake_public_getaddrinfo,
+        ),
+        patch(
+            "app.services.assistant_service._NO_REDIRECT_OPENER.open",
+            side_effect=fake_urlopen,
+        ),
+    ):
+        other_ask_resp = client.post(
+            "/api/assistant/ask",
+            json={"question": "Summarize my workspace"},
+        )
+    assert other_ask_resp.status_code == 200, other_ask_resp.text
+    assert captured["body"]["user"] == f"finance-tracking:owner:{other_owner['id']}"
+    assert captured["body"]["user"] != first_owner_session_user
+
+
+def test_ai_assistant_system_instructions_persistence_forwarding_isolation_and_validation(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    owner_one = _register(client, "inst_owner_one", "inst_owner_one@example.com")
+
+    # Default system_instructions is empty before saving settings.
+    init_resp = client.get("/api/assistant/settings")
+    assert init_resp.status_code == 200, init_resp.text
+    assert init_resp.json()["system_instructions"] == ""
+
+    # Reject null bytes and values exceeding 2000 characters with 422.
+    null_resp = client.put(
+        "/api/assistant/settings",
+        json={
+            "enabled": True,
+            "provider_name": "OpenClaw",
+            "base_url": "http://openclaw:18789/v1",
+            "model": "openclaw:finance",
+            "system_instructions": "Be concise.\x00No null bytes.",
+        },
+    )
+    assert null_resp.status_code == 422
+
+    too_long_resp = client.put(
+        "/api/assistant/settings",
+        json={
+            "enabled": True,
+            "provider_name": "OpenClaw",
+            "base_url": "http://openclaw:18789/v1",
+            "model": "openclaw:finance",
+            "system_instructions": "a" * 2001,
+        },
+    )
+    assert too_long_resp.status_code == 422
+
+    # Save valid multiline instructions (normalizes CRLF and trims outer whitespace).
+    owner_one_instructions = "Use concise bullet points.\nPrioritize high-APR debts first."
+    put_one = client.put(
+        "/api/assistant/settings",
+        json={
+            "enabled": True,
+            "provider_name": "OpenClaw",
+            "base_url": "http://openclaw:18789/v1",
+            "model": "openclaw:finance",
+            "allow_member_access": True,
+            "system_instructions": "  Use concise bullet points.\r\nPrioritize high-APR debts first.  ",
+        },
+    )
+    assert put_one.status_code == 200, put_one.text
+    assert put_one.json()["system_instructions"] == owner_one_instructions
+
+    # GET /api/assistant/settings and DB row reflect persisted instructions.
+    get_one = client.get("/api/assistant/settings")
+    assert get_one.status_code == 200, get_one.text
+    assert get_one.json()["system_instructions"] == owner_one_instructions
+
+    row_one = db_session.scalar(
+        select(AiAssistantSettings).where(AiAssistantSettings.user_id == owner_one["id"])
+    )
+    assert row_one is not None
+    assert row_one.system_instructions == owner_one_instructions
+
+    # Verify instructions are forwarded in messages[0]["content"] on /api/assistant/ask.
+    captured: dict[str, Any] = {}
+
+    def fake_urlopen(req: Any, timeout: float = 0) -> Any:
+        captured["body"] = json.loads(req.data.decode("utf-8"))
+        return _mock_urlopen_json(
+            {"choices": [{"message": {"role": "assistant", "content": "OK"}}]}
+        )
+
+    with (
+        patch(
+            "app.services.assistant_service.socket.getaddrinfo",
+            side_effect=_fake_public_getaddrinfo,
+        ),
+        patch(
+            "app.services.assistant_service._NO_REDIRECT_OPENER.open",
+            side_effect=fake_urlopen,
+        ),
+    ):
+        ask_one = client.post(
+            "/api/assistant/ask",
+            json={"question": "Summarize my debts"},
+        )
+    assert ask_one.status_code == 200, ask_one.text
+    owner_one_system_msg = captured["body"]["messages"][0]
+    assert owner_one_system_msg["role"] == "system"
+    assert owner_one_instructions in owner_one_system_msg["content"]
+
+    # Owner isolation: second owner does not see or inherit owner one's instructions.
+    _logout(client)
+    owner_two = _register(client, "inst_owner_two", "inst_owner_two@example.com")
+    assert owner_two["id"] != owner_one["id"]
+
+    init_two = client.get("/api/assistant/settings")
+    assert init_two.status_code == 200, init_two.text
+    assert init_two.json()["system_instructions"] == ""
+
+    owner_two_instructions = "Always format answers as a short markdown table."
+    put_two = client.put(
+        "/api/assistant/settings",
+        json={
+            "enabled": True,
+            "provider_name": "OpenClaw",
+            "base_url": "http://openclaw:18789/v1",
+            "model": "openclaw:finance",
+            "allow_member_access": True,
+            "system_instructions": owner_two_instructions,
+        },
+    )
+    assert put_two.status_code == 200, put_two.text
+    assert put_two.json()["system_instructions"] == owner_two_instructions
+
+    captured.clear()
+    with (
+        patch(
+            "app.services.assistant_service.socket.getaddrinfo",
+            side_effect=_fake_public_getaddrinfo,
+        ),
+        patch(
+            "app.services.assistant_service._NO_REDIRECT_OPENER.open",
+            side_effect=fake_urlopen,
+        ),
+    ):
+        ask_two = client.post(
+            "/api/assistant/ask",
+            json={"question": "Summarize my cashflow"},
+        )
+    assert ask_two.status_code == 200, ask_two.text
+    owner_two_system_msg = captured["body"]["messages"][0]
+    assert owner_two_system_msg["role"] == "system"
+    assert owner_two_instructions in owner_two_system_msg["content"]
+    assert owner_one_instructions not in owner_two_system_msg["content"]
+
+    # Logging back in as owner one confirms owner one's instructions remain intact and isolated.
+    _logout(client)
+    _login(client, "inst_owner_one")
+    get_one_again = client.get("/api/assistant/settings")
+    assert get_one_again.status_code == 200, get_one_again.text
+    assert get_one_again.json()["system_instructions"] == owner_one_instructions
+
+    captured.clear()
+    with (
+        patch(
+            "app.services.assistant_service.socket.getaddrinfo",
+            side_effect=_fake_public_getaddrinfo,
+        ),
+        patch(
+            "app.services.assistant_service._NO_REDIRECT_OPENER.open",
+            side_effect=fake_urlopen,
+        ),
+    ):
+        ask_one_again = client.post(
+            "/api/assistant/ask",
+            json={"question": "Any high APR alerts?"},
+        )
+    assert ask_one_again.status_code == 200, ask_one_again.text
+    owner_one_system_msg_again = captured["body"]["messages"][0]
+    assert owner_one_system_msg_again["role"] == "system"
+    assert owner_one_instructions in owner_one_system_msg_again["content"]
+    assert owner_two_instructions not in owner_one_system_msg_again["content"]
 
 
 def test_assistant_ssrf_validation_no_redirect_and_rate_limiting(

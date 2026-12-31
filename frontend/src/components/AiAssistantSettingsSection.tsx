@@ -53,6 +53,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
 ];
 
 const HAS_CONTROL_CHARS = /[\r\n\0]/;
+const MAX_SYSTEM_INSTRUCTIONS_LENGTH = 2000;
 
 function canonicalizeBaseUrl(value: string): string {
   const cleaned = value.trim();
@@ -114,6 +115,7 @@ export function AiAssistantSettingsSection({
   const [hasApiKey, setHasApiKey] = useState(false);
   const [clearApiKey, setClearApiKey] = useState(false);
   const [allowMemberAccess, setAllowMemberAccess] = useState(true);
+  const [systemInstructions, setSystemInstructions] = useState("");
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
 
   const [saving, setSaving] = useState(false);
@@ -131,6 +133,7 @@ export function AiAssistantSettingsSection({
     setShowApiKey(false);
     setClearApiKey(false);
     setAllowMemberAccess(Boolean(data.allow_member_access));
+    setSystemInstructions(data.system_instructions || "");
     setUpdatedAt(data.updated_at);
   }, []);
 
@@ -180,6 +183,18 @@ export function AiAssistantSettingsSection({
       return;
     }
 
+    if (/\0/.test(systemInstructions)) {
+      setSaveError("Custom instructions cannot contain null characters.");
+      return;
+    }
+
+    if (systemInstructions.length > MAX_SYSTEM_INSTRUCTIONS_LENGTH) {
+      setSaveError(
+        `Custom instructions must be ${MAX_SYSTEM_INSTRUCTIONS_LENGTH} characters or fewer.`
+      );
+      return;
+    }
+
     const urlValidationError = validateBaseUrl(baseUrl);
     if (urlValidationError) {
       setSaveError(urlValidationError);
@@ -210,6 +225,7 @@ export function AiAssistantSettingsSection({
         api_key: !clearApiKey && trimmedApiKey ? trimmedApiKey : null,
         clear_api_key: clearApiKey,
         allow_member_access: allowMemberAccess,
+        system_instructions: systemInstructions.trim(),
       });
       hydrateFromResponse(updated);
       setSaveSuccess(
@@ -477,6 +493,40 @@ export function AiAssistantSettingsSection({
                 </label>
               )}
             </div>
+          </div>
+
+          {/* Optional Custom Instructions */}
+          <div>
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="ai-system-instructions"
+                className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+              >
+                Custom Instructions (Optional)
+              </label>
+              <span
+                className={`text-[11px] font-medium tabular-nums ${
+                  systemInstructions.length > MAX_SYSTEM_INSTRUCTIONS_LENGTH - 150
+                    ? "text-amber-600 dark:text-amber-400"
+                    : "text-slate-400 dark:text-slate-500"
+                }`}
+              >
+                {systemInstructions.length} / {MAX_SYSTEM_INSTRUCTIONS_LENGTH}
+              </span>
+            </div>
+            <textarea
+              id="ai-system-instructions"
+              rows={4}
+              maxLength={MAX_SYSTEM_INSTRUCTIONS_LENGTH}
+              placeholder="e.g., Keep answers brief, prefer bullet points over tables, and always highlight debts above 15% APR."
+              value={systemInstructions}
+              onChange={(e) => setSystemInstructions(e.target.value)}
+              className="w-full resize-y rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+            />
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              Guides response tone, formatting, and focus areas. The assistant always remains
+              strictly read-only and grounded in your workspace snapshot.
+            </p>
           </div>
 
           {/* Warning when Base URL changes without entering a new API key */}

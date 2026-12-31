@@ -55,6 +55,7 @@ def _settings_to_response(setting: AiAssistantSettings | None) -> AiAssistantSet
             model="",
             has_api_key=False,
             allow_member_access=True,
+            system_instructions="",
             updated_at=None,
         )
     return AiAssistantSettingsResponse(
@@ -65,6 +66,7 @@ def _settings_to_response(setting: AiAssistantSettings | None) -> AiAssistantSet
         model=setting.model or "",
         has_api_key=bool(setting.api_key_encrypted),
         allow_member_access=bool(setting.allow_member_access),
+        system_instructions=setting.system_instructions or "",
         updated_at=setting.updated_at,
     )
 
@@ -114,6 +116,7 @@ def upsert_assistant_settings(
             model=payload.model,
             api_key_encrypted=encrypted_api_key,
             allow_member_access=payload.allow_member_access,
+            system_instructions=payload.system_instructions,
             updated_at=now,
         )
         db.add(setting)
@@ -126,6 +129,7 @@ def upsert_assistant_settings(
         setting.base_url = payload.base_url
         setting.model = payload.model
         setting.allow_member_access = payload.allow_member_access
+        setting.system_instructions = payload.system_instructions
 
         if payload.clear_api_key:
             setting.api_key_encrypted = None
@@ -218,6 +222,7 @@ async def ask_ai_assistant(
     base_url = (setting.base_url or "").strip()
     model = (setting.model or "").strip()
     provider_name = (setting.provider_name or "OpenClaw").strip() or "OpenClaw"
+    system_instructions = (setting.system_instructions or "").strip()
     if not base_url or not model:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -267,6 +272,8 @@ async def ask_ai_assistant(
             snapshot=snapshot,
             question=payload.question,
             history=payload.history,
+            system_instructions=system_instructions,
+            session_user=f"finance-tracking:owner:{owner_id}",
             allow_private_hosts=app_settings.ASSISTANT_ALLOW_PRIVATE_HOSTS,
         )
     except AssistantServiceError as exc:

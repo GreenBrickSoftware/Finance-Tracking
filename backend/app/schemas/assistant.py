@@ -61,6 +61,7 @@ class AiAssistantSettingsResponse(BaseModel):
     model: str = ""
     has_api_key: bool = False
     allow_member_access: bool = True
+    system_instructions: str = Field(default="", max_length=2000)
     updated_at: datetime | None = None
 
 
@@ -72,6 +73,7 @@ class AiAssistantSettingsUpdate(BaseModel):
     api_key: str | None = Field(default=None, max_length=512)
     clear_api_key: bool = False
     allow_member_access: bool = True
+    system_instructions: str = Field(default="", max_length=2000)
 
     @field_validator("provider_name")
     @classmethod
@@ -98,6 +100,13 @@ class AiAssistantSettingsUpdate(BaseModel):
             raise ValueError("API key cannot contain CR, LF, or null characters")
         cleaned = v.strip()
         return cleaned if cleaned else None
+
+    @field_validator("system_instructions")
+    @classmethod
+    def validate_system_instructions(cls, v: str) -> str:
+        if "\x00" in v:
+            raise ValueError("system_instructions cannot contain null characters")
+        return v.replace("\r\n", "\n").replace("\r", "\n").strip()
 
     @model_validator(mode="after")
     def validate_enabled_requirements(self) -> "AiAssistantSettingsUpdate":

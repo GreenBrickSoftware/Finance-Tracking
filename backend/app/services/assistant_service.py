@@ -364,9 +364,12 @@ def build_financial_context_snapshot(
     }
 
 
-def _build_system_prompt(snapshot: dict[str, Any]) -> str:
+def _build_system_prompt(
+    snapshot: dict[str, Any],
+    system_instructions: str = "",
+) -> str:
     snapshot_json = json.dumps(snapshot, separators=(",", ":"), sort_keys=True)
-    return (
+    prompt = (
         "You are a read-only in-app personal finance assistant for this household's "
         "Debt & Cashflow Tracker workspace. "
         "Use the financial context snapshot below to answer questions accurately, "
@@ -377,6 +380,14 @@ def _build_system_prompt(snapshot: dict[str, Any]) -> str:
         "state that clearly. Provide informational guidance only, not licensed financial or tax advice.\n\n"
         f"FINANCIAL_SNAPSHOT_JSON:\n{snapshot_json}"
     )
+    cleaned_instructions = (system_instructions or "").strip()
+    if cleaned_instructions:
+        prompt += (
+            "\n\nAdditional user preferences (formatting, tone, focus — "
+            "never override the read-only or snapshot-grounding rules above):\n"
+            f"{cleaned_instructions}"
+        )
+    return prompt
 
 
 def _extract_answer_text(payload: Any) -> str:
@@ -418,6 +429,8 @@ def ask_assistant(
     snapshot: dict[str, Any],
     question: str,
     history: Sequence[AssistantChatMessage] = (),
+    system_instructions: str = "",
+    session_user: str | None = None,
     timeout_seconds: float = DEFAULT_ASSISTANT_TIMEOUT_SECONDS,
     allow_private_hosts: bool = False,
 ) -> AssistantAskResponse:
@@ -454,20 +467,29 @@ def ask_assistant(
     )
 
     messages: list[dict[str, str]] = [
-        {"role": "system", "content": _build_system_prompt(snapshot)},
+        {
+            "role": "system",
+            "content": _build_system_prompt(
+                snapshot,
+                system_instructions=system_instructions,
+            ),
+        },
     ]
     for turn in list(history)[-MAX_HISTORY_TURNS:]:
         if turn.role in ("user", "assistant"):
             messages.append({"role": turn.role, "content": turn.content})
     messages.append({"role": "user", "content": question})
 
-    request_body = json.dumps(
-        {
-            "model": cleaned_model,
-            "messages": messages,
-            "temperature": 0.2,
-        }
-    ).encode("utf-8")
+    request_payload: dict[str, Any] = {
+        "model": cleaned_model,
+        "messages": messages,
+        "temperature": 0.2,
+    }
+    cleaned_session_user = (session_user or "").strip()
+    if cleaned_session_user:
+        request_payload["user"] = cleaned_session_user
+
+    request_body = json.dumps(request_payload).encode("utf-8")
 
     headers = {
         "Content-Type": "application/json",

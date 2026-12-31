@@ -714,6 +714,8 @@ def _table_needs_migration(
             "created_at",
         }
         return not required.issubset(existing_columns)
+    if table_name == "ai_assistant_settings":
+        return "system_instructions" not in existing_columns
     return False
 
 
@@ -733,6 +735,7 @@ def _migrate_sqlite_schema_if_needed(active_engine: Engine) -> None:
         "email_notification_settings",
         "email_notification_logs",
         "in_app_notifications",
+        "ai_assistant_settings",
     )
 
     existing_columns_by_table: dict[str, set[str]] = {}

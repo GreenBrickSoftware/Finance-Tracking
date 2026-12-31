@@ -204,6 +204,7 @@ EXPECTED_TABLES = {
         "model",
         "api_key_encrypted",
         "allow_member_access",
+        "system_instructions",
         "updated_at",
     },
 }
