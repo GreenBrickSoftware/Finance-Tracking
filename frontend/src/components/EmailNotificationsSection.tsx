@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Bell,
   CalendarClock,
+  CalendarDays,
   CheckCircle2,
   Eye,
   Lock,
@@ -31,6 +32,15 @@ interface EmailNotificationsSectionProps {
 
 const UPCOMING_DAY_OPTIONS = [1, 3, 7] as const;
 const LOW_BALANCE_DAY_OPTIONS = [7, 14, 21, 30] as const;
+const WEEKLY_SUMMARY_DAY_OPTIONS: Array<{ value: number; label: string }> = [
+  { value: 0, label: "Monday" },
+  { value: 1, label: "Tuesday" },
+  { value: 2, label: "Wednesday" },
+  { value: 3, label: "Thursday" },
+  { value: 4, label: "Friday" },
+  { value: 5, label: "Saturday" },
+  { value: 6, label: "Sunday" },
+];
 
 const HAS_CRLF_OR_CONTROL = /[\r\n\0]/;
 const RFC1123_HOSTNAME_REGEX =
@@ -77,6 +87,7 @@ const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = {
   upcoming: "Upcoming",
   low_balance: "Low Balance",
   missed: "Missed",
+  weekly_summary: "Weekly Summary",
 };
 
 function formatDateTime(iso: string | null | undefined): string {
@@ -123,6 +134,8 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
   const [lowBalanceDays, setLowBalanceDays] = useState<number[]>([7, 14, 21, 30]);
   const [lowBalanceThreshold, setLowBalanceThreshold] = useState("0.00");
   const [missedItemsEnabled, setMissedItemsEnabled] = useState(true);
+  const [weeklySummaryEnabled, setWeeklySummaryEnabled] = useState(false);
+  const [weeklySummaryDay, setWeeklySummaryDay] = useState(0);
 
   // Last-saved server snapshot (prevents Alert Rules saves from persisting dirty SMTP edits)
   const [savedSettings, setSavedSettings] = useState<EmailNotificationSettingsResponse | null>(null);
@@ -175,6 +188,14 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
     setLowBalanceDays(data.low_balance_days);
     setLowBalanceThreshold(data.low_balance_threshold.toFixed(2));
     setMissedItemsEnabled(data.missed_items_enabled);
+    setWeeklySummaryEnabled(Boolean(data.weekly_summary_enabled));
+    setWeeklySummaryDay(
+      Number.isInteger(data.weekly_summary_day) &&
+        data.weekly_summary_day >= 0 &&
+        data.weekly_summary_day <= 6
+        ? data.weekly_summary_day
+        : 0
+    );
     setLastSentAt(data.last_sent_at);
     setLastError(data.last_error);
     setRecentLogs(data.recent_logs);
@@ -328,6 +349,8 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
           low_balance_days: lowBalanceDays,
           low_balance_threshold: parsedThreshold,
           missed_items_enabled: missedItemsEnabled,
+          weekly_summary_enabled: weeklySummaryEnabled,
+          weekly_summary_day: weeklySummaryDay,
         });
         setSavedSettings(updated);
         setConfigured(updated.configured);
@@ -337,6 +360,8 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
         setLowBalanceDays(updated.low_balance_days);
         setLowBalanceThreshold(updated.low_balance_threshold.toFixed(2));
         setMissedItemsEnabled(updated.missed_items_enabled);
+        setWeeklySummaryEnabled(Boolean(updated.weekly_summary_enabled));
+        setWeeklySummaryDay(updated.weekly_summary_day);
         setLastSentAt(updated.last_sent_at);
         setLastError(updated.last_error);
         setRecentLogs(updated.recent_logs);
@@ -396,6 +421,12 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
         missed_items_enabled: savedSettings
           ? savedSettings.missed_items_enabled
           : missedItemsEnabled,
+        weekly_summary_enabled: savedSettings
+          ? savedSettings.weekly_summary_enabled
+          : weeklySummaryEnabled,
+        weekly_summary_day: savedSettings
+          ? savedSettings.weekly_summary_day
+          : weeklySummaryDay,
       });
       setSavedSettings(updated);
       setConfigured(updated.configured);
@@ -1000,6 +1031,49 @@ export function EmailNotificationsSection({ user }: EmailNotificationsSectionPro
                 Flags scheduled cashflows past their due date without a ledger entry and active debts
                 missing a payment in the current cycle.
               </p>
+            </div>
+
+            {/* Weekly Summary Email Rule */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CalendarDays className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                  <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Weekly Summary Email
+                  </span>
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={weeklySummaryEnabled}
+                    onChange={(e) => setWeeklySummaryEnabled(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 dark:border-slate-700"
+                  />
+                  <span>Active</span>
+                </label>
+              </div>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Sends a weekly household recap of balances, upcoming obligations, and recent debt
+                progress at your configured UTC check hour.
+              </p>
+              <div className="mt-3">
+                <label htmlFor="weekly-summary-day" className={labelClassName}>
+                  Delivery Day of Week
+                </label>
+                <select
+                  id="weekly-summary-day"
+                  disabled={!weeklySummaryEnabled}
+                  value={weeklySummaryDay}
+                  onChange={(e) => setWeeklySummaryDay(Number(e.target.value))}
+                  className={`${inputClassName} max-w-[200px] disabled:opacity-50`}
+                >
+                  {WEEKLY_SUMMARY_DAY_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 

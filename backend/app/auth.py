@@ -1,6 +1,7 @@
 from collections import defaultdict, deque
 from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
+import hashlib
 import ipaddress
 import json
 import secrets
@@ -12,12 +13,14 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from fastapi import Depends, HTTPException, Request, Response, status
 import jwt
 from jwt.exceptions import InvalidTokenError
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.database import get_db
-from app.models import User
-from app.schemas import UserRole
+from app.models import ApiToken, User, utcnow
+from app.schemas import ApiTokenScope, UserRole
+from app.schemas.api_token import VALID_API_TOKEN_SCOPES
 
 _password_hasher = PasswordHasher()
 # Precomputed Argon2id hash with identical parameters for constant-time login failure paths.
@@ -345,13 +348,209 @@ class SlidingWindowRateLimiter:
 login_rate_limiter = LoginRateLimiter()
 register_rate_limiter = SlidingWindowRateLimiter()
 password_change_rate_limiter = SlidingWindowRateLimiter()
+assistant_ask_rate_limiter = SlidingWindowRateLimiter()
 
 
 def reset_all_rate_limiters() -> None:
-    """Clear all in-memory authentication rate limiters (primarily for tests)."""
+    """Clear all in-memory authentication and abuse-protection rate limiters (primarily for tests)."""
     login_rate_limiter.reset()
     register_rate_limiter.reset()
     password_change_rate_limiter.reset()
+    assistant_ask_rate_limiter.reset()
+
+
+_READ_HTTP_METHODS: frozenset[str] = frozenset({"GET", "HEAD"})
+_WRITE_HTTP_METHODS: frozenset[str] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+API_TOKEN_LAST_USED_THROTTLE_SECONDS = 60
+
+
+def hash_api_token(raw_token: str) -> str:
+    """Return the SHA-256 hex digest of a raw Bearer API token."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def _as_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def parse_api_token_scopes(scopes_json: str) -> frozenset[str]:
+    """Parse stored JSON scope array into a frozenset of valid ApiTokenScope values."""
+    try:
+        raw = json.loads(scopes_json)
+    except (ValueError, TypeError):
+        return frozenset()
+    if not isinstance(raw, list):
+        return frozenset()
+    return frozenset(
+        item for item in raw if isinstance(item, str) and item in VALID_API_TOKEN_SCOPES
+    )
+
+
+def _matches_path_prefix(path: str, prefix: str) -> bool:
+    return path == prefix or path.startswith(f"{prefix}/")
+
+
+def resolve_api_token_access(method: str, path: str) -> tuple[bool, ApiTokenScope | None]:
+    """Resolve whether a Bearer API token may call (method, path) and which scope is required.
+
+    Fail-closed by default: any unmapped endpoint (including token management,
+    workspace members/invites, password change, account deletion, backup restore,
+    SMTP settings/actions, and AI assistant routes) returns (False, None).
+    """
+    upper_method = method.upper()
+    normalized_path = path.rstrip("/") or "/"
+
+    if normalized_path == "/api/auth/me" and upper_method in _READ_HTTP_METHODS:
+        return True, None
+
+    if (
+        _matches_path_prefix(normalized_path, "/api/debts")
+        or _matches_path_prefix(normalized_path, "/api/payments")
+        or _matches_path_prefix(normalized_path, "/api/debt-charges")
+    ):
+        if upper_method in _READ_HTTP_METHODS:
+            return True, ApiTokenScope.read_debts
+        if upper_method in _WRITE_HTTP_METHODS:
+            return True, ApiTokenScope.write_debts
+        return False, None
+
+    if _matches_path_prefix(normalized_path, "/api/assets"):
+        if upper_method in _READ_HTTP_METHODS:
+            return True, ApiTokenScope.read_assets
+        if upper_method in _WRITE_HTTP_METHODS:
+            return True, ApiTokenScope.write_assets
+        return False, None
+
+    if _matches_path_prefix(normalized_path, "/api/cashflows"):
+        if upper_method in _READ_HTTP_METHODS:
+            return True, ApiTokenScope.read_cashflows
+        if upper_method in _WRITE_HTTP_METHODS:
+            return True, ApiTokenScope.write_cashflows
+        return False, None
+
+    if _matches_path_prefix(normalized_path, "/api/analytics"):
+        if upper_method in _READ_HTTP_METHODS:
+            return True, ApiTokenScope.read_analytics
+        if (
+            upper_method == "POST"
+            and normalized_path == "/api/analytics/payoff-simulation"
+        ):
+            return True, ApiTokenScope.read_analytics
+        return False, None
+
+    if _matches_path_prefix(normalized_path, "/api/notifications/in-app"):
+        if upper_method in _READ_HTTP_METHODS:
+            return True, ApiTokenScope.read_notifications
+        if upper_method in _WRITE_HTTP_METHODS:
+            return True, ApiTokenScope.write_notifications
+        return False, None
+
+    if _matches_path_prefix(normalized_path, "/api/audit-logs"):
+        if upper_method in _READ_HTTP_METHODS:
+            return True, ApiTokenScope.read_audit
+        return False, None
+
+    if normalized_path == "/api/users/export" and upper_method in _READ_HTTP_METHODS:
+        return True, ApiTokenScope.read_export
+
+    return False, None
+
+
+def _extract_bearer_token(request: Request) -> str | None:
+    """Extract a Bearer credential from Authorization header, or None if not Bearer auth."""
+    auth_header = request.headers.get("authorization")
+    if auth_header is None:
+        return None
+    stripped = auth_header.strip()
+    if not stripped:
+        return None
+    scheme, sep, credential = stripped.partition(" ")
+    if scheme.lower() != "bearer":
+        return None
+    return credential.strip() if sep else ""
+
+
+def _authenticate_bearer_token(
+    raw_token: str,
+    request: Request,
+    db: Session,
+) -> User:
+    if not raw_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired API token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    token_hash = hash_api_token(raw_token)
+    api_token = db.scalar(select(ApiToken).where(ApiToken.token_hash == token_hash))
+    now = utcnow()
+    if (
+        api_token is None
+        or api_token.revoked_at is not None
+        or (api_token.expires_at is not None and _as_utc(api_token.expires_at) <= now)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired API token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    owner = db.get(User, api_token.workspace_owner_id)
+    if owner is None or owner.role != UserRole.owner.value:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired API token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    scopes = parse_api_token_scopes(api_token.scopes_json)
+    request.state.api_token_scopes = scopes
+    request.state.api_token_id = api_token.id
+
+    allowed, required_scope = resolve_api_token_access(request.method, request.url.path)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="API tokens are not permitted for this endpoint",
+        )
+    if required_scope is not None and required_scope.value not in scopes:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"API token lacks required scope: {required_scope.value}",
+        )
+
+    owner_id = owner.id
+    should_update_last_used = (
+        api_token.last_used_at is None
+        or (now - _as_utc(api_token.last_used_at))
+        >= timedelta(seconds=API_TOKEN_LAST_USED_THROTTLE_SECONDS)
+    )
+    if should_update_last_used:
+        db.execute(
+            update(ApiToken)
+            .where(ApiToken.id == api_token.id)
+            .values(last_used_at=now)
+        )
+        db.commit()
+
+        refreshed_owner = db.get(User, owner_id)
+        if refreshed_owner is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired API token",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return refreshed_owner
+
+    return owner
+
+
+def is_api_token_request(request: Request) -> bool:
+    """Return True when the current request authenticated via a Bearer API token."""
+    return getattr(request.state, "api_token_id", None) is not None
 
 
 def get_current_user(
@@ -359,7 +558,11 @@ def get_current_user(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> User:
-    """Authenticate request via HTTP-only JWT cookie and enforce user_id isolation."""
+    """Authenticate request via Bearer API token (when present) or HTTP-only JWT cookie."""
+    bearer_token = _extract_bearer_token(request)
+    if bearer_token is not None:
+        return _authenticate_bearer_token(bearer_token, request, db)
+
     token = request.cookies.get(settings.COOKIE_NAME)
     if not token:
         raise HTTPException(
@@ -386,6 +589,9 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session has been revoked",
         )
+
+    request.state.api_token_scopes = None
+    request.state.api_token_id = None
     return user
 
 
@@ -411,3 +617,49 @@ def require_roles(*allowed_roles: UserRole):
 
 require_owner = require_roles(UserRole.owner)
 require_writer = require_roles(UserRole.owner, UserRole.full)
+
+
+def require_cookie_auth(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """Require a browser cookie session and reject Bearer API token authentication."""
+    if is_api_token_request(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="API tokens are not permitted for this endpoint",
+        )
+    return current_user
+
+
+def require_cookie_owner(
+    request: Request,
+    current_user: User = Depends(require_owner),
+) -> User:
+    """Require an authenticated workspace owner using a browser cookie session (no API tokens)."""
+    if is_api_token_request(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="API tokens are not permitted for this endpoint",
+        )
+    return current_user
+
+
+def require_scope(scope: ApiTokenScope):
+    """Build a FastAPI dependency enforcing a specific ApiTokenScope for Bearer token requests."""
+
+    def _dependency(
+        request: Request,
+        current_user: User = Depends(get_current_user),
+    ) -> User:
+        token_scopes: frozenset[str] | None = getattr(
+            request.state, "api_token_scopes", None
+        )
+        if token_scopes is not None and scope.value not in token_scopes:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"API token lacks required scope: {scope.value}",
+            )
+        return current_user
+
+    return _dependency

@@ -8,7 +8,9 @@ import { BankRegisterPage } from "./pages/BankRegisterPage";
 import { BankingPage } from "./pages/BankingPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DebtsPage } from "./pages/DebtsPage";
+import { NotificationsPage } from "./pages/NotificationsPage";
 import { PayoffPlanPage } from "./pages/PayoffPlanPage";
+import { ReportsPage } from "./pages/ReportsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import type { UserResponse } from "./types/api";
 
@@ -17,6 +19,8 @@ const VALID_SECTIONS: NavSection[] = [
   "debts",
   "payoff-plan",
   "banking",
+  "reports",
+  "notifications",
   "settings",
 ];
 
@@ -83,6 +87,8 @@ export default function App() {
   const [user, setUser] = useState<UserResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
+  const [assistantStatusRefreshKey, setAssistantStatusRefreshKey] = useState<number>(0);
   const [route, setRoute] = useState<ParsedRoute>(parseRouteLocation);
   const activeSection = route.section;
 
@@ -113,11 +119,36 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!user) {
+      setUnreadNotificationsCount(0);
+      return;
+    }
+    let active = true;
+    void api
+      .listInAppNotifications({ limit: 1 })
+      .then((res) => {
+        if (active) {
+          setUnreadNotificationsCount(res.unread_count);
+        }
+      })
+      .catch(() => {
+        // Ignore lightweight badge fetch errors.
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  useEffect(() => {
     function handleHashChange() {
       setRoute(parseRouteLocation());
     }
     window.addEventListener("hashchange", handleHashChange);
     return () => window.removeEventListener("hashchange", handleHashChange);
+  }, []);
+
+  const handleAssistantStatusChanged = useCallback(() => {
+    setAssistantStatusRefreshKey((prev) => prev + 1);
   }, []);
 
   const handleSelectSection = useCallback((section: NavSection) => {
@@ -152,12 +183,14 @@ export default function App() {
       // Clear local session state even if network logout fails.
     } finally {
       setUser(null);
+      setUnreadNotificationsCount(0);
       setAuthNotice("You have been signed out.");
     }
   }
 
   function handleAccountDeleted() {
     setUser(null);
+    setUnreadNotificationsCount(0);
     setAuthNotice("Your account and all associated financial data have been permanently deleted.");
   }
 
@@ -199,6 +232,9 @@ export default function App() {
       theme={theme}
       onToggleTheme={toggleTheme}
       onLogout={handleLogout}
+      unreadNotificationsCount={unreadNotificationsCount}
+      onUnreadNotificationsCountChange={setUnreadNotificationsCount}
+      assistantStatusRefreshKey={assistantStatusRefreshKey}
     >
       {activeSection === "dashboard" && <DashboardPage onNavigate={handleSelectSection} />}
       {activeSection === "debts" && <DebtsPage onNavigate={handleSelectSection} />}
@@ -214,8 +250,16 @@ export default function App() {
         ) : (
           <BankingPage onOpenRegister={handleOpenBankRegister} />
         ))}
+      {activeSection === "reports" && <ReportsPage />}
+      {activeSection === "notifications" && (
+        <NotificationsPage onUnreadCountChange={setUnreadNotificationsCount} />
+      )}
       {activeSection === "settings" && (
-        <SettingsPage user={user} onAccountDeleted={handleAccountDeleted} />
+        <SettingsPage
+          user={user}
+          onAccountDeleted={handleAccountDeleted}
+          onAssistantStatusChanged={handleAssistantStatusChanged}
+        />
       )}
     </Layout>
   );

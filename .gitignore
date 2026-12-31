@@ -28,8 +28,9 @@ frontend/.vite/
 backend/static/
 *.tsbuildinfo
 
-# OS / Editor
+# OS / Editor / Local Runtime
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+.openclaw/

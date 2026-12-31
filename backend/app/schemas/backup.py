@@ -321,6 +321,8 @@ class BackupEmailNotificationSettingsItem(BaseModel):
     )
     missed_items_enabled: bool = True
     digest_hour_utc: int = Field(default=13, ge=0, le=23)
+    weekly_summary_enabled: bool = False
+    weekly_summary_day: int = Field(default=0, ge=0, le=6)
     last_evaluated_at: datetime | None = None
     last_sent_at: datetime | None = None
     last_error: str | None = None

@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     REGISTER_RATE_LIMIT_WINDOW_SECONDS: int = 300
     PASSWORD_CHANGE_RATE_LIMIT_ATTEMPTS: int = 5
     PASSWORD_CHANGE_RATE_LIMIT_WINDOW_SECONDS: int = 300
+    ASSISTANT_ASK_RATE_LIMIT_ATTEMPTS: int = 20
+    ASSISTANT_ASK_RATE_LIMIT_WINDOW_SECONDS: int = 60
 
     SMTP_ENCRYPTION_KEY: str | None = None
     SMTP_ENCRYPTION_FALLBACK_KEYS: str = ""
@@ -51,6 +53,7 @@ class Settings(BaseSettings):
     SMTP_TIMEOUT_SECONDS: int = 15
     SMTP_ALLOW_PRIVATE_HOSTS: bool = False
     SMTP_ALLOWED_PORTS: str = "25,465,587,2525"
+    ASSISTANT_ALLOW_PRIVATE_HOSTS: bool = False
 
     @field_validator("DATABASE_URL", "SMTP_ENCRYPTION_KEY", mode="before")
     @classmethod

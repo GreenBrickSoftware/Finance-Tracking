@@ -34,6 +34,7 @@ from app.schemas.backup import (
     BackupScheduledCashflowItem,
     BackupScheduledDebtChargeItem,
 )
+from app.services.audit_service import record_audit
 from app.services.notification_service import dump_day_list
 from app.services.payoff_engine import serialize_plan_snapshot_fields
 
@@ -628,6 +629,8 @@ def _insert_remapped_backup(
             low_balance_threshold=es.low_balance_threshold,
             missed_items_enabled=es.missed_items_enabled,
             digest_hour_utc=es.digest_hour_utc,
+            weekly_summary_enabled=es.weekly_summary_enabled,
+            weekly_summary_day=es.weekly_summary_day,
             last_evaluated_at=es.last_evaluated_at,
             last_sent_at=es.last_sent_at,
             last_error=es.last_error,
@@ -703,6 +706,18 @@ def restore_user_backup(
             user_id=current_user.id,
             validated=validated,
             preserved_smtp_password=preserved_smtp_password,
+        )
+        record_audit(
+            db,
+            workspace_owner_id=current_user.id,
+            actor_user=current_user,
+            action="backup.restored",
+            entity_type="backup",
+            summary=(
+                f"Restored workspace backup ({validated.counts.debt_accounts} debts, "
+                f"{validated.counts.asset_accounts} assets, "
+                f"{validated.counts.cashflow_ledger} ledger entries)"
+            ),
         )
         db.commit()
     except Exception:

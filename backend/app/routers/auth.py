@@ -10,6 +10,7 @@ from app.auth import (
     decode_access_token_claims,
     get_client_ip,
     get_current_user,
+    get_workspace_owner_id,
     hash_password,
     login_rate_limiter,
     register_rate_limiter,
@@ -26,6 +27,7 @@ from app.schemas import (
     UserRegisterRequest,
     UserResponse,
 )
+from app.services.audit_service import record_audit
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -92,6 +94,16 @@ def register(
     )
     db.add(user)
     try:
+        db.flush()
+        record_audit(
+            db,
+            workspace_owner_id=user.id,
+            actor_user=user,
+            action="auth.register",
+            entity_type="user",
+            entity_id=user.id,
+            summary=f"Registered account '{user.username}'",
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -140,6 +152,16 @@ def login(
         )
 
     login_rate_limiter.clear_failures(request, settings)
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(user),
+        actor_user=user,
+        action="auth.login",
+        entity_type="user",
+        entity_id=user.id,
+        summary=f"Signed in as '{user.username}'",
+    )
+    db.commit()
     token = create_access_token(user.id, settings, token_version=user.token_version)
     set_session_cookie(response, request, token, settings)
     return UserResponse.model_validate(user)
@@ -161,6 +183,15 @@ def logout(
             if user is not None and int(user.token_version or 1) == claims[1]:
                 user.token_version = int(user.token_version or 1) + 1
                 db.add(user)
+                record_audit(
+                    db,
+                    workspace_owner_id=get_workspace_owner_id(user),
+                    actor_user=user,
+                    action="auth.logout",
+                    entity_type="user",
+                    entity_id=user.id,
+                    summary=f"Signed out '{user.username}'",
+                )
                 db.commit()
     clear_session_cookie(response, request, settings)
     return MessageResponse(detail="Logged out")

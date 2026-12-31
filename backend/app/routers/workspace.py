@@ -32,6 +32,7 @@ from app.schemas import (
     WorkspaceMemberCreateRequest,
     WorkspaceMemberUpdateRequest,
 )
+from app.services.audit_service import record_audit
 from app.services.crypto_service import CredentialDecryptionError, decrypt_secret
 from app.services.email_service import (
     EmailDeliveryError,
@@ -211,6 +212,16 @@ def create_workspace_member(
     )
     db.add(member)
     try:
+        db.flush()
+        record_audit(
+            db,
+            workspace_owner_id=owner_id,
+            actor_user=current_user,
+            action="member.created",
+            entity_type="member",
+            entity_id=member.id,
+            summary=f"Created workspace member '{member.username}' ({member.role})",
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -238,13 +249,26 @@ def update_workspace_member(
         )
 
     member = _get_member_or_404(db, member_id, owner_id)
+    changes: list[str] = []
     if payload.role is not None:
         member.role = payload.role.value
+        changes.append(f"role={member.role}")
     if payload.password is not None:
         member.password_hash = hash_password(payload.password)
         member.token_version = (member.token_version or 1) + 1
+        changes.append("password reset")
 
     db.add(member)
+    if changes:
+        record_audit(
+            db,
+            workspace_owner_id=owner_id,
+            actor_user=current_user,
+            action="member.updated",
+            entity_type="member",
+            entity_id=member.id,
+            summary=f"Updated workspace member '{member.username}' ({', '.join(changes)})",
+        )
     db.commit()
     db.refresh(member)
     return UserResponse.model_validate(member)
@@ -265,7 +289,18 @@ def delete_workspace_member(
         )
 
     member = _get_member_or_404(db, member_id, owner_id)
+    removed_id = member.id
+    removed_username = member.username
     db.delete(member)
+    record_audit(
+        db,
+        workspace_owner_id=owner_id,
+        actor_user=current_user,
+        action="member.removed",
+        entity_type="member",
+        entity_id=removed_id,
+        summary=f"Removed workspace member '{removed_username}'",
+    )
     db.commit()
     return MessageResponse(detail="Member removed")
 
@@ -329,6 +364,16 @@ async def create_workspace_invite(
         expires_at=now + timedelta(days=payload.expires_in_days),
     )
     db.add(invite)
+    db.flush()
+    record_audit(
+        db,
+        workspace_owner_id=owner_id,
+        actor_user=current_user,
+        action="invite.created",
+        entity_type="invite",
+        entity_id=invite.id,
+        summary=f"Created {invite.role} invite for '{invite.email}'",
+    )
     db.commit()
     db.refresh(invite)
 
@@ -429,6 +474,15 @@ def revoke_workspace_invite(
     if invite.revoked_at is None:
         invite.revoked_at = datetime.now(timezone.utc)
         db.add(invite)
+        record_audit(
+            db,
+            workspace_owner_id=owner_id,
+            actor_user=current_user,
+            action="invite.revoked",
+            entity_type="invite",
+            entity_id=invite.id,
+            summary=f"Revoked invite for '{invite.email}'",
+        )
         db.commit()
     return MessageResponse(detail="Invitation revoked")
 
@@ -506,6 +560,15 @@ def accept_workspace_invite(
         invite.accepted_at = datetime.now(timezone.utc)
         invite.accepted_by_user_id = user.id
         db.add(invite)
+        record_audit(
+            db,
+            workspace_owner_id=invite.workspace_owner_id,
+            actor_user=user,
+            action="invite.accepted",
+            entity_type="invite",
+            entity_id=invite.id,
+            summary=f"Accepted {user.role} invite as '{user.username}'",
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()

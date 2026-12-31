@@ -98,6 +98,46 @@ export function formatMonthYear(iso: string | null | undefined): string {
   });
 }
 
+const ISO_TZ_SUFFIX_REGEX = /(?:[Zz]|[+-]\d{2}:?\d{2})$/;
+
+function parseIsoDateTime(iso: string): Date {
+  const trimmed = iso.trim();
+  const normalized =
+    trimmed.includes("T") && !ISO_TZ_SUFFIX_REGEX.test(trimmed)
+      ? `${trimmed}Z`
+      : trimmed;
+  return new Date(normalized);
+}
+
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const parsed = parseIsoDateTime(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+export function formatRelativeTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const parsed = parseIsoDateTime(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  const diffMs = Date.now() - parsed.getTime();
+  const diffSec = Math.round(diffMs / 1000);
+  if (diffSec < 60) return "just now";
+  const diffMin = Math.round(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.round(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.round(diffHr / 24);
+  if (diffDay < 7) return `${diffDay}d ago`;
+  return formatDate(iso);
+}
+
 export function daysUntilDate(iso: string, fromDate: Date = new Date()): number {
   const start = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
   const target = parseIsoDate(iso);

@@ -10,6 +10,9 @@ import {
   Trash2,
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
+import { AiAssistantSettingsSection } from "../components/AiAssistantSettingsSection";
+import { ApiTokensSection } from "../components/ApiTokensSection";
+import { AuditLogSection } from "../components/AuditLogSection";
 import { BackupRestoreSection } from "../components/BackupRestoreSection";
 import { EmailNotificationsSection } from "../components/EmailNotificationsSection";
 import { UsersAndAccessSection } from "../components/UsersAndAccessSection";
@@ -19,9 +22,14 @@ import { formatDate } from "../utils/format";
 interface SettingsPageProps {
   user: UserResponse;
   onAccountDeleted: () => void;
+  onAssistantStatusChanged?: () => void;
 }
 
-export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
+export function SettingsPage({
+  user,
+  onAccountDeleted,
+  onAssistantStatusChanged,
+}: SettingsPageProps) {
   const isOwner = user.role === "owner";
   const roleLabel =
     user.role === "owner" ? "Owner" : user.role === "full" ? "Full" : "Read Only";
@@ -168,6 +176,15 @@ export function SettingsPage({ user, onAccountDeleted }: SettingsPageProps) {
 
       {/* Email Notifications & SMTP Relay (Owner Only) */}
       {isOwner && <EmailNotificationsSection key={notificationsRefreshKey} user={user} />}
+
+      {/* In-App AI Assistant (Owner Only) */}
+      {isOwner && <AiAssistantSettingsSection onStatusChanged={onAssistantStatusChanged} />}
+
+      {/* Fine-Grained API Tokens (Owner Only) */}
+      {isOwner && <ApiTokensSection />}
+
+      {/* Household Audit Trail (Owner Only) */}
+      {isOwner && <AuditLogSection />}
 
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Change Password */}

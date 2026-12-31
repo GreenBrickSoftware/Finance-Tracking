@@ -679,13 +679,15 @@ def _table_needs_migration(
             "low_balance_threshold",
             "missed_items_enabled",
             "digest_hour_utc",
+            "weekly_summary_enabled",
+            "weekly_summary_day",
             "last_evaluated_at",
             "last_sent_at",
             "last_error",
             "created_at",
             "updated_at",
         }
-        return not required.issubset(existing_columns)
+        return not required.issubset(existing_columns) or "weekly_summary_day" not in create_sql
     if table_name == "email_notification_logs":
         required = {
             "user_id",
@@ -696,6 +698,20 @@ def _table_needs_migration(
             "status",
             "error_message",
             "sent_at",
+        }
+        return not required.issubset(existing_columns) or "'weekly_summary'" not in create_sql
+    if table_name == "in_app_notifications":
+        required = {
+            "workspace_owner_id",
+            "notification_type",
+            "dedupe_key",
+            "title",
+            "body",
+            "severity",
+            "is_read",
+            "is_dismissed",
+            "read_at",
+            "created_at",
         }
         return not required.issubset(existing_columns)
     return False
@@ -716,6 +732,7 @@ def _migrate_sqlite_schema_if_needed(active_engine: Engine) -> None:
         "cashflow_ledger",
         "email_notification_settings",
         "email_notification_logs",
+        "in_app_notifications",
     )
 
     existing_columns_by_table: dict[str, set[str]] = {}
@@ -914,6 +931,42 @@ def _migrate_non_sqlite_schema_if_needed(active_engine: Engine) -> None:
                             idx.name,
                             table_name,
                         )
+
+        if "email_notification_logs" in existing_tables:
+            log_checks = inspector.get_check_constraints("email_notification_logs")
+            log_type_ck = next(
+                (ck for ck in log_checks if ck.get("name") == "ck_email_notification_logs_type"),
+                None,
+            )
+            log_type_sql = str((log_type_ck or {}).get("sqltext") or "")
+            if "'weekly_summary'" not in log_type_sql:
+                conn.execute(
+                    text(
+                        'ALTER TABLE "email_notification_logs" '
+                        'DROP CONSTRAINT IF EXISTS "ck_email_notification_logs_type"'
+                    )
+                )
+                conn.execute(
+                    text(
+                        'ALTER TABLE "email_notification_logs" '
+                        'ADD CONSTRAINT "ck_email_notification_logs_type" '
+                        "CHECK (notification_type IN ('test', 'digest', 'upcoming', 'low_balance', 'missed', 'weekly_summary'))"
+                    )
+                )
+
+        if "email_notification_settings" in existing_tables:
+            settings_checks = inspector.get_check_constraints("email_notification_settings")
+            settings_check_names = {
+                ck.get("name") for ck in settings_checks if ck.get("name")
+            }
+            if "ck_email_notification_settings_weekly_summary_day" not in settings_check_names:
+                conn.execute(
+                    text(
+                        'ALTER TABLE "email_notification_settings" '
+                        'ADD CONSTRAINT "ck_email_notification_settings_weekly_summary_day" '
+                        "CHECK (weekly_summary_day >= 0 AND weekly_summary_day <= 6)"
+                    )
+                )
 
 
 def _ensure_sqlite_indexes(active_engine: Engine) -> None:

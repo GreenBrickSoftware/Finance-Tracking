@@ -21,6 +21,7 @@ from app.schemas.analytics import (
     CashflowForecastResponse,
     DashboardSummaryResponse,
     DebtSummaryResponse,
+    HistoricalReportResponse,
     PayoffComparisonResponse,
     PayoffPlanComparisonResponse,
     PayoffPlanResponse,
@@ -28,7 +29,9 @@ from app.schemas.analytics import (
     PayoffSimulationRequest,
 )
 from app.schemas.common import MessageResponse, PayoffStrategy, quantize_money
+from app.services.audit_service import record_audit
 from app.services.forecast_engine import compute_cashflow_forecast, compute_dashboard_summary
+from app.services.report_service import compute_historical_report
 from app.services.payoff_engine import (
     ZERO,
     build_plan_monthly_schedule,
@@ -223,6 +226,16 @@ def upsert_active_payoff_plan(
         plan.updated_at = now
         db.add(plan)
 
+    db.flush()
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="payoff_plan.saved",
+        entity_type="payoff_plan",
+        entity_id=plan.id,
+        summary=f"Saved {plan.strategy} payoff plan (${plan.target_monthly_payment:.2f}/mo)",
+    )
     db.commit()
     db.refresh(plan)
     return plan_model_to_response(plan)
@@ -238,7 +251,17 @@ def delete_active_payoff_plan(
         select(PayoffPlan).where(PayoffPlan.user_id == get_workspace_owner_id(current_user))
     )
     if plan is not None:
+        plan_id = plan.id
         db.delete(plan)
+        record_audit(
+            db,
+            workspace_owner_id=get_workspace_owner_id(current_user),
+            actor_user=current_user,
+            action="payoff_plan.deleted",
+            entity_type="payoff_plan",
+            entity_id=plan_id,
+            summary="Cleared active payoff plan",
+        )
         db.commit()
     return MessageResponse(detail="Active payoff plan cleared")
 
@@ -379,3 +402,48 @@ def get_dashboard_summary(
         cashflows,
         scheduled_debt_charges=scheduled_charges,
     )
+
+
+@router.get("/reports/history", response_model=HistoricalReportResponse)
+def get_historical_report(
+    from_month: str | None = Query(default=None),
+    to_month: str | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> HistoricalReportResponse:
+    """Return reconstructed end-of-month debt balances, monthly activity, and current snapshot totals."""
+    owner_id = get_workspace_owner_id(current_user)
+    debts = list(
+        db.scalars(
+            select(DebtAccount)
+            .where(DebtAccount.user_id == owner_id)
+            .order_by(DebtAccount.id.asc())
+        )
+    )
+    payments = list(
+        db.scalars(
+            select(DebtPayment)
+            .where(DebtPayment.user_id == owner_id)
+            .order_by(DebtPayment.payment_date.asc(), DebtPayment.id.asc())
+        )
+    )
+    assets = list(
+        db.scalars(
+            select(AssetAccount)
+            .where(AssetAccount.user_id == owner_id)
+            .order_by(AssetAccount.id.asc())
+        )
+    )
+    try:
+        return compute_historical_report(
+            debts,
+            payments,
+            assets,
+            from_month=from_month,
+            to_month=to_month,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc

@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.common import AprDecimal, MoneyDecimal, PayoffStrategy
+from app.schemas.common import AprDecimal, DebtCategory, MoneyDecimal, PayoffStrategy
 
 PlanStrategy = Literal["avalanche", "snowball"]
 PlanStatus = Literal["ahead", "on_track", "behind"]
@@ -264,3 +264,48 @@ class DashboardSummaryResponse(BaseModel):
     upcoming_14d_obligations_amount: MoneyDecimal = Decimal("0.00")
     estimated_monthly_debt_charges: MoneyDecimal = Decimal("0.00")
     estimated_debt_free_date: date | None = None
+
+
+class HistoricalMonthPoint(BaseModel):
+    month: str
+    ending_debt_balance: MoneyDecimal
+    payments: MoneyDecimal
+    charges: MoneyDecimal
+    interest: MoneyDecimal
+    fees: MoneyDecimal
+    adjustments: MoneyDecimal
+    net_balance_change: MoneyDecimal
+
+
+class HistoricalDebtSummary(BaseModel):
+    debt_account_id: int
+    name: str
+    category: DebtCategory
+    is_active: bool
+    starting_balance: MoneyDecimal
+    ending_balance: MoneyDecimal
+    current_balance: MoneyDecimal
+    total_payments: MoneyDecimal
+    total_charges: MoneyDecimal
+    total_interest: MoneyDecimal
+    total_fees: MoneyDecimal
+    total_adjustments: MoneyDecimal
+    net_balance_change: MoneyDecimal
+
+
+class HistoricalReportResponse(BaseModel):
+    from_month: str
+    to_month: str
+    months: list[HistoricalMonthPoint]
+    total_payments: MoneyDecimal
+    total_charges: MoneyDecimal
+    total_interest: MoneyDecimal
+    total_fees: MoneyDecimal
+    total_adjustments: MoneyDecimal
+    current_total_debt: MoneyDecimal
+    current_total_assets: MoneyDecimal
+    current_liquid_assets: MoneyDecimal
+    current_investment_assets: MoneyDecimal
+    current_property_total: MoneyDecimal
+    current_net_worth: MoneyDecimal
+    debts: list[HistoricalDebtSummary]

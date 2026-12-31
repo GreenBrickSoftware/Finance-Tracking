@@ -32,7 +32,10 @@ from app.database import (
     should_serialize_sqlite_writes,
 )
 from app.routers.analytics import router as analytics_router
+from app.routers.api_tokens import router as api_tokens_router
 from app.routers.assets import router as assets_router
+from app.routers.assistant import router as assistant_router
+from app.routers.audit import router as audit_router
 from app.routers.auth import router as auth_router
 from app.routers.cashflows import router as cashflows_router
 from app.routers.debts import router as debts_router
@@ -354,6 +357,9 @@ def create_app(static_dir: Path | str | None = None) -> FastAPI:
     application.include_router(cashflows_router)
     application.include_router(analytics_router)
     application.include_router(notifications_router)
+    application.include_router(audit_router)
+    application.include_router(api_tokens_router)
+    application.include_router(assistant_router)
 
     @application.get("/health", response_model=HealthResponse, tags=["system"])
     def health_check(db: Session = Depends(get_db)) -> HealthResponse:

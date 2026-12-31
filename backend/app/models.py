@@ -12,6 +12,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     false,
     func,
     text,
@@ -131,6 +132,30 @@ class User(Base):
     )
     email_notification_logs: Mapped[list["EmailNotificationLog"]] = relationship(
         back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    audit_logs: Mapped[list["AuditLog"]] = relationship(
+        back_populates="workspace_owner",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        foreign_keys="AuditLog.workspace_owner_id",
+    )
+    in_app_notifications: Mapped[list["InAppNotification"]] = relationship(
+        back_populates="workspace_owner",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        foreign_keys="InAppNotification.workspace_owner_id",
+    )
+    api_tokens: Mapped[list["ApiToken"]] = relationship(
+        back_populates="workspace_owner",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        foreign_keys="ApiToken.workspace_owner_id",
+    )
+    ai_assistant_settings: Mapped["AiAssistantSettings | None"] = relationship(
+        back_populates="user",
+        uselist=False,
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
@@ -566,6 +591,10 @@ class EmailNotificationSettings(Base):
             "digest_hour_utc >= 0 AND digest_hour_utc <= 23",
             name="ck_email_notification_settings_digest_hour_utc",
         ),
+        CheckConstraint(
+            "weekly_summary_day >= 0 AND weekly_summary_day <= 6",
+            name="ck_email_notification_settings_weekly_summary_day",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -606,6 +635,12 @@ class EmailNotificationSettings(Base):
         Boolean, nullable=False, default=True, server_default=true()
     )
     digest_hour_utc: Mapped[int] = mapped_column(Integer, nullable=False, default=13)
+    weekly_summary_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    weekly_summary_day: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
     last_evaluated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -625,7 +660,7 @@ class EmailNotificationLog(Base):
     __tablename__ = "email_notification_logs"
     __table_args__ = (
         CheckConstraint(
-            "notification_type IN ('test', 'digest', 'upcoming', 'low_balance', 'missed')",
+            "notification_type IN ('test', 'digest', 'upcoming', 'low_balance', 'missed', 'weekly_summary')",
             name="ck_email_notification_logs_type",
         ),
         CheckConstraint(
@@ -696,3 +731,154 @@ class WorkspaceInvite(Base):
     )
     created_by_user: Mapped["User | None"] = relationship(foreign_keys=[created_by_user_id])
     accepted_by_user: Mapped["User | None"] = relationship(foreign_keys=[accepted_by_user_id])
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_owner_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    actor_user_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    actor_username: Mapped[str] = mapped_column(String(100), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    entity_type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    summary: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, index=True
+    )
+
+    workspace_owner: Mapped["User"] = relationship(
+        back_populates="audit_logs",
+        foreign_keys=[workspace_owner_id],
+    )
+    actor_user: Mapped["User | None"] = relationship(foreign_keys=[actor_user_id])
+
+
+class InAppNotification(Base):
+    __tablename__ = "in_app_notifications"
+    __table_args__ = (
+        CheckConstraint(
+            "notification_type IN ('upcoming', 'low_balance', 'missed', 'weekly_summary')",
+            name="ck_in_app_notifications_type",
+        ),
+        CheckConstraint(
+            "severity IN ('info', 'warning', 'danger')",
+            name="ck_in_app_notifications_severity",
+        ),
+        UniqueConstraint(
+            "workspace_owner_id",
+            "dedupe_key",
+            name="uq_in_app_notifications_owner_dedupe",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_owner_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    notification_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    dedupe_key: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    severity: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="info",
+        server_default=text("'info'"),
+    )
+    is_read: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    is_dismissed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, index=True
+    )
+
+    workspace_owner: Mapped["User"] = relationship(
+        back_populates="in_app_notifications",
+        foreign_keys=[workspace_owner_id],
+    )
+
+
+class ApiToken(Base):
+    __tablename__ = "api_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    workspace_owner_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    token_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    scopes_json: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    workspace_owner: Mapped["User"] = relationship(
+        back_populates="api_tokens",
+        foreign_keys=[workspace_owner_id],
+    )
+    created_by_user: Mapped["User | None"] = relationship(foreign_keys=[created_by_user_id])
+
+
+class AiAssistantSettings(Base):
+    __tablename__ = "ai_assistant_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    provider_name: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="OpenClaw", server_default=text("'OpenClaw'")
+    )
+    base_url: Mapped[str] = mapped_column(
+        String(500), nullable=False, default="", server_default=text("''")
+    )
+    model: Mapped[str] = mapped_column(
+        String(150), nullable=False, default="", server_default=text("''")
+    )
+    api_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    allow_member_access: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=true()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    user: Mapped["User"] = relationship(back_populates="ai_assistant_settings")

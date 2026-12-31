@@ -118,7 +118,7 @@
           "auth"
         ],
         "summary": "Logout",
-        "description": "Clear the authenticated user's session cookie.",
+        "description": "Revoke active JWT sessions for the caller and clear the session cookie.",
         "operationId": "logout_api_auth_logout_post",
         "responses": {
           "200": {
@@ -1794,7 +1794,7 @@
           "assets"
         ],
         "summary": "Create Asset",
-        "description": "Create a manual-entry checking, savings, investment, or property account.",
+        "description": "Create a manual-entry checking, savings, investment, annuity, or property account.",
         "operationId": "create_asset_api_assets_post",
         "requestBody": {
           "required": true,
@@ -3262,6 +3262,72 @@
         }
       }
     },
+    "/api/analytics/reports/history": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Get Historical Report",
+        "description": "Return reconstructed end-of-month debt balances, monthly activity, and current snapshot totals.",
+        "operationId": "get_historical_report_api_analytics_reports_history_get",
+        "parameters": [
+          {
+            "name": "from_month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Month"
+            }
+          },
+          {
+            "name": "to_month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoricalReportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/notifications/settings": {
       "get": {
         "tags": [
@@ -3426,6 +3492,535 @@
         }
       }
     },
+    "/api/notifications/in-app": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "List In App Notifications",
+        "description": "List in-app notifications for the authenticated user's household workspace.",
+        "operationId": "list_in_app_notifications_api_notifications_in_app_get",
+        "parameters": [
+          {
+            "name": "unread_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Unread Only"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InAppNotificationListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/in-app/refresh": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Refresh In App Notifications",
+        "description": "Evaluate household alerts and upsert deduplicated in-app notifications.",
+        "operationId": "refresh_in_app_notifications_api_notifications_in_app_refresh_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InAppNotificationListResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/in-app/read-all": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Mark All In App Notifications Read",
+        "description": "Mark all unread in-app notifications for the workspace as read.",
+        "operationId": "mark_all_in_app_notifications_read_api_notifications_in_app_read_all_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/in-app/{notification_id}/read": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Mark In App Notification Read",
+        "description": "Mark a single in-app notification as read.",
+        "operationId": "mark_in_app_notification_read_api_notifications_in_app__notification_id__read_post",
+        "parameters": [
+          {
+            "name": "notification_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Notification Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InAppNotificationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/in-app/{notification_id}": {
+      "delete": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Dismiss In App Notification",
+        "description": "Soft-dismiss a single in-app notification so it does not reappear on refresh.",
+        "operationId": "dismiss_in_app_notification_api_notifications_in_app__notification_id__delete",
+        "parameters": [
+          {
+            "name": "notification_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Notification Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/audit-logs": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "List Audit Logs",
+        "description": "List household audit log entries for the authenticated owner's workspace.",
+        "operationId": "list_audit_logs_api_audit_logs_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          },
+          {
+            "name": "entity_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 48
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entity Type"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditLogListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/tokens": {
+      "get": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "List Api Tokens",
+        "description": "List all workspace API tokens without exposing raw tokens or hashes.",
+        "operationId": "list_api_tokens_api_users_tokens_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ApiTokenResponse"
+                  },
+                  "type": "array",
+                  "title": "Response List Api Tokens Api Users Tokens Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "Create Api Token",
+        "description": "Create a fine-grained Bearer API token; returns the plaintext token once.",
+        "operationId": "create_api_token_api_users_tokens_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenCreateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/tokens/{token_id}": {
+      "delete": {
+        "tags": [
+          "api-tokens"
+        ],
+        "summary": "Revoke Api Token",
+        "description": "Revoke an API token immediately so it can no longer authenticate requests.",
+        "operationId": "revoke_api_token_api_users_tokens__token_id__delete",
+        "parameters": [
+          {
+            "name": "token_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Token Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistant/settings": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "summary": "Get Assistant Settings",
+        "description": "Return the workspace owner's AI assistant settings without exposing stored API keys.",
+        "operationId": "get_assistant_settings_api_assistant_settings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiAssistantSettingsResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "assistant"
+        ],
+        "summary": "Upsert Assistant Settings",
+        "description": "Create or update AI assistant settings; binds encrypted API key to base_url.",
+        "operationId": "upsert_assistant_settings_api_assistant_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiAssistantSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiAssistantSettingsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistant/status": {
+      "get": {
+        "tags": [
+          "assistant"
+        ],
+        "summary": "Get Assistant Status",
+        "description": "Return whether the AI assistant is enabled and available for the current user.",
+        "operationId": "get_assistant_status_api_assistant_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiAssistantStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistant/ask": {
+      "post": {
+        "tags": [
+          "assistant"
+        ],
+        "summary": "Ask Ai Assistant",
+        "description": "Proxy a read-only question with compact financial context to the configured AI provider.",
+        "operationId": "ask_ai_assistant_api_assistant_ask_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantAskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantAskResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "tags": [
@@ -3451,6 +4046,359 @@
   },
   "components": {
     "schemas": {
+      "AiAssistantSettingsResponse": {
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "title": "Configured",
+            "default": false
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "provider_name": {
+            "type": "string",
+            "title": "Provider Name",
+            "default": "OpenClaw"
+          },
+          "base_url": {
+            "type": "string",
+            "title": "Base Url",
+            "default": ""
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "default": ""
+          },
+          "has_api_key": {
+            "type": "boolean",
+            "title": "Has Api Key",
+            "default": false
+          },
+          "allow_member_access": {
+            "type": "boolean",
+            "title": "Allow Member Access",
+            "default": true
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "title": "AiAssistantSettingsResponse"
+      },
+      "AiAssistantSettingsUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "provider_name": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Provider Name",
+            "default": "OpenClaw"
+          },
+          "base_url": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Base Url",
+            "default": ""
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "Model",
+            "default": ""
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "clear_api_key": {
+            "type": "boolean",
+            "title": "Clear Api Key",
+            "default": false
+          },
+          "allow_member_access": {
+            "type": "boolean",
+            "title": "Allow Member Access",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "AiAssistantSettingsUpdate"
+      },
+      "AiAssistantStatusResponse": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "default": false
+          },
+          "provider_name": {
+            "type": "string",
+            "title": "Provider Name",
+            "default": "OpenClaw"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "AiAssistantStatusResponse"
+      },
+      "ApiTokenCreateRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenScope"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Scopes"
+          },
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 365.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "scopes"
+        ],
+        "title": "ApiTokenCreateRequest"
+      },
+      "ApiTokenCreateResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "token_prefix": {
+            "type": "string",
+            "title": "Token Prefix"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenScope"
+            },
+            "type": "array",
+            "title": "Scopes"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApiTokenStatus"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "token_prefix",
+          "scopes",
+          "status",
+          "created_at",
+          "token"
+        ],
+        "title": "ApiTokenCreateResponse"
+      },
+      "ApiTokenResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "token_prefix": {
+            "type": "string",
+            "title": "Token Prefix"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenScope"
+            },
+            "type": "array",
+            "title": "Scopes"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApiTokenStatus"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "token_prefix",
+          "scopes",
+          "status",
+          "created_at"
+        ],
+        "title": "ApiTokenResponse"
+      },
+      "ApiTokenScope": {
+        "type": "string",
+        "enum": [
+          "read:debts",
+          "write:debts",
+          "read:assets",
+          "write:assets",
+          "read:cashflows",
+          "write:cashflows",
+          "read:analytics",
+          "read:notifications",
+          "write:notifications",
+          "read:audit",
+          "read:export"
+        ],
+        "title": "ApiTokenScope",
+        "description": "Explicit least-privilege scopes for fine-grained Bearer API tokens.\n\nWrite scopes do not implicitly grant corresponding read scopes; callers must\nexplicitly select each required read:* and/or write:* scope."
+      },
+      "ApiTokenStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "revoked",
+          "expired"
+        ],
+        "title": "ApiTokenStatus"
+      },
       "AssetAccountCreate": {
         "properties": {
           "name": {
@@ -3716,6 +4664,178 @@
           "real_estate"
         ],
         "title": "AssetSubtype"
+      },
+      "AssistantAskRequest": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/AssistantChatMessage"
+            },
+            "type": "array",
+            "maxItems": 6,
+            "title": "History"
+          }
+        },
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "title": "AssistantAskRequest"
+      },
+      "AssistantAskResponse": {
+        "properties": {
+          "answer": {
+            "type": "string",
+            "title": "Answer"
+          },
+          "provider_name": {
+            "type": "string",
+            "title": "Provider Name"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "answer",
+          "provider_name",
+          "model",
+          "generated_at"
+        ],
+        "title": "AssistantAskResponse"
+      },
+      "AssistantChatMessage": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "AssistantChatMessage"
+      },
+      "AuditLogListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditLogResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "AuditLogListResponse"
+      },
+      "AuditLogResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "workspace_owner_id": {
+            "type": "integer",
+            "title": "Workspace Owner Id"
+          },
+          "actor_user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor User Id"
+          },
+          "actor_username": {
+            "type": "string",
+            "title": "Actor Username"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "entity_type": {
+            "type": "string",
+            "title": "Entity Type"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "workspace_owner_id",
+          "actor_username",
+          "action",
+          "entity_type",
+          "summary",
+          "created_at"
+        ],
+        "title": "AuditLogResponse"
       },
       "AuthConfigResponse": {
         "properties": {
@@ -6112,6 +7232,11 @@
               }
             ],
             "title": "As Of Date"
+          },
+          "include_weekly_summary": {
+            "type": "boolean",
+            "title": "Include Weekly Summary",
+            "default": false
           }
         },
         "type": "object",
@@ -6308,6 +7433,18 @@
             "title": "Digest Hour Utc",
             "default": 13
           },
+          "weekly_summary_enabled": {
+            "type": "boolean",
+            "title": "Weekly Summary Enabled",
+            "default": false
+          },
+          "weekly_summary_day": {
+            "type": "integer",
+            "maximum": 6.0,
+            "minimum": 0.0,
+            "title": "Weekly Summary Day",
+            "default": 0
+          },
           "last_evaluated_at": {
             "anyOf": [
               {
@@ -6497,6 +7634,18 @@
             "minimum": 0.0,
             "title": "Digest Hour Utc",
             "default": 13
+          },
+          "weekly_summary_enabled": {
+            "type": "boolean",
+            "title": "Weekly Summary Enabled",
+            "default": false
+          },
+          "weekly_summary_day": {
+            "type": "integer",
+            "maximum": 6.0,
+            "minimum": 0.0,
+            "title": "Weekly Summary Day",
+            "default": 0
           }
         },
         "type": "object",
@@ -6747,6 +7896,323 @@
         "type": "object",
         "title": "HealthResponse"
       },
+      "HistoricalDebtSummary": {
+        "properties": {
+          "debt_account_id": {
+            "type": "integer",
+            "title": "Debt Account Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "category": {
+            "$ref": "#/components/schemas/DebtCategory"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "starting_balance": {
+            "type": "number",
+            "title": "Starting Balance"
+          },
+          "ending_balance": {
+            "type": "number",
+            "title": "Ending Balance"
+          },
+          "current_balance": {
+            "type": "number",
+            "title": "Current Balance"
+          },
+          "total_payments": {
+            "type": "number",
+            "title": "Total Payments"
+          },
+          "total_charges": {
+            "type": "number",
+            "title": "Total Charges"
+          },
+          "total_interest": {
+            "type": "number",
+            "title": "Total Interest"
+          },
+          "total_fees": {
+            "type": "number",
+            "title": "Total Fees"
+          },
+          "total_adjustments": {
+            "type": "number",
+            "title": "Total Adjustments"
+          },
+          "net_balance_change": {
+            "type": "number",
+            "title": "Net Balance Change"
+          }
+        },
+        "type": "object",
+        "required": [
+          "debt_account_id",
+          "name",
+          "category",
+          "is_active",
+          "starting_balance",
+          "ending_balance",
+          "current_balance",
+          "total_payments",
+          "total_charges",
+          "total_interest",
+          "total_fees",
+          "total_adjustments",
+          "net_balance_change"
+        ],
+        "title": "HistoricalDebtSummary"
+      },
+      "HistoricalMonthPoint": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "ending_debt_balance": {
+            "type": "number",
+            "title": "Ending Debt Balance"
+          },
+          "payments": {
+            "type": "number",
+            "title": "Payments"
+          },
+          "charges": {
+            "type": "number",
+            "title": "Charges"
+          },
+          "interest": {
+            "type": "number",
+            "title": "Interest"
+          },
+          "fees": {
+            "type": "number",
+            "title": "Fees"
+          },
+          "adjustments": {
+            "type": "number",
+            "title": "Adjustments"
+          },
+          "net_balance_change": {
+            "type": "number",
+            "title": "Net Balance Change"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "ending_debt_balance",
+          "payments",
+          "charges",
+          "interest",
+          "fees",
+          "adjustments",
+          "net_balance_change"
+        ],
+        "title": "HistoricalMonthPoint"
+      },
+      "HistoricalReportResponse": {
+        "properties": {
+          "from_month": {
+            "type": "string",
+            "title": "From Month"
+          },
+          "to_month": {
+            "type": "string",
+            "title": "To Month"
+          },
+          "months": {
+            "items": {
+              "$ref": "#/components/schemas/HistoricalMonthPoint"
+            },
+            "type": "array",
+            "title": "Months"
+          },
+          "total_payments": {
+            "type": "number",
+            "title": "Total Payments"
+          },
+          "total_charges": {
+            "type": "number",
+            "title": "Total Charges"
+          },
+          "total_interest": {
+            "type": "number",
+            "title": "Total Interest"
+          },
+          "total_fees": {
+            "type": "number",
+            "title": "Total Fees"
+          },
+          "total_adjustments": {
+            "type": "number",
+            "title": "Total Adjustments"
+          },
+          "current_total_debt": {
+            "type": "number",
+            "title": "Current Total Debt"
+          },
+          "current_total_assets": {
+            "type": "number",
+            "title": "Current Total Assets"
+          },
+          "current_liquid_assets": {
+            "type": "number",
+            "title": "Current Liquid Assets"
+          },
+          "current_investment_assets": {
+            "type": "number",
+            "title": "Current Investment Assets"
+          },
+          "current_property_total": {
+            "type": "number",
+            "title": "Current Property Total"
+          },
+          "current_net_worth": {
+            "type": "number",
+            "title": "Current Net Worth"
+          },
+          "debts": {
+            "items": {
+              "$ref": "#/components/schemas/HistoricalDebtSummary"
+            },
+            "type": "array",
+            "title": "Debts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "from_month",
+          "to_month",
+          "months",
+          "total_payments",
+          "total_charges",
+          "total_interest",
+          "total_fees",
+          "total_adjustments",
+          "current_total_debt",
+          "current_total_assets",
+          "current_liquid_assets",
+          "current_investment_assets",
+          "current_property_total",
+          "current_net_worth",
+          "debts"
+        ],
+        "title": "HistoricalReportResponse"
+      },
+      "InAppNotificationListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InAppNotificationResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "unread_count": {
+            "type": "integer",
+            "title": "Unread Count"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "unread_count",
+          "total"
+        ],
+        "title": "InAppNotificationListResponse"
+      },
+      "InAppNotificationResponse": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "workspace_owner_id": {
+            "type": "integer",
+            "title": "Workspace Owner Id"
+          },
+          "notification_type": {
+            "$ref": "#/components/schemas/InAppNotificationType"
+          },
+          "dedupe_key": {
+            "type": "string",
+            "title": "Dedupe Key"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/InAppNotificationSeverity"
+          },
+          "is_read": {
+            "type": "boolean",
+            "title": "Is Read"
+          },
+          "read_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "workspace_owner_id",
+          "notification_type",
+          "dedupe_key",
+          "title",
+          "body",
+          "severity",
+          "is_read",
+          "created_at"
+        ],
+        "title": "InAppNotificationResponse"
+      },
+      "InAppNotificationSeverity": {
+        "type": "string",
+        "enum": [
+          "info",
+          "warning",
+          "danger"
+        ],
+        "title": "InAppNotificationSeverity"
+      },
+      "InAppNotificationType": {
+        "type": "string",
+        "enum": [
+          "upcoming",
+          "low_balance",
+          "missed",
+          "weekly_summary"
+        ],
+        "title": "InAppNotificationType"
+      },
       "LowBalanceAlertItem": {
         "properties": {
           "horizon_days": {
@@ -6882,7 +8348,8 @@
           "digest",
           "upcoming",
           "low_balance",
-          "missed"
+          "missed",
+          "weekly_summary"
         ],
         "title": "NotificationType"
       },
@@ -9496,6 +10963,18 @@
             "title": "Digest Hour Utc",
             "type": "integer"
           },
+          "weekly_summary_enabled": {
+            "default": false,
+            "title": "Weekly Summary Enabled",
+            "type": "boolean"
+          },
+          "weekly_summary_day": {
+            "default": 0,
+            "maximum": 6,
+            "minimum": 0,
+            "title": "Weekly Summary Day",
+            "type": "integer"
+          },
           "last_evaluated_at": {
             "anyOf": [
               {
@@ -9582,6 +11061,7 @@
             "items": {
               "$ref": "#/components/schemas/BackupAssetAccountItem"
             },
+            "maxItems": 500,
             "title": "Asset Accounts",
             "type": "array"
           },
@@ -9589,6 +11069,7 @@
             "items": {
               "$ref": "#/components/schemas/BackupDebtAccountItem"
             },
+            "maxItems": 500,
             "title": "Debt Accounts",
             "type": "array"
           },
@@ -9596,6 +11077,7 @@
             "items": {
               "$ref": "#/components/schemas/BackupDebtPaymentItem"
             },
+            "maxItems": 20000,
             "title": "Debt Payments",
             "type": "array"
           },
@@ -9603,6 +11085,7 @@
             "items": {
               "$ref": "#/components/schemas/BackupScheduledDebtChargeItem"
             },
+            "maxItems": 2000,
             "title": "Scheduled Debt Charges",
             "type": "array"
           },
@@ -9610,6 +11093,7 @@
             "items": {
               "$ref": "#/components/schemas/BackupScheduledCashflowItem"
             },
+            "maxItems": 2000,
             "title": "Scheduled Cashflows",
             "type": "array"
           },
@@ -9617,6 +11101,7 @@
             "items": {
               "$ref": "#/components/schemas/BackupCashflowLedgerItem"
             },
+            "maxItems": 50000,
             "title": "Cashflow Ledger",
             "type": "array"
           },
@@ -9624,6 +11109,7 @@
             "items": {
               "$ref": "#/components/schemas/BackupPayoffPlanItem"
             },
+            "maxItems": 100,
             "title": "Payoff Plans",
             "type": "array"
           },
@@ -9782,6 +11268,7 @@
             "items": {
               "$ref": "#/components/schemas/PayoffOrderStep-Input"
             },
+            "maxItems": 500,
             "title": "Payoff Order",
             "type": "array"
           },
@@ -9789,6 +11276,7 @@
             "items": {
               "$ref": "#/components/schemas/PayoffPlanSchedulePoint-Input"
             },
+            "maxItems": 1200,
             "title": "Monthly Schedule",
             "type": "array"
           },
@@ -10164,6 +11652,18 @@
           "digest_hour_utc": {
             "default": 13,
             "title": "Digest Hour Utc",
+            "type": "integer"
+          },
+          "weekly_summary_enabled": {
+            "default": false,
+            "title": "Weekly Summary Enabled",
+            "type": "boolean"
+          },
+          "weekly_summary_day": {
+            "default": 0,
+            "maximum": 6,
+            "minimum": 0,
+            "title": "Weekly Summary Day",
             "type": "integer"
           },
           "last_evaluated_at": {

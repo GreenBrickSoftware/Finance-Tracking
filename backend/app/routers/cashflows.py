@@ -33,6 +33,7 @@ from app.schemas.debt import (
     DebtPaymentResponse,
     normalize_payment_breakdown,
 )
+from app.services.audit_service import record_audit
 from app.services.debt_service import get_last_transaction_dates_by_debt, to_money
 from app.services.forecast_engine import advance_scheduled_cashflow_in_place
 from app.services.ledger_service import (
@@ -234,6 +235,16 @@ def create_manual_ledger_entry(
             reversed_entry_id=None,
         )
         db.add(entry)
+        db.flush()
+        record_audit(
+            db,
+            workspace_owner_id=get_workspace_owner_id(current_user),
+            actor_user=current_user,
+            action="ledger.created",
+            entity_type="ledger",
+            entity_id=entry.id,
+            summary=f"Posted {entry.flow_type} ledger entry '{entry.title}' (${amt:.2f})",
+        )
         db.commit()
         db.refresh(entry)
     except Exception:
@@ -363,6 +374,15 @@ def update_ledger_entry(
             update_escrow="escrow_amount" in updates,
             new_escrow_amount=updates.get("escrow_amount"),
         )
+        record_audit(
+            db,
+            workspace_owner_id=get_workspace_owner_id(current_user),
+            actor_user=current_user,
+            action="ledger.updated",
+            entity_type="ledger",
+            entity_id=entry.id,
+            summary=f"Updated ledger entry '{entry.title}' (${entry.amount:.2f})",
+        )
         db.commit()
         db.refresh(entry)
     except ValueError as exc:
@@ -421,6 +441,16 @@ def reverse_ledger_entry(
             posted_date=rev_date,
         )
         db.add(reversal_entry)
+        db.flush()
+        record_audit(
+            db,
+            workspace_owner_id=get_workspace_owner_id(current_user),
+            actor_user=current_user,
+            action="ledger.reversed",
+            entity_type="ledger",
+            entity_id=entry.id,
+            summary=f"Reversed ledger entry '{entry.title}' (${entry.amount:.2f})",
+        )
         db.commit()
 
         db.refresh(entry)
@@ -468,9 +498,21 @@ def delete_ledger_entry(
     """Atomically roll back a ledger entry's balance/debt effects (unless already reversed) and delete it."""
     entry = _get_owned_ledger_or_404(db, ledger_id, get_workspace_owner_id(current_user))
     try:
+        deleted_entry_id = entry.id
+        deleted_title = entry.title
+        deleted_amount = entry.amount
         if not entry.is_reversed and entry.reversed_entry_id is None:
             rollback_ledger_effect(db, entry, get_workspace_owner_id(current_user))
         db.delete(entry)
+        record_audit(
+            db,
+            workspace_owner_id=get_workspace_owner_id(current_user),
+            actor_user=current_user,
+            action="ledger.deleted",
+            entity_type="ledger",
+            entity_id=deleted_entry_id,
+            summary=f"Deleted ledger entry '{deleted_title}' (${deleted_amount:.2f})",
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -544,6 +586,16 @@ def create_scheduled_cashflow(
         is_active=payload.is_active,
     )
     db.add(cashflow)
+    db.flush()
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="cashflow.created",
+        entity_type="cashflow",
+        entity_id=cashflow.id,
+        summary=f"Created scheduled {cashflow.flow_type} '{cashflow.title}' (${cashflow.amount:.2f})",
+    )
     db.commit()
     db.refresh(cashflow)
     return ScheduledCashflowResponse.model_validate(cashflow)
@@ -640,6 +692,15 @@ def update_scheduled_cashflow(
             setattr(cashflow, field, value)
 
     db.add(cashflow)
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="cashflow.updated",
+        entity_type="cashflow",
+        entity_id=cashflow.id,
+        summary=f"Updated scheduled cashflow '{cashflow.title}' (${cashflow.amount:.2f})",
+    )
     db.commit()
     db.refresh(cashflow)
     return ScheduledCashflowResponse.model_validate(cashflow)
@@ -653,7 +714,18 @@ def delete_scheduled_cashflow(
 ) -> MessageResponse:
     """Delete a scheduled cashflow (historical ledger entries remain with scheduled_id=NULL)."""
     cashflow = _get_owned_cashflow_or_404(db, cashflow_id, get_workspace_owner_id(current_user))
+    deleted_id = cashflow.id
+    deleted_title = cashflow.title
     db.delete(cashflow)
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="cashflow.deleted",
+        entity_type="cashflow",
+        entity_id=deleted_id,
+        summary=f"Deleted scheduled cashflow '{deleted_title}'",
+    )
     db.commit()
     return MessageResponse(detail="Scheduled cashflow deleted")
 
@@ -813,6 +885,16 @@ def execute_scheduled_cashflow(
 
         advance_scheduled_cashflow_in_place(cashflow)
         db.add(cashflow)
+        db.flush()
+        record_audit(
+            db,
+            workspace_owner_id=get_workspace_owner_id(current_user),
+            actor_user=current_user,
+            action="cashflow.executed",
+            entity_type="cashflow",
+            entity_id=cashflow.id,
+            summary=f"Executed scheduled {cashflow.flow_type} '{effective_title}' (${effective_amount:.2f})",
+        )
 
         db.commit()
         db.refresh(ledger_entry)

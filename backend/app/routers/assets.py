@@ -25,6 +25,7 @@ from app.schemas.common import (
     CashflowType,
     MessageResponse,
 )
+from app.services.audit_service import record_audit
 from app.services.debt_service import to_money
 from app.services.ledger_service import (
     apply_ledger_effect,
@@ -94,6 +95,16 @@ def create_asset(
         updated_at=utcnow(),
     )
     db.add(asset)
+    db.flush()
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="asset.created",
+        entity_type="asset",
+        entity_id=asset.id,
+        summary=f"Created {asset.account_type} asset '{asset.name}' (${asset.balance:.2f})",
+    )
     db.commit()
     db.refresh(asset)
     return AssetAccountResponse.model_validate(asset)
@@ -165,6 +176,16 @@ def update_asset(
 
     asset.updated_at = utcnow()
     db.add(asset)
+    changed_fields = ", ".join(sorted(updates.keys())) if updates else "no fields"
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="asset.updated",
+        entity_type="asset",
+        entity_id=asset.id,
+        summary=f"Updated asset '{asset.name}' ({changed_fields})",
+    )
     db.commit()
     db.refresh(asset)
     return AssetAccountResponse.model_validate(asset)
@@ -182,6 +203,15 @@ def update_asset_balance(
     asset.balance = payload.balance
     asset.updated_at = utcnow()
     db.add(asset)
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="asset.updated",
+        entity_type="asset",
+        entity_id=asset.id,
+        summary=f"Updated balance for '{asset.name}' to ${asset.balance:.2f}",
+    )
     db.commit()
     db.refresh(asset)
     return AssetAccountResponse.model_validate(asset)
@@ -195,7 +225,18 @@ def delete_asset(
 ) -> MessageResponse:
     """Delete an asset account and cascade-delete its scheduled cashflows and ledger entries."""
     asset = _get_owned_asset_or_404(db, asset_id, get_workspace_owner_id(current_user))
+    deleted_id = asset.id
+    deleted_name = asset.name
     db.delete(asset)
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="asset.deleted",
+        entity_type="asset",
+        entity_id=deleted_id,
+        summary=f"Deleted asset '{deleted_name}'",
+    )
     db.commit()
     return MessageResponse(detail="Asset account deleted")
 
@@ -296,6 +337,16 @@ def create_asset_transaction(
             reversed_entry_id=None,
         )
         db.add(entry)
+        db.flush()
+        record_audit(
+            db,
+            workspace_owner_id=get_workspace_owner_id(current_user),
+            actor_user=current_user,
+            action="transaction.created",
+            entity_type="ledger",
+            entity_id=entry.id,
+            summary=f"Recorded {payload.transaction_type.value} of ${amt:.2f} on '{asset.name}': {payload.description}",
+        )
         db.commit()
         db.refresh(entry)
         db.refresh(asset)

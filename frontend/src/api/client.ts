@@ -1,7 +1,16 @@
 import type {
+  AiAssistantSettingsResponse,
+  AiAssistantSettingsUpdate,
+  AiAssistantStatusResponse,
+  ApiTokenCreateRequest,
+  ApiTokenCreateResponse,
+  ApiTokenResponse,
   AssetAccountCreate,
+  AssistantAskRequest,
+  AssistantAskResponse,
   AssetAccountResponse,
   AssetAccountUpdate,
+  AuditLogListResponse,
   AuthConfigResponse,
   BackupRestoreRequest,
   BackupRestoreResponse,
@@ -34,6 +43,9 @@ import type {
   EmailNotificationTestRequest,
   EmailNotificationTestResponse,
   HealthResponse,
+  HistoricalReportResponse,
+  InAppNotificationListResponse,
+  InAppNotificationResponse,
   MessageResponse,
   PasswordChangeRequest,
   PayoffComparisonResponse,
@@ -452,6 +464,56 @@ export const api = {
         asset_account_id: assetAccountId ?? undefined,
       })}`
     ),
+  getHistoricalReport: (params?: { from_month?: string; to_month?: string }) =>
+    requestJson<HistoricalReportResponse>(
+      `/api/analytics/reports/history${buildQuery({
+        from_month: params?.from_month,
+        to_month: params?.to_month,
+      })}`
+    ),
+
+  // Household Audit Trail (Owner only)
+  listAuditLogs: (params?: {
+    limit?: number;
+    offset?: number;
+    action?: string;
+    entity_type?: string;
+    search?: string;
+  }) =>
+    requestJson<AuditLogListResponse>(
+      `/api/audit-logs${buildQuery({
+        limit: params?.limit,
+        offset: params?.offset,
+        action: params?.action,
+        entity_type: params?.entity_type,
+        search: params?.search,
+      })}`
+    ),
+
+  // In-App Notification Center
+  listInAppNotifications: (params?: { unread_only?: boolean; limit?: number }) =>
+    requestJson<InAppNotificationListResponse>(
+      `/api/notifications/in-app${buildQuery({
+        unread_only: params?.unread_only,
+        limit: params?.limit,
+      })}`
+    ),
+  refreshInAppNotifications: () =>
+    requestJson<InAppNotificationListResponse>("/api/notifications/in-app/refresh", {
+      method: "POST",
+    }),
+  markInAppNotificationRead: (notificationId: number) =>
+    requestJson<InAppNotificationResponse>(`/api/notifications/in-app/${notificationId}/read`, {
+      method: "POST",
+    }),
+  markAllInAppNotificationsRead: () =>
+    requestJson<MessageResponse>("/api/notifications/in-app/read-all", {
+      method: "POST",
+    }),
+  dismissInAppNotification: (notificationId: number) =>
+    requestJson<MessageResponse>(`/api/notifications/in-app/${notificationId}`, {
+      method: "DELETE",
+    }),
 
   // Email Notifications & SMTP Relay
   getNotificationSettings: () =>
@@ -474,5 +536,33 @@ export const api = {
   resetNotificationSettings: () =>
     requestJson<MessageResponse>("/api/notifications/settings", {
       method: "DELETE",
+    }),
+
+  // Fine-Grained API Tokens (Owner only)
+  listApiTokens: () => requestJson<ApiTokenResponse[]>("/api/users/tokens"),
+  createApiToken: (payload: ApiTokenCreateRequest) =>
+    requestJson<ApiTokenCreateResponse>("/api/users/tokens", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  revokeApiToken: (tokenId: number) =>
+    requestJson<MessageResponse>(`/api/users/tokens/${tokenId}`, {
+      method: "DELETE",
+    }),
+
+  // In-App AI Assistant
+  getAssistantSettings: () =>
+    requestJson<AiAssistantSettingsResponse>("/api/assistant/settings"),
+  saveAssistantSettings: (payload: AiAssistantSettingsUpdate) =>
+    requestJson<AiAssistantSettingsResponse>("/api/assistant/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  getAssistantStatus: () =>
+    requestJson<AiAssistantStatusResponse>("/api/assistant/status"),
+  askAssistant: (payload: AssistantAskRequest) =>
+    requestJson<AssistantAskResponse>("/api/assistant/ask", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
 };

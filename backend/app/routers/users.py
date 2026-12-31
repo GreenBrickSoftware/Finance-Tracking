@@ -32,6 +32,7 @@ from app.models import (
     ScheduledDebtCharge,
     User,
 )
+from app.services.audit_service import record_audit
 from app.services.backup_service import restore_user_backup
 from app.services.notification_service import settings_model_to_summary
 from app.services.payoff_engine import plan_model_to_response
@@ -118,6 +119,15 @@ def update_password(
     current_user.password_hash = hash_password(payload.new_password)
     current_user.token_version = int(current_user.token_version or 1) + 1
     db.add(current_user)
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="auth.password_changed",
+        entity_type="user",
+        entity_id=current_user.id,
+        summary=f"Changed password for '{current_user.username}'",
+    )
     db.commit()
 
     # Re-issue a fresh session cookie bound to the rotated token_version.
@@ -197,6 +207,16 @@ def export_user_data(
         if is_owner
         else None
     )
+
+    record_audit(
+        db,
+        workspace_owner_id=uid,
+        actor_user=current_user,
+        action="backup.exported",
+        entity_type="backup",
+        summary=f"Exported workspace data ({format.upper()})",
+    )
+    db.commit()
 
     if format == "json":
         last_tx_by_debt: dict[int, date] = {}

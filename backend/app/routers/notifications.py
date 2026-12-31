@@ -1,13 +1,14 @@
-from fastapi import APIRouter, Body, Depends, HTTPException, status
-from sqlalchemy import select
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.auth import require_owner
+from app.auth import get_current_user, get_workspace_owner_id, require_owner
 from app.config import Settings, get_settings
 from app.database import get_db
 from app.models import (
     EmailNotificationLog,
     EmailNotificationSettings,
+    InAppNotification,
     User,
     utcnow,
 )
@@ -20,9 +21,12 @@ from app.schemas.notification import (
     EmailNotificationSettingsUpdate,
     EmailNotificationTestRequest,
     EmailNotificationTestResponse,
+    InAppNotificationListResponse,
+    InAppNotificationResponse,
     NotificationDeliveryStatus,
     NotificationType,
 )
+from app.services.audit_service import record_audit
 from app.services.crypto_service import (
     CredentialDecryptionError,
     decrypt_secret,
@@ -39,6 +43,7 @@ from app.services.notification_service import (
     resolve_effective_recipient,
     run_notifications_for_user,
     settings_model_to_response,
+    sync_in_app_notifications_for_workspace,
 )
 
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
@@ -115,6 +120,8 @@ def upsert_notification_settings(
             low_balance_threshold=payload.low_balance_threshold,
             missed_items_enabled=payload.missed_items_enabled,
             digest_hour_utc=payload.digest_hour_utc,
+            weekly_summary_enabled=payload.weekly_summary_enabled,
+            weekly_summary_day=payload.weekly_summary_day,
             created_at=now,
             updated_at=now,
         )
@@ -160,9 +167,24 @@ def upsert_notification_settings(
         setting.low_balance_threshold = payload.low_balance_threshold
         setting.missed_items_enabled = payload.missed_items_enabled
         setting.digest_hour_utc = payload.digest_hour_utc
+        setting.weekly_summary_enabled = payload.weekly_summary_enabled
+        setting.weekly_summary_day = payload.weekly_summary_day
         setting.updated_at = now
         db.add(setting)
 
+    db.flush()
+    record_audit(
+        db,
+        workspace_owner_id=get_workspace_owner_id(current_user),
+        actor_user=current_user,
+        action="notifications.updated",
+        entity_type="notification_settings",
+        entity_id=setting.id,
+        summary=(
+            f"Updated notification settings (enabled={bool(setting.enabled)}, "
+            f"weekly_summary={bool(setting.weekly_summary_enabled)})"
+        ),
+    )
     db.commit()
     db.refresh(setting)
     recent_logs = _get_recent_logs(db, current_user.id)
@@ -376,6 +398,7 @@ async def run_notifications_now(
             app_settings,
             dry_run=payload.dry_run,
             as_of_date=payload.as_of_date,
+            include_weekly_summary=payload.include_weekly_summary,
         )
     except EmailDeliveryError as exc:
         raise HTTPException(
@@ -396,6 +419,174 @@ def reset_notification_settings(
         )
     )
     if setting is not None:
+        setting_id = setting.id
         db.delete(setting)
+        record_audit(
+            db,
+            workspace_owner_id=get_workspace_owner_id(current_user),
+            actor_user=current_user,
+            action="notifications.deleted",
+            entity_type="notification_settings",
+            entity_id=setting_id,
+            summary="Reset email notification settings",
+        )
         db.commit()
     return MessageResponse(detail="Email notification settings reset")
+
+
+# ---------------------------------------------------------------------------
+# In-App Notification Center (all authenticated workspace members)
+# ---------------------------------------------------------------------------
+
+
+def _build_in_app_list_response(
+    db: Session,
+    workspace_owner_id: int,
+    *,
+    unread_only: bool = False,
+    limit: int = 50,
+) -> InAppNotificationListResponse:
+    total = int(
+        db.scalar(
+            select(func.count(InAppNotification.id)).where(
+                InAppNotification.workspace_owner_id == workspace_owner_id,
+                InAppNotification.is_dismissed.is_(False),
+            )
+        )
+        or 0
+    )
+    unread_count = int(
+        db.scalar(
+            select(func.count(InAppNotification.id)).where(
+                InAppNotification.workspace_owner_id == workspace_owner_id,
+                InAppNotification.is_dismissed.is_(False),
+                InAppNotification.is_read.is_(False),
+            )
+        )
+        or 0
+    )
+    stmt = select(InAppNotification).where(
+        InAppNotification.workspace_owner_id == workspace_owner_id,
+        InAppNotification.is_dismissed.is_(False),
+    )
+    if unread_only:
+        stmt = stmt.where(InAppNotification.is_read.is_(False))
+    stmt = stmt.order_by(
+        InAppNotification.created_at.desc(),
+        InAppNotification.id.desc(),
+    ).limit(limit)
+    rows = list(db.scalars(stmt))
+    return InAppNotificationListResponse(
+        items=[InAppNotificationResponse.model_validate(row) for row in rows],
+        unread_count=unread_count,
+        total=total,
+    )
+
+
+@router.get("/in-app", response_model=InAppNotificationListResponse)
+def list_in_app_notifications(
+    unread_only: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> InAppNotificationListResponse:
+    """List in-app notifications for the authenticated user's household workspace."""
+    owner_id = get_workspace_owner_id(current_user)
+    return _build_in_app_list_response(db, owner_id, unread_only=unread_only, limit=limit)
+
+
+@router.post("/in-app/refresh", response_model=InAppNotificationListResponse)
+def refresh_in_app_notifications(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> InAppNotificationListResponse:
+    """Evaluate household alerts and upsert deduplicated in-app notifications."""
+    owner_id = get_workspace_owner_id(current_user)
+    owner_user = current_user if current_user.id == owner_id else db.get(User, owner_id)
+    if owner_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workspace owner not found",
+        )
+    sync_in_app_notifications_for_workspace(db, owner_user)
+    return _build_in_app_list_response(db, owner_id)
+
+
+@router.post("/in-app/read-all", response_model=MessageResponse)
+def mark_all_in_app_notifications_read(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    """Mark all unread in-app notifications for the workspace as read."""
+    owner_id = get_workspace_owner_id(current_user)
+    now = utcnow()
+    db.execute(
+        update(InAppNotification)
+        .where(
+            InAppNotification.workspace_owner_id == owner_id,
+            InAppNotification.is_dismissed.is_(False),
+            InAppNotification.is_read.is_(False),
+        )
+        .values(is_read=True, read_at=now)
+    )
+    db.commit()
+    return MessageResponse(detail="All notifications marked as read")
+
+
+@router.post("/in-app/{notification_id}/read", response_model=InAppNotificationResponse)
+def mark_in_app_notification_read(
+    notification_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> InAppNotificationResponse:
+    """Mark a single in-app notification as read."""
+    owner_id = get_workspace_owner_id(current_user)
+    row = db.scalar(
+        select(InAppNotification).where(
+            InAppNotification.id == notification_id,
+            InAppNotification.workspace_owner_id == owner_id,
+            InAppNotification.is_dismissed.is_(False),
+        )
+    )
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Notification not found",
+        )
+    if not row.is_read:
+        row.is_read = True
+        row.read_at = utcnow()
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+    return InAppNotificationResponse.model_validate(row)
+
+
+@router.delete("/in-app/{notification_id}", response_model=MessageResponse)
+def dismiss_in_app_notification(
+    notification_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    """Soft-dismiss a single in-app notification so it does not reappear on refresh."""
+    owner_id = get_workspace_owner_id(current_user)
+    row = db.scalar(
+        select(InAppNotification).where(
+            InAppNotification.id == notification_id,
+            InAppNotification.workspace_owner_id == owner_id,
+            InAppNotification.is_dismissed.is_(False),
+        )
+    )
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Notification not found",
+        )
+    now = utcnow()
+    row.is_dismissed = True
+    row.is_read = True
+    if row.read_at is None:
+        row.read_at = now
+    db.add(row)
+    db.commit()
+    return MessageResponse(detail="Notification dismissed")
