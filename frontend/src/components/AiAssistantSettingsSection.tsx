@@ -30,7 +30,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     label: "OpenClaw",
     provider_name: "OpenClaw",
     base_url: "http://openclaw:18789/v1",
-    modelPlaceholder: "openclaw:main",
+    modelPlaceholder: "openclaw/default",
   },
   {
     label: "OpenAI",
@@ -398,7 +398,7 @@ export function AiAssistantSettingsSection({
                 type="text"
                 maxLength={150}
                 required={enabled}
-                placeholder="gpt-4o-mini or openclaw:main"
+                placeholder="gpt-4o-mini or openclaw/default"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-sm text-slate-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
