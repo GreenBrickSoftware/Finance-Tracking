@@ -47,6 +47,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
 
   const [days, setDays] = useState<30 | 60 | 90>(60);
   const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null);
+  const [defaultAssetIds, setDefaultAssetIds] = useState<number[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [forecastLoading, setForecastLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -58,16 +59,18 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
     setErrorMsg(null);
     setLoading(true);
     try {
-      const [dashboardData, assetList, debtList, cashflowList] = await Promise.all([
+      const [dashboardData, assetList, debtList, cashflowList, forecastDefaults] = await Promise.all([
         api.getDashboard(),
         api.listAssets(),
         api.listDebts(false),
         api.listCashflows(false),
+        api.getCashflowForecastDefaults().catch(() => ({ asset_ids: null })),
       ]);
       setSummary(dashboardData);
       setAssets(assetList);
       setDebts(debtList);
       setCashflows(cashflowList);
+      setDefaultAssetIds(forecastDefaults.asset_ids);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to load dashboard data.");
     } finally {
@@ -364,8 +367,11 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
             days={days}
             onDaysChange={setDays}
             liquidAccounts={liquidAccounts}
+            allAccounts={assets}
+            defaultAssetIds={defaultAssetIds}
             selectedAccountId={selectedAccountId}
             onSelectAccount={setSelectedAccountId}
+            onOpenSettings={() => onNavigate("settings")}
           />
         </div>
 

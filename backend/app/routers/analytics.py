@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+import json
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -18,6 +19,8 @@ from app.models import (
     utcnow,
 )
 from app.schemas.analytics import (
+    CashflowForecastDefaultsResponse,
+    CashflowForecastDefaultsUpdate,
     CashflowForecastResponse,
     DashboardSummaryResponse,
     DebtSummaryResponse,
@@ -304,47 +307,177 @@ def get_payoff_plan_comparison(
     )
 
 
+def _get_workspace_owner(db: Session, current_user: User) -> User | None:
+    owner_id = get_workspace_owner_id(current_user)
+    if current_user.id == owner_id:
+        return current_user
+    return db.scalar(select(User).where(User.id == owner_id))
+
+
+def _parse_default_forecast_asset_ids(
+    raw_json: str | None,
+    valid_asset_ids: set[int],
+) -> list[int] | None:
+    if not raw_json:
+        return None
+    try:
+        parsed = json.loads(raw_json)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(parsed, list):
+        return None
+
+    cleaned: list[int] = []
+    seen: set[int] = set()
+    for item in parsed:
+        if (
+            isinstance(item, int)
+            and not isinstance(item, bool)
+            and item in valid_asset_ids
+            and item not in seen
+        ):
+            seen.add(item)
+            cleaned.append(item)
+    return cleaned or None
+
+
+@router.get("/cashflow-forecast/defaults", response_model=CashflowForecastDefaultsResponse)
+def get_cashflow_forecast_defaults(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CashflowForecastDefaultsResponse:
+    """Return the workspace's configured default asset account IDs for Dashboard Cashflow Projection."""
+    owner_id = get_workspace_owner_id(current_user)
+    owner = _get_workspace_owner(db, current_user)
+    existing_asset_ids = set(
+        db.scalars(select(AssetAccount.id).where(AssetAccount.user_id == owner_id))
+    )
+    resolved_ids = _parse_default_forecast_asset_ids(
+        owner.default_forecast_asset_ids_json if owner is not None else None,
+        existing_asset_ids,
+    )
+    return CashflowForecastDefaultsResponse(asset_ids=resolved_ids)
+
+
+@router.put("/cashflow-forecast/defaults", response_model=CashflowForecastDefaultsResponse)
+def update_cashflow_forecast_defaults(
+    payload: CashflowForecastDefaultsUpdate,
+    current_user: User = Depends(require_writer),
+    db: Session = Depends(get_db),
+) -> CashflowForecastDefaultsResponse:
+    """Save or reset the workspace's default asset account IDs for Dashboard Cashflow Projection."""
+    owner_id = get_workspace_owner_id(current_user)
+    owner = _get_workspace_owner(db, current_user)
+    if owner is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workspace owner not found",
+        )
+
+    if payload.asset_ids is not None:
+        owned_asset_ids = set(
+            db.scalars(select(AssetAccount.id).where(AssetAccount.user_id == owner_id))
+        )
+        missing_ids = [aid for aid in payload.asset_ids if aid not in owned_asset_ids]
+        if missing_ids:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="One or more asset accounts were not found",
+            )
+        owner.default_forecast_asset_ids_json = json.dumps(payload.asset_ids)
+        audit_summary = (
+            f"Updated default cashflow forecast accounts ({len(payload.asset_ids)} selected)"
+        )
+    else:
+        owner.default_forecast_asset_ids_json = None
+        audit_summary = "Reset default cashflow forecast accounts to all checking and savings"
+
+    db.add(owner)
+    record_audit(
+        db,
+        workspace_owner_id=owner_id,
+        actor_user=current_user,
+        action="forecast.defaults_updated",
+        entity_type="user",
+        entity_id=owner.id,
+        summary=audit_summary,
+    )
+    db.commit()
+    db.refresh(owner)
+    return CashflowForecastDefaultsResponse(asset_ids=payload.asset_ids)
+
+
 @router.get("/cashflow-forecast", response_model=CashflowForecastResponse)
 def get_cashflow_forecast(
     days: int = Query(default=90, ge=1, le=365),
     start_date: date | None = Query(default=None),
     low_balance_threshold: Decimal = Query(default=Decimal("0.00"), ge=Decimal("0.00")),
     asset_account_id: int | None = Query(default=None),
+    asset_ids: list[int] | None = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> CashflowForecastResponse:
     """Return a day-by-day liquid balance projection (30/60/90 days) without double-counting linked debts."""
+    owner_id = get_workspace_owner_id(current_user)
     assets = list(
         db.scalars(
             select(AssetAccount)
-            .where(AssetAccount.user_id == get_workspace_owner_id(current_user))
+            .where(AssetAccount.user_id == owner_id)
             .order_by(AssetAccount.id.asc())
         )
     )
-    if asset_account_id is not None and not any(a.id == asset_account_id for a in assets):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Asset account not found",
+    owned_asset_ids = {a.id for a in assets}
+
+    resolved_asset_account_id: int | None = None
+    resolved_asset_ids: set[int] | None = None
+
+    if asset_account_id is not None:
+        if asset_account_id not in owned_asset_ids:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Asset account not found",
+            )
+        resolved_asset_account_id = asset_account_id
+    elif asset_ids is not None:
+        if len(asset_ids) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="asset_ids must contain at least one account ID",
+            )
+        missing_ids = [aid for aid in asset_ids if aid not in owned_asset_ids]
+        if missing_ids:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="One or more asset accounts were not found",
+            )
+        resolved_asset_ids = set(asset_ids)
+    else:
+        owner = _get_workspace_owner(db, current_user)
+        saved_default_ids = _parse_default_forecast_asset_ids(
+            owner.default_forecast_asset_ids_json if owner is not None else None,
+            owned_asset_ids,
         )
+        if saved_default_ids is not None:
+            resolved_asset_ids = set(saved_default_ids)
 
     cashflows = list(
         db.scalars(
             select(ScheduledCashflow)
-            .where(ScheduledCashflow.user_id == get_workspace_owner_id(current_user))
+            .where(ScheduledCashflow.user_id == owner_id)
             .order_by(ScheduledCashflow.id.asc())
         )
     )
     debts = list(
         db.scalars(
             select(DebtAccount)
-            .where(DebtAccount.user_id == get_workspace_owner_id(current_user))
+            .where(DebtAccount.user_id == owner_id)
             .order_by(DebtAccount.id.asc())
         )
     )
     scheduled_charges = list(
         db.scalars(
             select(ScheduledDebtCharge)
-            .where(ScheduledDebtCharge.user_id == get_workspace_owner_id(current_user))
+            .where(ScheduledDebtCharge.user_id == owner_id)
             .order_by(ScheduledDebtCharge.id.asc())
         )
     )
@@ -357,7 +490,8 @@ def get_cashflow_forecast(
         days=days,
         start_date=start_date,
         low_balance_threshold=low_balance_threshold,
-        asset_account_id=asset_account_id,
+        asset_account_id=resolved_asset_account_id,
+        asset_ids=resolved_asset_ids,
     )
 
 

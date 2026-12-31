@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  BookOpen,
   Check,
   Edit3,
-  History,
   Home,
   Landmark,
   LineChart,
@@ -675,10 +675,11 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
                               <button
                                 type="button"
                                 onClick={() => openAccountRegister(acc, false)}
+                                title="View account register"
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                               >
-                                <History className="h-3.5 w-3.5" />
-                                History
+                                <BookOpen className="h-3.5 w-3.5" />
+                                Register
                               </button>
                               <button
                                 type="button"

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { AlertTriangle, CalendarRange, TrendingDown } from "lucide-react";
+import { AlertTriangle, CalendarRange, Settings, TrendingDown } from "lucide-react";
 import {
   Area,
   AreaChart,
@@ -25,8 +25,11 @@ interface CashflowChartProps {
   days: 30 | 60 | 90;
   onDaysChange: (days: 30 | 60 | 90) => void;
   liquidAccounts: AssetAccountResponse[];
+  allAccounts?: AssetAccountResponse[];
+  defaultAssetIds?: number[] | null;
   selectedAccountId: number | null;
   onSelectAccount: (accountId: number | null) => void;
+  onOpenSettings?: () => void;
 }
 
 interface ChartPoint {
@@ -174,8 +177,11 @@ export function CashflowChart({
   days,
   onDaysChange,
   liquidAccounts,
+  allAccounts,
+  defaultAssetIds = null,
   selectedAccountId,
   onSelectAccount,
+  onOpenSettings,
 }: CashflowChartProps) {
   const { series, lowestPoint, hasNegative } = useMemo(() => {
     if (!forecast || forecast.points.length === 0) {
@@ -251,6 +257,54 @@ export function CashflowChart({
     return { series: built, lowestPoint: low, hasNegative: anyNeg };
   }, [forecast]);
 
+  const dropdownAccounts = useMemo(() => {
+    const byId = new Map<number, AssetAccountResponse>();
+    for (const acc of liquidAccounts) {
+      byId.set(acc.id, acc);
+    }
+    if (defaultAssetIds && allAccounts && allAccounts.length > 0) {
+      const defaultSet = new Set(defaultAssetIds);
+      for (const acc of allAccounts) {
+        if (defaultSet.has(acc.id) && !byId.has(acc.id)) {
+          byId.set(acc.id, acc);
+        }
+      }
+    }
+    return Array.from(byId.values());
+  }, [liquidAccounts, allAccounts, defaultAssetIds]);
+
+  const customDefaultCount = useMemo(() => {
+    if (defaultAssetIds === null) return null;
+    if (allAccounts && allAccounts.length > 0) {
+      const allIds = new Set(allAccounts.map((acc) => acc.id));
+      return new Set(defaultAssetIds.filter((id) => allIds.has(id))).size;
+    }
+    return new Set(defaultAssetIds).size;
+  }, [defaultAssetIds, allAccounts]);
+
+  const defaultOptionLabel =
+    customDefaultCount === null
+      ? "All Checking & Savings (default)"
+      : `Custom Default (${customDefaultCount} ${
+          customDefaultCount === 1 ? "account" : "accounts"
+        })`;
+
+  const selectedAccount = useMemo(() => {
+    if (selectedAccountId === null) return null;
+    return (
+      dropdownAccounts.find((acc) => acc.id === selectedAccountId) ??
+      allAccounts?.find((acc) => acc.id === selectedAccountId) ??
+      null
+    );
+  }, [selectedAccountId, dropdownAccounts, allAccounts]);
+
+  const subtitleText =
+    selectedAccountId === null
+      ? `Projected balance across ${defaultOptionLabel}`
+      : selectedAccount
+        ? `Projected balance for ${formatAccountLabel(selectedAccount)}`
+        : "Projected balance across scheduled deposits and debits";
+
   const strokeColor = hasNegative ? "#f43f5e" : "#10b981";
   const gradientId = hasNegative ? "cashflowNegGrad" : "cashflowPosGrad";
 
@@ -263,14 +317,25 @@ export function CashflowChart({
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
               Cashflow Projection
             </h2>
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                title="Configure default projection accounts in Settings"
+                aria-label="Configure default projection accounts in Settings"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            )}
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Projected liquid balance across scheduled deposits and debits
+            {subtitleText}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {liquidAccounts.length > 0 && (
+          {(dropdownAccounts.length > 0 || defaultAssetIds !== null) && (
             <select
               aria-label="Filter forecast by account"
               value={selectedAccountId ?? ""}
@@ -279,8 +344,8 @@ export function CashflowChart({
               }
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-emerald-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
             >
-              <option value="">All Liquid Accounts</option>
-              {liquidAccounts.map((acc) => (
+              <option value="">{defaultOptionLabel}</option>
+              {dropdownAccounts.map((acc) => (
                 <option key={acc.id} value={acc.id}>
                   {formatAccountLabel(acc)} ({formatCurrency(acc.balance)})
                 </option>

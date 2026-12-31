@@ -4,6 +4,28 @@ All notable changes to the **GreenBrickSoftware Debt & Cashflow Tracker** (`Fina
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-31
+
+### Added
+
+- **Configurable Cashflow Projection Default Accounts:**
+  - Added `GET` / `PUT /api/analytics/cashflow-forecast/defaults` backed by `users.default_forecast_asset_ids_json` (SQLite & PostgreSQL migrations), multi-account `asset_ids` filtering in `forecast_engine.py` with internal transfer netting, eager pruning on asset deletion, and reset on backup restore.
+  - Added **Cashflow Projection Defaults** card in Settings (editable by `owner`/`full`, read-only view for `read_only`) and a dynamic default indicator + Settings shortcut on the Dashboard chart.
+- **Manual CSV Register Transaction Import:**
+  - Added `POST /api/assets/{asset_id}/transactions/import` (`require_writer`, `write:assets` token scope, up to 500 rows/request, duplicate skipping, optional `apply_to_balance`, atomic balance update, and audit logging).
+  - Added **Import CSV** modal on the Bank Register with a zero-dependency RFC-4180 CSV parser, column auto-detection/mapping (single signed amount or split Debit/Credit), row preview with checkboxes, and post-import summary.
+- **Bank Register Transfers (To & From):**
+  - Added Transfer support directly inside the Bank Register's Add Transaction form with a **To another account** / **From another account** direction toggle and live projected balances for both accounts.
+
+### Changed
+
+- **Post Now Default Date:** Defaulted **Post Now** on scheduled transactions to the scheduled `next_date` instead of today (with **Today** kept as a quick-select button).
+- **Account Button Label:** Renamed the account-level **History** button on Banking & Cashflow to **Register**.
+
+### Fixed
+
+- **OpenClaw Quick Preset:** Updated the OpenClaw quick preset and Model ID placeholder in **Settings → AI Assistant** from `openclaw:main` to `openclaw/default`.
+
 ## [1.3.0] - 2026-12-31
 
 ### Added

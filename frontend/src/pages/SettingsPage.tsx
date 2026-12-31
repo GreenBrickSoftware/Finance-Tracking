@@ -14,6 +14,7 @@ import { AiAssistantSettingsSection } from "../components/AiAssistantSettingsSec
 import { ApiTokensSection } from "../components/ApiTokensSection";
 import { AuditLogSection } from "../components/AuditLogSection";
 import { BackupRestoreSection } from "../components/BackupRestoreSection";
+import { CashflowForecastDefaultsSection } from "../components/CashflowForecastDefaultsSection";
 import { EmailNotificationsSection } from "../components/EmailNotificationsSection";
 import { UsersAndAccessSection } from "../components/UsersAndAccessSection";
 import type { UserResponse } from "../types/api";
@@ -170,6 +171,9 @@ export function SettingsPage({
           </div>
         </dl>
       </section>
+
+      {/* Cashflow Projection Default Accounts (Visible to all; Owner & Full can edit) */}
+      <CashflowForecastDefaultsSection key={notificationsRefreshKey} user={user} />
 
       {/* Workspace Users & Invitations (Owner Only) */}
       {isOwner && <UsersAndAccessSection currentUser={user} />}

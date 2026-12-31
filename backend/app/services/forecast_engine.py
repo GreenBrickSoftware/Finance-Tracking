@@ -153,6 +153,7 @@ def compute_cashflow_forecast(
     start_date: date | None = None,
     low_balance_threshold: Decimal = ZERO,
     asset_account_id: int | None = None,
+    asset_ids: set[int] | None = None,
 ) -> CashflowForecastResponse:
     """Project day-by-day liquid cash balances over the requested window (e.g., 30/60/90 days)."""
     forecast_start = start_date or date.today()
@@ -162,6 +163,9 @@ def compute_cashflow_forecast(
     if asset_account_id is not None:
         target_assets = [a for a in assets if a.id == asset_account_id]
         point_asset_id = asset_account_id
+    elif asset_ids is not None:
+        target_assets = [a for a in assets if a.id in asset_ids]
+        point_asset_id = target_assets[0].id if len(target_assets) == 1 else 0
     else:
         target_assets = [a for a in assets if a.account_type in LIQUID_ACCOUNT_TYPES]
         point_asset_id = target_assets[0].id if len(target_assets) == 1 else 0

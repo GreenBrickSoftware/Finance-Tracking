@@ -1,3 +1,6 @@
+from datetime import date
+from decimal import Decimal
+import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -16,6 +19,8 @@ from app.schemas.cashflow import (
     BankAccountTransactionCreateResponse,
     BankAccountTransactionListResponse,
     BankAccountTransactionResponse,
+    BankTransactionImportRequest,
+    BankTransactionImportResponse,
     validate_asset_subtype,
 )
 from app.schemas.common import (
@@ -24,6 +29,7 @@ from app.schemas.common import (
     BankTransactionType,
     CashflowType,
     MessageResponse,
+    quantize_money,
 )
 from app.services.audit_service import record_audit
 from app.services.debt_service import to_money
@@ -224,13 +230,42 @@ def delete_asset(
     db: Session = Depends(get_db),
 ) -> MessageResponse:
     """Delete an asset account and cascade-delete its scheduled cashflows and ledger entries."""
-    asset = _get_owned_asset_or_404(db, asset_id, get_workspace_owner_id(current_user))
+    owner_id = get_workspace_owner_id(current_user)
+    owner = db.scalar(lock_for_update(select(User).where(User.id == owner_id), db))
+    asset = _get_owned_asset_or_404(db, asset_id, owner_id)
     deleted_id = asset.id
     deleted_name = asset.name
     db.delete(asset)
+
+    if owner is not None and owner.default_forecast_asset_ids_json is not None:
+        try:
+            parsed = json.loads(owner.default_forecast_asset_ids_json)
+        except (TypeError, ValueError):
+            parsed = None
+
+        if isinstance(parsed, list):
+            remaining: list[int] = []
+            seen: set[int] = set()
+            for item in parsed:
+                if (
+                    isinstance(item, int)
+                    and not isinstance(item, bool)
+                    and item > 0
+                    and item != deleted_id
+                    and item not in seen
+                ):
+                    seen.add(item)
+                    remaining.append(item)
+            owner.default_forecast_asset_ids_json = (
+                json.dumps(remaining) if remaining else None
+            )
+        else:
+            owner.default_forecast_asset_ids_json = None
+        db.add(owner)
+
     record_audit(
         db,
-        workspace_owner_id=get_workspace_owner_id(current_user),
+        workspace_owner_id=owner_id,
         actor_user=current_user,
         action="asset.deleted",
         entity_type="asset",
@@ -364,4 +399,125 @@ def create_asset_transaction(
             running_balance=running_by_id[entry.id],
         ),
         asset_account=AssetAccountResponse.model_validate(asset),
+    )
+
+
+@router.post(
+    "/{asset_id}/transactions/import",
+    response_model=BankTransactionImportResponse,
+)
+def import_asset_transactions(
+    asset_id: int,
+    payload: BankTransactionImportRequest,
+    current_user: User = Depends(require_writer),
+    db: Session = Depends(get_db),
+) -> BankTransactionImportResponse:
+    """Batch-import manual/CSV bank register transactions into an asset account."""
+    workspace_owner_id = get_workspace_owner_id(current_user)
+    asset = _get_owned_asset_or_404(db, asset_id, workspace_owner_id)
+
+    seen_keys: set[tuple[date, Decimal, str, str]] = set()
+    if any(item.skip_if_duplicate for item in payload.transactions):
+        import_dates = {item.posted_date for item in payload.transactions}
+        existing_rows = db.execute(
+            select(
+                CashflowLedger.posted_date,
+                CashflowLedger.amount,
+                CashflowLedger.flow_type,
+                CashflowLedger.title,
+            ).where(
+                CashflowLedger.user_id == workspace_owner_id,
+                CashflowLedger.asset_account_id == asset.id,
+                CashflowLedger.is_reversed.is_(False),
+                CashflowLedger.posted_date.in_(import_dates),
+                CashflowLedger.flow_type.in_(
+                    (CashflowType.deposit.value, CashflowType.debit.value)
+                ),
+            )
+        ).all()
+        seen_keys = {
+            (
+                row.posted_date,
+                to_money(row.amount),
+                row.flow_type,
+                row.title.strip().lower(),
+            )
+            for row in existing_rows
+        }
+
+    imported_count = 0
+    skipped_duplicate_count = 0
+    raw_net_delta = Decimal("0.00")
+
+    try:
+        for item in payload.transactions:
+            flow_type = (
+                CashflowType.deposit.value
+                if item.transaction_type == BankTransactionType.credit
+                else CashflowType.debit.value
+            )
+            amt = to_money(item.amount)
+            dedup_key = (item.posted_date, amt, flow_type, item.title.lower())
+
+            if item.skip_if_duplicate and dedup_key in seen_keys:
+                skipped_duplicate_count += 1
+                continue
+
+            seen_keys.add(dedup_key)
+            entry = CashflowLedger(
+                user_id=workspace_owner_id,
+                asset_account_id=asset.id,
+                to_asset_account_id=None,
+                linked_debt_id=None,
+                linked_payment_id=None,
+                scheduled_id=None,
+                title=item.title,
+                flow_type=flow_type,
+                amount=amt,
+                posted_date=item.posted_date,
+                is_recurring=False,
+                is_reversed=False,
+                reversed_entry_id=None,
+            )
+            db.add(entry)
+            imported_count += 1
+            if flow_type == CashflowType.deposit.value:
+                raw_net_delta += amt
+            else:
+                raw_net_delta -= amt
+
+        net_balance_change = (
+            quantize_money(raw_net_delta)
+            if payload.apply_to_balance
+            else Decimal("0.00")
+        )
+
+        if payload.apply_to_balance and imported_count > 0:
+            asset.balance = quantize_money(to_money(asset.balance) + net_balance_change)
+            asset.updated_at = utcnow()
+            db.add(asset)
+
+        record_audit(
+            db,
+            workspace_owner_id=workspace_owner_id,
+            actor_user=current_user,
+            action="transaction.created",
+            entity_type="asset",
+            entity_id=asset.id,
+            summary=(
+                f"Imported {imported_count} register transaction(s) into '{asset.name}' "
+                f"({skipped_duplicate_count} duplicates skipped)"
+            ),
+        )
+        db.commit()
+        db.refresh(asset)
+    except Exception:
+        db.rollback()
+        raise
+
+    return BankTransactionImportResponse(
+        imported_count=imported_count,
+        skipped_duplicate_count=skipped_duplicate_count,
+        net_balance_change=net_balance_change,
+        account=AssetAccountResponse.model_validate(asset),
     )

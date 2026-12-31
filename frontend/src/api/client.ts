@@ -17,10 +17,15 @@ import type {
   BankAccountTransactionCreate,
   BankAccountTransactionCreateResponse,
   BankAccountTransactionListResponse,
+  BankTransactionImportRequest,
+  BankTransactionImportResponse,
   BankTransactionType,
   CashflowExecuteRequest,
   CashflowExecuteResponse,
+  CashflowForecastDefaultsResponse,
+  CashflowForecastDefaultsUpdate,
   CashflowForecastResponse,
+  CashflowLedgerCreate,
   CashflowLedgerResponse,
   CashflowLedgerReverseRequest,
   CashflowLedgerReverseResponse,
@@ -377,6 +382,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  importAssetTransactions: (assetId: number, payload: BankTransactionImportRequest) =>
+    requestJson<BankTransactionImportResponse>(`/api/assets/${assetId}/transactions/import`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   // Scheduled Cashflows & Ledger
   listCashflows: (includeInactive = false) =>
@@ -418,6 +428,11 @@ export const api = {
         limit: params?.limit ?? 50,
       })}`
     ),
+  createLedgerEntry: (payload: CashflowLedgerCreate) =>
+    requestJson<CashflowLedgerResponse>("/api/cashflows/ledger", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   updateLedgerEntry: (ledgerId: number, payload: CashflowLedgerUpdate) =>
     requestJson<CashflowLedgerResponse>(`/api/cashflows/ledger/${ledgerId}`, {
       method: "PATCH",
@@ -464,6 +479,13 @@ export const api = {
         asset_account_id: assetAccountId ?? undefined,
       })}`
     ),
+  getCashflowForecastDefaults: () =>
+    requestJson<CashflowForecastDefaultsResponse>("/api/analytics/cashflow-forecast/defaults"),
+  saveCashflowForecastDefaults: (payload: CashflowForecastDefaultsUpdate) =>
+    requestJson<CashflowForecastDefaultsResponse>("/api/analytics/cashflow-forecast/defaults", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
   getHistoricalReport: (params?: { from_month?: string; to_month?: string }) =>
     requestJson<HistoricalReportResponse>(
       `/api/analytics/reports/history${buildQuery({
