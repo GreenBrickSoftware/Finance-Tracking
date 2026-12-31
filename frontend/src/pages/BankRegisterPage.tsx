@@ -52,6 +52,7 @@ interface BankRegisterPageProps {
   onSelectAccount: (accountId: number) => void;
 }
 
+type RegisterEntryType = BankTransactionType | "transfer";
 type RecurrenceFilter = "all" | "one_time" | "recurring";
 type SortOrder = "newest" | "oldest";
 
@@ -97,9 +98,10 @@ export function BankRegisterPage({
   const [reconcileInput, setReconcileInput] = useState("");
   const [savingReconcile, setSavingReconcile] = useState(false);
 
-  // Top-of-register Add Debit / Credit form state
+  // Top-of-register Add Transaction (Debit / Credit / Transfer) form state
   const [showAddForm, setShowAddForm] = useState(true);
-  const [txType, setTxType] = useState<BankTransactionType>("debit");
+  const [txType, setTxType] = useState<RegisterEntryType>("debit");
+  const [toAssetAccountId, setToAssetAccountId] = useState("");
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [postedDate, setPostedDate] = useState(todayIso);
@@ -203,6 +205,7 @@ export function BankRegisterPage({
     setStatusMsg(null);
     setErrorMsg(null);
     setFormError(null);
+    setToAssetAccountId("");
     setReverseError(null);
     setTypeFilter("all");
     setRecurrenceFilter("all");
@@ -447,6 +450,17 @@ export function BankRegisterPage({
     };
   }, [transactions]);
 
+  const transferDestinationAssets = useMemo(
+    () => (account ? assets.filter((a) => a.id !== account.id) : []),
+    [assets, account]
+  );
+
+  const selectedTransferDest = useMemo(() => {
+    const destId = Number.parseInt(toAssetAccountId, 10);
+    if (!Number.isInteger(destId) || destId === account?.id) return undefined;
+    return assetsById.get(destId);
+  }, [toAssetAccountId, account?.id, assetsById]);
+
   const parsedAmount = Number.parseFloat(amount);
   const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 0;
   const projectedBalance =
@@ -455,6 +469,8 @@ export function BankRegisterPage({
         ? account.balance + validAmount
         : account.balance - validAmount
       : 0;
+  const projectedDestBalance =
+    selectedTransferDest != null ? selectedTransferDest.balance + validAmount : null;
 
   function startReconcileBalance() {
     if (!account) return;
@@ -533,6 +549,46 @@ export function BankRegisterPage({
     }
     if (!isValidIsoDate(postedDate)) {
       setFormError("Please choose a valid transaction date.");
+      return;
+    }
+
+    if (txType === "transfer") {
+      const destId = Number.parseInt(toAssetAccountId, 10);
+      if (
+        !Number.isInteger(destId) ||
+        destId === account.id ||
+        !transferDestinationAssets.some((a) => a.id === destId)
+      ) {
+        setFormError("Please select a destination account for this transfer.");
+        return;
+      }
+
+      setSubmitting(true);
+      try {
+        const entry = await api.createLedgerEntry({
+          asset_account_id: account.id,
+          to_asset_account_id: destId,
+          title: cleanedDescription,
+          flow_type: "transfer",
+          amount: roundedAmount,
+          posted_date: postedDate,
+        });
+        const destAccount = assetsById.get(destId);
+        setDescription("");
+        setAmount("");
+        setToAssetAccountId("");
+        setPostedDate(toIsoDate());
+        setStatusMsg(
+          `Recorded transfer "${entry.title}" (⇄ ${formatCurrency(entry.amount)})${
+            destAccount ? ` to ${formatAccountLabel(destAccount)}` : ""
+          }.`
+        );
+        await loadRegister({ preserveMessages: true, sort: sortOrder });
+      } catch (err) {
+        setFormError(err instanceof ApiError ? err.message : "Failed to record transfer.");
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
 
@@ -861,7 +917,7 @@ export function BankRegisterPage({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  {showAddForm ? "Hide Entry Form" : "Add Debit / Credit"}
+                  {showAddForm ? "Hide Entry Form" : "Add Transaction"}
                 </button>
               </div>
             )}
@@ -938,11 +994,12 @@ export function BankRegisterPage({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                Add Debit / Credit
+                Add Transaction
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Record a one-time manual transaction — updates balance and running balances
-                immediately
+                {txType === "transfer"
+                  ? "Transfer funds to another asset account — updates both balances and running balances immediately"
+                  : "Record a one-time manual transaction — updates balance and running balances immediately"}
               </p>
             </div>
             <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
@@ -957,22 +1014,25 @@ export function BankRegisterPage({
           )}
 
           <div className="grid gap-3 lg:grid-cols-12 lg:items-end">
-            {/* Debit / Credit Segmented Toggle */}
-            <div className="lg:col-span-3">
+            {/* Debit / Credit / Transfer Segmented Toggle */}
+            <div className="lg:col-span-5">
               <span className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Type
               </span>
               <div
                 role="radiogroup"
                 aria-label="Transaction type"
-                className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-950"
+                className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-950"
               >
                 <button
                   type="button"
                   role="radio"
                   aria-checked={txType === "debit"}
-                  onClick={() => setTxType("debit")}
-                  className={`inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  onClick={() => {
+                    setTxType("debit");
+                    setFormError(null);
+                  }}
+                  className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                     txType === "debit"
                       ? "bg-white text-rose-600 shadow-xs dark:bg-slate-800 dark:text-rose-400"
                       : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
@@ -985,8 +1045,11 @@ export function BankRegisterPage({
                   type="button"
                   role="radio"
                   aria-checked={txType === "credit"}
-                  onClick={() => setTxType("credit")}
-                  className={`inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                  onClick={() => {
+                    setTxType("credit");
+                    setFormError(null);
+                  }}
+                  className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                     txType === "credit"
                       ? "bg-white text-emerald-600 shadow-xs dark:bg-slate-800 dark:text-emerald-400"
                       : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
@@ -995,10 +1058,61 @@ export function BankRegisterPage({
                   <ArrowDownLeft className="h-3.5 w-3.5" />
                   Credit (+)
                 </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={txType === "transfer"}
+                  onClick={() => {
+                    setTxType("transfer");
+                    setFormError(null);
+                  }}
+                  className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                    txType === "transfer"
+                      ? "bg-white text-sky-600 shadow-xs dark:bg-slate-800 dark:text-sky-400"
+                      : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                  }`}
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  Transfer
+                </button>
               </div>
             </div>
 
-            <div className="lg:col-span-4">
+            {txType === "transfer" && (
+              <div className="lg:col-span-7">
+                <label
+                  htmlFor="register-tx-dest"
+                  className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                >
+                  To Account
+                </label>
+                {transferDestinationAssets.length === 0 ? (
+                  <p className="rounded-xl border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                    Add another asset account before recording a transfer.
+                  </p>
+                ) : (
+                  <select
+                    id="register-tx-dest"
+                    required
+                    value={toAssetAccountId}
+                    onChange={(e) => setToAssetAccountId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  >
+                    <option value="">Select destination account...</option>
+                    {transferDestinationAssets.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {formatAccountLabel(acc)} ({ASSET_TYPE_LABELS[acc.account_type]} •{" "}
+                        {formatCurrency(acc.balance)})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
+            <div className="sm:col-span-2 lg:col-span-6">
               <label
                 htmlFor="register-tx-description"
                 className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
@@ -1012,9 +1126,11 @@ export function BankRegisterPage({
                 required
                 maxLength={150}
                 placeholder={
-                  txType === "credit"
-                    ? "e.g., Tax refund, Rebate, Cash deposit"
-                    : "e.g., Car repair, ATM withdrawal, Check #1042"
+                  txType === "transfer"
+                    ? "e.g., Savings transfer, Emergency fund contribution"
+                    : txType === "credit"
+                      ? "e.g., Tax refund, Rebate, Cash deposit"
+                      : "e.g., Car repair, ATM withdrawal, Check #1042"
                 }
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
@@ -1022,7 +1138,7 @@ export function BankRegisterPage({
               />
             </div>
 
-            <div className="lg:col-span-2">
+            <div className="lg:col-span-3">
               <label
                 htmlFor="register-tx-amount"
                 className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400"
@@ -1073,40 +1189,71 @@ export function BankRegisterPage({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 dark:border-slate-800">
-            <div className="flex items-center gap-1.5 text-xs">
-              <span className="text-slate-500 dark:text-slate-400">Projected balance:</span>
-              <span className="font-medium tabular-nums text-slate-500 dark:text-slate-400">
-                {formatCurrency(account.balance)}
-              </span>
-              <ArrowRight className="h-3 w-3 text-slate-400" />
-              <span
-                className={`font-semibold tabular-nums ${
-                  projectedBalance < 0
-                    ? "text-rose-600 dark:text-rose-400"
-                    : txType === "credit"
-                      ? "text-emerald-600 dark:text-emerald-400"
-                      : "text-slate-900 dark:text-white"
-                }`}
-              >
-                {formatCurrency(projectedBalance)}
-              </span>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500 dark:text-slate-400">
+                  {txType === "transfer" ? `${formatAccountLabel(account)}:` : "Projected balance:"}
+                </span>
+                <span className="font-medium tabular-nums text-slate-500 dark:text-slate-400">
+                  {formatCurrency(account.balance)}
+                </span>
+                <ArrowRight className="h-3 w-3 text-slate-400" />
+                <span
+                  className={`font-semibold tabular-nums ${
+                    projectedBalance < 0
+                      ? "text-rose-600 dark:text-rose-400"
+                      : txType === "credit"
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-slate-900 dark:text-white"
+                  }`}
+                >
+                  {formatCurrency(projectedBalance)}
+                </span>
+              </div>
+
+              {txType === "transfer" && selectedTransferDest && projectedDestBalance !== null && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {formatAccountLabel(selectedTransferDest)}:
+                  </span>
+                  <span className="font-medium tabular-nums text-slate-500 dark:text-slate-400">
+                    {formatCurrency(selectedTransferDest.balance)}
+                  </span>
+                  <ArrowRight className="h-3 w-3 text-slate-400" />
+                  <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                    {formatCurrency(projectedDestBalance)}
+                  </span>
+                </div>
+              )}
             </div>
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={
+                submitting || (txType === "transfer" && transferDestinationAssets.length === 0)
+              }
               className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white transition disabled:opacity-60 ${
-                txType === "credit"
-                  ? "bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
-                  : "bg-rose-600 hover:bg-rose-500"
+                txType === "transfer"
+                  ? "bg-sky-600 hover:bg-sky-500"
+                  : txType === "credit"
+                    ? "bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                    : "bg-rose-600 hover:bg-rose-500"
               }`}
             >
-              {txType === "credit" ? (
+              {txType === "transfer" ? (
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+              ) : txType === "credit" ? (
                 <ArrowDownLeft className="h-3.5 w-3.5" />
               ) : (
                 <ArrowUpRight className="h-3.5 w-3.5" />
               )}
-              {submitting ? "Recording..." : txType === "credit" ? "Add Credit" : "Add Debit"}
+              {submitting
+                ? "Recording..."
+                : txType === "transfer"
+                  ? "Add Transfer"
+                  : txType === "credit"
+                    ? "Add Credit"
+                    : "Add Debit"}
             </button>
           </div>
         </form>

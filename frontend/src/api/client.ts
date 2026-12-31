@@ -21,6 +21,7 @@ import type {
   CashflowExecuteRequest,
   CashflowExecuteResponse,
   CashflowForecastResponse,
+  CashflowLedgerCreate,
   CashflowLedgerResponse,
   CashflowLedgerReverseRequest,
   CashflowLedgerReverseResponse,
@@ -418,6 +419,11 @@ export const api = {
         limit: params?.limit ?? 50,
       })}`
     ),
+  createLedgerEntry: (payload: CashflowLedgerCreate) =>
+    requestJson<CashflowLedgerResponse>("/api/cashflows/ledger", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   updateLedgerEntry: (ledgerId: number, payload: CashflowLedgerUpdate) =>
     requestJson<CashflowLedgerResponse>(`/api/cashflows/ledger/${ledgerId}`, {
       method: "PATCH",

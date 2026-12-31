@@ -78,8 +78,11 @@ export function PostTransactionModal({
 }: PostTransactionModalProps) {
   const isTransfer = cashflow.flow_type === "transfer";
   const isDeposit = cashflow.flow_type === "deposit";
-  const scheduledDateIso = cashflow.next_date.slice(0, 10);
+  const scheduledDateIso =
+    typeof cashflow.next_date === "string" ? cashflow.next_date.trim().slice(0, 10) : "";
+  const hasValidScheduledDate = isValidIsoDate(scheduledDateIso);
   const todayIso = toIsoDate();
+  const defaultPostedDate = hasValidScheduledDate ? scheduledDateIso : todayIso;
 
   const initialDestKey =
     cashflow.to_asset_account_id != null
@@ -90,7 +93,7 @@ export function PostTransactionModal({
 
   const [title, setTitle] = useState(cashflow.title);
   const [amount, setAmount] = useState(cashflow.amount.toFixed(2));
-  const [postedDate, setPostedDate] = useState(todayIso);
+  const [postedDate, setPostedDate] = useState(defaultPostedDate);
   const [assetAccountId, setAssetAccountId] = useState(String(cashflow.asset_account_id));
   const [destinationKey, setDestinationKey] = useState(isTransfer ? initialDestKey : "");
   const [debitLinkedDebtId, setDebitLinkedDebtId] = useState(
@@ -589,7 +592,7 @@ export function PostTransactionModal({
                       Today
                     </button>
                   )}
-                  {postedDate !== scheduledDateIso && (
+                  {hasValidScheduledDate && postedDate !== scheduledDateIso && (
                     <button
                       type="button"
                       onClick={() => setPostedDate(scheduledDateIso)}
