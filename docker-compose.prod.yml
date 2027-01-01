@@ -1,17 +1,6 @@
 services:
-  init-data-perms:
-    image: ghcr.io/greenbricksoftware/finance-tracking:latest
-    user: "0:0"
-    entrypoint: ["chown", "-R", "10001:10001", "/data"]
-    restart: "no"
-    volumes:
-      - finance_data:/data
-
   app:
     image: ghcr.io/greenbricksoftware/finance-tracking:latest
-    depends_on:
-      init-data-perms:
-        condition: service_completed_successfully
     ports:
       - "${APP_PORT:-8000}:8000"
     environment:
@@ -31,6 +20,7 @@ services:
       EMAIL_SCHEDULER_INTERVAL_MINUTES: ${EMAIL_SCHEDULER_INTERVAL_MINUTES:-60}
       SMTP_TIMEOUT_SECONDS: ${SMTP_TIMEOUT_SECONDS:-15}
     volumes:
+      # Upgrading from pre-v1.3.0 root-owned volumes requires a one-time: chown -R 10001:10001 /data
       - finance_data:/data
     restart: unless-stopped
 
