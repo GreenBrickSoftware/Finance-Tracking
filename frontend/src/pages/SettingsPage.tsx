@@ -208,12 +208,20 @@ export function SettingsPage({
           </div>
 
           {passwordError && (
-            <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+            <div
+              role="alert"
+              aria-live="assertive"
+              className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+            >
               {passwordError}
             </div>
           )}
           {passwordSuccess && (
-            <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200">
+            <div
+              role="status"
+              aria-live="polite"
+              className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200"
+            >
               <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span>{passwordSuccess}</span>
             </div>
@@ -305,7 +313,11 @@ export function SettingsPage({
             </div>
 
             {exportError && (
-              <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+              >
                 {exportError}
               </div>
             )}
@@ -413,7 +425,11 @@ export function SettingsPage({
             className="mt-5 rounded-xl border border-rose-300 bg-white p-4 dark:border-rose-500/30 dark:bg-slate-950/80"
           >
             {deleteError && (
-              <div className="mb-3 rounded-lg border border-rose-500/40 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="mb-3 rounded-lg border border-rose-500/40 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+              >
                 {deleteError}
               </div>
             )}

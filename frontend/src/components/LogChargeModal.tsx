@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Calculator, TrendingUp, X } from "lucide-react";
 import { ApiError, api } from "../api/client";
+import { useModalBehavior } from "../hooks/useModalBehavior";
 import type { DebtAccountResponse, DebtEntryType, DebtPaymentResponse } from "../types/api";
 import {
   estimateMonthlyInterest,
@@ -58,6 +59,8 @@ export function LogChargeModal({
   const [entryDate, setEntryDate] = useState<string>(toIsoDate());
   const [note, setNote] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
+
+  useModalBehavior(true, onClose, submitting);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const parsedAmount = Number.parseFloat(amount);

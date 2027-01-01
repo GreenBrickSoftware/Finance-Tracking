@@ -17,6 +17,9 @@ import {
   X,
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
+import { useCanWrite } from "../contexts/AuthRoleContext";
+import { useModalBehavior } from "../hooks/useModalBehavior";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { EditLedgerEntryModal } from "./EditLedgerEntryModal";
 import { PostTransactionModal } from "./PostTransactionModal";
 import type {
@@ -131,8 +134,26 @@ export function CashflowScheduler({
   const [reverseDate, setReverseDate] = useState<string>(toIsoDate());
   const [reverseError, setReverseError] = useState<string | null>(null);
   const [reversing, setReversing] = useState(false);
+  const canWrite = useCanWrite();
   const [deleteLedgerTarget, setDeleteLedgerTarget] = useState<CashflowLedgerResponse | null>(null);
   const [deletingLedger, setDeletingLedger] = useState(false);
+  const [pendingDeleteCashflow, setPendingDeleteCashflow] = useState<ScheduledCashflowResponse | null>(null);
+  const [deletingCashflow, setDeletingCashflow] = useState(false);
+
+  useModalBehavior(modalOpen, () => setModalOpen(false), saving);
+  useModalBehavior(
+    reverseTarget !== null,
+    () => {
+      setReverseTarget(null);
+      setReverseError(null);
+    },
+    reversing
+  );
+  useModalBehavior(
+    deleteLedgerTarget !== null,
+    () => setDeleteLedgerTarget(null),
+    deletingLedger
+  );
 
   const assetsById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const debtsById = useMemo(() => new Map(debts.map((d) => [d.id, d])), [debts]);
@@ -392,16 +413,20 @@ export function CashflowScheduler({
     }
   }
 
-  async function handleDelete(cf: ScheduledCashflowResponse) {
-    if (!window.confirm(`Delete scheduled cashflow "${cf.title}"? Past ledger entries are kept.`)) {
-      return;
-    }
+  async function confirmDeleteCashflow() {
+    if (!pendingDeleteCashflow || !canWrite) return;
+    const cf = pendingDeleteCashflow;
+    setDeletingCashflow(true);
     setErrorMsg(null);
     try {
       await api.deleteCashflow(cf.id);
+      setPendingDeleteCashflow(null);
       await onChanged(`Deleted schedule "${cf.title}".`);
     } catch (err) {
+      setPendingDeleteCashflow(null);
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete scheduled cashflow.");
+    } finally {
+      setDeletingCashflow(false);
     }
   }
 
@@ -474,40 +499,48 @@ export function CashflowScheduler({
             </button>
           </div>
 
-          <button
-            type="button"
-            disabled={assets.length === 0}
-            onClick={() => openCreateModal("transfer")}
-            title={
-              assets.length === 0
-                ? "Create an asset account first"
-                : "Schedule a transfer to another account or debt/mortgage"
-            }
-            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-700 transition hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-sky-300"
-          >
-            <ArrowLeftRight className="h-3.5 w-3.5" />
-            Schedule Transfer
-          </button>
+          {canWrite && (
+            <>
+              <button
+                type="button"
+                disabled={assets.length === 0}
+                onClick={() => openCreateModal("transfer")}
+                title={
+                  assets.length === 0
+                    ? "Create an asset account first"
+                    : "Schedule a transfer to another account or debt/mortgage"
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-semibold text-sky-700 transition hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-sky-300"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+                Schedule Transfer
+              </button>
 
-          <button
-            type="button"
-            disabled={assets.length === 0}
-            onClick={() => openCreateModal("deposit_expense")}
-            title={
-              assets.length === 0
-                ? "Create an asset account first"
-                : "Schedule a recurring deposit or expense"
-            }
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Schedule Deposit / Expense
-          </button>
+              <button
+                type="button"
+                disabled={assets.length === 0}
+                onClick={() => openCreateModal("deposit_expense")}
+                title={
+                  assets.length === 0
+                    ? "Create an asset account first"
+                    : "Schedule a recurring deposit or expense"
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Schedule Deposit / Expense
+              </button>
+            </>
+          )}
         </div>
       </div>
 
       {errorMsg && (
-        <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+        >
           {errorMsg}
         </div>
       )}
@@ -687,50 +720,52 @@ export function CashflowScheduler({
                         {formatCurrency(cf.amount)}
                       </span>
 
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={!cf.is_active}
-                          onClick={() => {
-                            setErrorMsg(null);
-                            setPostTarget(cf);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-45 dark:text-emerald-300"
-                        >
-                          <Play className="h-3 w-3" />
-                          Post Now
-                        </button>
+                      {canWrite && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={!cf.is_active}
+                            onClick={() => {
+                              setErrorMsg(null);
+                              setPostTarget(cf);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-45 dark:text-emerald-300"
+                          >
+                            <Play className="h-3 w-3" />
+                            Post Now
+                          </button>
 
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(cf)}
-                          aria-label={`Edit ${cf.title}`}
-                          title="Edit schedule"
-                          className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(cf)}
+                            aria-label={`Edit ${cf.title}`}
+                            title="Edit schedule"
+                            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
 
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleActive(cf)}
-                          aria-label={cf.is_active ? `Pause ${cf.title}` : `Resume ${cf.title}`}
-                          title={cf.is_active ? "Pause" : "Resume"}
-                          className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                        >
-                          <Power className="h-3.5 w-3.5" />
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleActive(cf)}
+                            aria-label={cf.is_active ? `Pause ${cf.title}` : `Resume ${cf.title}`}
+                            title={cf.is_active ? "Pause" : "Resume"}
+                            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                          >
+                            <Power className="h-3.5 w-3.5" />
+                          </button>
 
-                        <button
-                          type="button"
-                          onClick={() => void handleDelete(cf)}
-                          aria-label={`Delete ${cf.title}`}
-                          title="Delete schedule"
-                          className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-950/60"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteCashflow(cf)}
+                            aria-label={`Delete ${cf.title}`}
+                            title="Delete schedule"
+                            className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -884,63 +919,65 @@ export function CashflowScheduler({
                           {formatCurrency(entry.amount)}
                         </td>
                         <td className="py-3 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              disabled={isEditOrReverseDisabled}
-                              onClick={() => {
-                                setErrorMsg(null);
-                                setEditingLedgerEntry(entry);
-                              }}
-                              aria-label={`Edit ${entry.title}`}
-                              title={
-                                entry.is_reversed
-                                  ? "Cannot edit a reversed entry"
-                                  : isReversalEntry
-                                    ? "Cannot edit a reversal entry"
-                                    : "Edit transaction"
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                            >
-                              <Edit3 className="h-3 w-3" />
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isEditOrReverseDisabled}
-                              onClick={() => {
-                                setErrorMsg(null);
-                                setReverseError(null);
-                                setReverseTarget(entry);
-                                setReverseDate(toIsoDate());
-                              }}
-                              aria-label={`Reverse ${entry.title}`}
-                              title={
-                                entry.is_reversed
-                                  ? "Already reversed"
-                                  : isReversalEntry
-                                    ? "Cannot reverse a reversal entry"
-                                    : "Reverse transaction"
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-700 transition hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-40 dark:text-amber-300"
-                            >
-                              <RotateCcw className="h-3 w-3" />
-                              Reverse
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setErrorMsg(null);
-                                setDeleteLedgerTarget(entry);
-                              }}
-                              aria-label={`Delete ${entry.title}`}
-                              title="Delete transaction"
-                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-xs font-medium text-rose-600 transition hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-950/60"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                              Delete
-                            </button>
-                          </div>
+                          {canWrite && (
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isEditOrReverseDisabled}
+                                onClick={() => {
+                                  setErrorMsg(null);
+                                  setEditingLedgerEntry(entry);
+                                }}
+                                aria-label={`Edit ${entry.title}`}
+                                title={
+                                  entry.is_reversed
+                                    ? "Cannot edit a reversed entry"
+                                    : isReversalEntry
+                                      ? "Cannot edit a reversal entry"
+                                      : "Edit transaction"
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isEditOrReverseDisabled}
+                                onClick={() => {
+                                  setErrorMsg(null);
+                                  setReverseError(null);
+                                  setReverseTarget(entry);
+                                  setReverseDate(toIsoDate());
+                                }}
+                                aria-label={`Reverse ${entry.title}`}
+                                title={
+                                  entry.is_reversed
+                                    ? "Already reversed"
+                                    : isReversalEntry
+                                      ? "Cannot reverse a reversal entry"
+                                      : "Reverse transaction"
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-700 transition hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-40 dark:text-amber-300"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                Reverse
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setErrorMsg(null);
+                                  setDeleteLedgerTarget(entry);
+                                }}
+                                aria-label={`Delete ${entry.title}`}
+                                title="Delete transaction"
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-xs font-medium text-rose-600 transition hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                Delete
+                              </button>
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );
@@ -1021,7 +1058,11 @@ export function CashflowScheduler({
             </div>
 
             {errorMsg && (
-              <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+              >
                 {errorMsg}
               </div>
             )}
@@ -1315,7 +1356,11 @@ export function CashflowScheduler({
             </div>
 
             {reverseError && (
-              <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+              >
                 {reverseError}
               </div>
             )}
@@ -1455,6 +1500,22 @@ export function CashflowScheduler({
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingDeleteCashflow !== null}
+        title="Delete Scheduled Cashflow"
+        description={
+          pendingDeleteCashflow
+            ? `Delete scheduled cashflow "${pendingDeleteCashflow.title}"? Past ledger entries are kept.`
+            : ""
+        }
+        confirmLabel="Delete Schedule"
+        busyLabel="Deleting..."
+        tone="danger"
+        busy={deletingCashflow}
+        onConfirm={confirmDeleteCashflow}
+        onCancel={() => setPendingDeleteCashflow(null)}
+      />
     </section>
   );
 }

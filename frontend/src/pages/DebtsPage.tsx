@@ -25,7 +25,10 @@ import {
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
 import type { NavSection } from "../components/Layout";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { LogChargeModal } from "../components/LogChargeModal";
+import { useCanWrite } from "../contexts/AuthRoleContext";
+import { useModalBehavior } from "../hooks/useModalBehavior";
 import { LogPaymentModal } from "../components/LogPaymentModal";
 import { ReconcileBalanceModal } from "../components/ReconcileBalanceModal";
 import {
@@ -207,8 +210,10 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [editingDebt, setEditingDebt] = useState<DebtAccountResponse | null>(null);
   const [debtForm, setDebtForm] = useState<DebtFormState>(EMPTY_DEBT_FORM);
   const [debtModalError, setDebtModalError] = useState<string | null>(null);
+  const canWrite = useCanWrite();
   const [savingDebt, setSavingDebt] = useState(false);
   const [deletingDebt, setDeletingDebt] = useState(false);
+  const [pendingDeleteDebt, setPendingDeleteDebt] = useState<DebtAccountResponse | null>(null);
 
   // Log Payment, Charge, Reconcile, and Schedule Payment modal state
   const [logPaymentDebt, setLogPaymentDebt] = useState<DebtAccountResponse | null>(null);
@@ -233,6 +238,26 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
   const [editPayNote, setEditPayNote] = useState("");
   const [historyModalError, setHistoryModalError] = useState<string | null>(null);
   const [savingPaymentId, setSavingPaymentId] = useState<number | null>(null);
+  const [pendingDeletePayment, setPendingDeletePayment] = useState<DebtPaymentResponse | null>(null);
+
+  useModalBehavior(
+    debtModalOpen,
+    () => {
+      setDebtModalOpen(false);
+      setDebtModalError(null);
+    },
+    savingDebt || deletingDebt || pendingDeleteDebt !== null
+  );
+
+  useModalBehavior(
+    historyDebt !== null,
+    () => {
+      setHistoryDebt(null);
+      setHistoryModalError(null);
+      setEditingPaymentId(null);
+    },
+    savingPaymentId !== null || pendingDeletePayment !== null
+  );
 
   const loadDebts = useCallback(async (silent = false) => {
     if (!silent) {
@@ -595,21 +620,17 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     }
   }
 
-  async function handleDeleteDebt(debt: DebtAccountResponse) {
+  async function confirmDeleteDebt() {
+    if (!pendingDeleteDebt || !canWrite) return;
+    const debt = pendingDeleteDebt;
     const label = formatAccountLabel(debt);
-    if (
-      !window.confirm(
-        `Permanently delete "${label}" and its payment history? This cannot be undone.`
-      )
-    ) {
-      return;
-    }
     setDeletingDebt(true);
     setDebtModalError(null);
     setErrorMsg(null);
     setStatusMsg(null);
     try {
       await api.deleteDebt(debt.id);
+      setPendingDeleteDebt(null);
       setDebtModalOpen(false);
       setEditingDebt(null);
       setHistoryDebt((prev) => (prev?.id === debt.id ? null : prev));
@@ -617,6 +638,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
       setStatusMsg(`Deleted "${label}".`);
       await loadDebts();
     } catch (err) {
+      setPendingDeleteDebt(null);
       setDebtModalError(
         err instanceof ApiError ? err.message : "Failed to delete debt account."
       );
@@ -840,22 +862,16 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
     }
   }
 
-  async function handleDeletePayment(payment: DebtPaymentResponse) {
+  async function confirmDeletePayment() {
+    if (!pendingDeletePayment || !canWrite) return;
+    const payment = pendingDeletePayment;
     const hasLinkedBank = payment.source_asset_id != null;
-    if (
-      !window.confirm(
-        hasLinkedBank
-          ? "Delete this entry and reverse its effect on both the debt balance and linked bank account?"
-          : "Delete this entry and reverse its effect on the balance?"
-      )
-    ) {
-      return;
-    }
     setSavingPaymentId(payment.id);
     setHistoryModalError(null);
     setErrorMsg(null);
     try {
       await api.deletePayment(payment.id);
+      setPendingDeletePayment(null);
       if (historyDebt) {
         const [updatedPayments] = await Promise.all([
           api.listDebtPayments(historyDebt.id),
@@ -869,6 +885,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
           : "Entry deleted and balance adjusted."
       );
     } catch (err) {
+      setPendingDeletePayment(null);
       setHistoryModalError(err instanceof ApiError ? err.message : "Failed to delete entry.");
     } finally {
       setSavingPaymentId(null);
@@ -913,19 +930,25 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
-          >
-            <Plus className="h-4 w-4" />
-            Add Debt
-          </button>
+          {canWrite && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+            >
+              <Plus className="h-4 w-4" />
+              Add Debt
+            </button>
+          )}
         </div>
       </div>
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+        >
           {errorMsg}
         </div>
       )}
@@ -945,7 +968,11 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
         </div>
       )}
       {statusMsg && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200"
+        >
           {statusMsg}
         </div>
       )}
@@ -1110,14 +1137,16 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                 Add a credit card, loan, mortgage, or line of credit to begin tracking payments and
                 payoff projections.
               </p>
-              <button
-                type="button"
-                onClick={openCreateModal}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950"
-              >
-                <Plus className="h-4 w-4" />
-                Add First Debt
-              </button>
+              {canWrite && (
+                <button
+                  type="button"
+                  onClick={openCreateModal}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add First Debt
+                </button>
+              )}
             </div>
           ) : viewMode === "cards" ? (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -1183,38 +1212,58 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                             <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                               {DEBT_CATEGORY_LABELS[debt.category]}
                             </span>
-                            {hasScheduledPayment && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setScheduleModalTab("payments");
-                                  setScheduleDebt(debt);
-                                }}
-                                aria-label={`Manage scheduled payment for ${formatAccountLabel(debt)}`}
-                                title={`${scheduledTooltip} — Click to manage`}
-                                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
-                              >
-                                <CalendarSync className="h-3 w-3" />
-                                Scheduled Payment
-                              </button>
-                            )}
-                            {hasScheduledCharge && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setScheduleModalTab("charges");
-                                  setScheduleDebt(debt);
-                                }}
-                                aria-label={`Manage estimated charges for ${formatAccountLabel(debt)}`}
-                                title={`${chargeTooltip} — Click to manage`}
-                                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[11px] font-semibold text-violet-700 transition hover:bg-violet-500/20 dark:text-violet-300"
-                              >
-                                <CalendarClock className="h-3 w-3" />
-                                {debt.estimated_monthly_charge > 0
-                                  ? `Est. ${formatCurrency(debt.estimated_monthly_charge)}/mo`
-                                  : "Est. Charge"}
-                              </button>
-                            )}
+                            {hasScheduledPayment &&
+                              (canWrite ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setScheduleModalTab("payments");
+                                    setScheduleDebt(debt);
+                                  }}
+                                  aria-label={`Manage scheduled payment for ${formatAccountLabel(debt)}`}
+                                  title={`${scheduledTooltip} — Click to manage`}
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
+                                >
+                                  <CalendarSync className="h-3 w-3" />
+                                  Scheduled Payment
+                                </button>
+                              ) : (
+                                <span
+                                  title={scheduledTooltip}
+                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                                >
+                                  <CalendarSync className="h-3 w-3" />
+                                  Scheduled Payment
+                                </span>
+                              ))}
+                            {hasScheduledCharge &&
+                              (canWrite ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setScheduleModalTab("charges");
+                                    setScheduleDebt(debt);
+                                  }}
+                                  aria-label={`Manage estimated charges for ${formatAccountLabel(debt)}`}
+                                  title={`${chargeTooltip} — Click to manage`}
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[11px] font-semibold text-violet-700 transition hover:bg-violet-500/20 dark:text-violet-300"
+                                >
+                                  <CalendarClock className="h-3 w-3" />
+                                  {debt.estimated_monthly_charge > 0
+                                    ? `Est. ${formatCurrency(debt.estimated_monthly_charge)}/mo`
+                                    : "Est. Charge"}
+                                </button>
+                              ) : (
+                                <span
+                                  title={chargeTooltip}
+                                  className="inline-flex items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300"
+                                >
+                                  <CalendarClock className="h-3 w-3" />
+                                  {debt.estimated_monthly_charge > 0
+                                    ? `Est. ${formatCurrency(debt.estimated_monthly_charge)}/mo`
+                                    : "Est. Charge"}
+                                </span>
+                              ))}
                             {!debt.is_active && (
                               <span className="rounded-md bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-400">
                                 Inactive
@@ -1326,75 +1375,79 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                     </div>
 
                     <div className="mt-5 space-y-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+                      {canWrite && (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={!debt.is_active || debt.balance <= 0}
+                            onClick={() => setLogPaymentDebt(debt)}
+                            title={
+                              !debt.is_active
+                                ? "Reactivate account to log payments"
+                                : debt.balance <= 0
+                                  ? "Balance is already $0.00"
+                                  : "Log payment"
+                            }
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                          >
+                            <DollarSign className="h-3.5 w-3.5" />
+                            Log Payment
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setLogChargeDebt(debt)}
+                            title="Log interest charge, fee, or adjustment"
+                            className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-500/40 bg-amber-50 px-2.5 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/70"
+                          >
+                            <TrendingUp className="h-3.5 w-3.5" />
+                            Charge
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={reconcileActionBlocked}
+                            onClick={() => setReconcileDebt(debt)}
+                            title={
+                              reconcileActionBlocked
+                                ? "Reload debt accounts before reconciling (estimated charges failed to load)"
+                                : "Reconcile against statement balance"
+                            }
+                            className="inline-flex items-center justify-center gap-1 rounded-xl border border-sky-500/40 bg-sky-50 px-2.5 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/70"
+                          >
+                            <Scale className="h-3.5 w-3.5" />
+                            Reconcile
+                          </button>
+                        </div>
+                      )}
+
                       <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={!debt.is_active || debt.balance <= 0}
-                          onClick={() => setLogPaymentDebt(debt)}
-                          title={
-                            !debt.is_active
-                              ? "Reactivate account to log payments"
-                              : debt.balance <= 0
-                                ? "Balance is already $0.00"
-                                : "Log payment"
-                          }
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
-                        >
-                          <DollarSign className="h-3.5 w-3.5" />
-                          Log Payment
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setLogChargeDebt(debt)}
-                          title="Log interest charge, fee, or adjustment"
-                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-500/40 bg-amber-50 px-2.5 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/70"
-                        >
-                          <TrendingUp className="h-3.5 w-3.5" />
-                          Charge
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={reconcileActionBlocked}
-                          onClick={() => setReconcileDebt(debt)}
-                          title={
-                            reconcileActionBlocked
-                              ? "Reload debt accounts before reconciling (estimated charges failed to load)"
-                              : "Reconcile against statement balance"
-                          }
-                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-sky-500/40 bg-sky-50 px-2.5 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/70"
-                        >
-                          <Scale className="h-3.5 w-3.5" />
-                          Reconcile
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={schedulesActionBlocked}
-                          onClick={() => {
-                            setScheduleModalTab("payments");
-                            setScheduleDebt(debt);
-                          }}
-                          aria-label={`Schedule payments or estimated charges for ${formatAccountLabel(debt)}`}
-                          title={
-                            schedulesActionBlocked
-                              ? "Reload debt accounts before managing schedules (schedule data failed to load)"
-                              : hasScheduledPayment || hasScheduledCharge
-                                ? "Manage scheduled payments & estimated charges"
-                                : "Schedule recurring payment or estimated charge"
-                          }
-                          className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                            hasScheduledPayment || hasScheduledCharge
-                              ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:border-emerald-500/30 dark:text-emerald-300"
-                              : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                          }`}
-                        >
-                          <CalendarClock className="h-3.5 w-3.5" />
-                          Schedule
-                        </button>
+                        {canWrite && (
+                          <button
+                            type="button"
+                            disabled={schedulesActionBlocked}
+                            onClick={() => {
+                              setScheduleModalTab("payments");
+                              setScheduleDebt(debt);
+                            }}
+                            aria-label={`Schedule payments or estimated charges for ${formatAccountLabel(debt)}`}
+                            title={
+                              schedulesActionBlocked
+                                ? "Reload debt accounts before managing schedules (schedule data failed to load)"
+                                : hasScheduledPayment || hasScheduledCharge
+                                  ? "Manage scheduled payments & estimated charges"
+                                  : "Schedule recurring payment or estimated charge"
+                            }
+                            className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                              hasScheduledPayment || hasScheduledCharge
+                                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:border-emerald-500/30 dark:text-emerald-300"
+                                : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            }`}
+                          >
+                            <CalendarClock className="h-3.5 w-3.5" />
+                            Schedule
+                          </button>
+                        )}
 
                         <button
                           type="button"
@@ -1406,16 +1459,18 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                           History
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(debt)}
-                          aria-label={`Edit ${formatAccountLabel(debt)}`}
-                          title="Edit debt, status, or delete"
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                          Edit
-                        </button>
+                        {canWrite && (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(debt)}
+                            aria-label={`Edit ${formatAccountLabel(debt)}`}
+                            title="Edit debt, status, or delete"
+                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            Edit
+                          </button>
+                        )}
                       </div>
                     </div>
                   </article>
@@ -1551,21 +1606,28 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                                     Inactive
                                   </span>
                                 )}
-                                {hasScheduledCharge && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setScheduleModalTab("charges");
-                                      setScheduleDebt(debt);
-                                    }}
-                                    title="Manage estimated debt charges"
-                                    className="shrink-0 cursor-pointer rounded bg-violet-500/15 px-1 py-0.25 text-[10px] font-semibold text-violet-700 transition hover:bg-violet-500/25 dark:text-violet-300"
-                                  >
-                                    {debt.estimated_monthly_charge > 0
-                                      ? `Est. ${formatCurrency(debt.estimated_monthly_charge)}/mo`
-                                      : "Est. Charge"}
-                                  </button>
-                                )}
+                                {hasScheduledCharge &&
+                                  (canWrite ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setScheduleModalTab("charges");
+                                        setScheduleDebt(debt);
+                                      }}
+                                      title="Manage estimated debt charges"
+                                      className="shrink-0 cursor-pointer rounded bg-violet-500/15 px-1 py-0.25 text-[10px] font-semibold text-violet-700 transition hover:bg-violet-500/25 dark:text-violet-300"
+                                    >
+                                      {debt.estimated_monthly_charge > 0
+                                        ? `Est. ${formatCurrency(debt.estimated_monthly_charge)}/mo`
+                                        : "Est. Charge"}
+                                    </button>
+                                  ) : (
+                                    <span className="shrink-0 rounded bg-violet-500/15 px-1 py-0.25 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                                      {debt.estimated_monthly_charge > 0
+                                        ? `Est. ${formatCurrency(debt.estimated_monthly_charge)}/mo`
+                                        : "Est. Charge"}
+                                    </span>
+                                  ))}
                                 {(utilPct !== null || paidOffPct !== null || debt.notes) && (
                                   <span
                                     title={
@@ -1628,96 +1690,102 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                           </td>
 
                           <td className="w-px whitespace-nowrap px-2.5 py-1.75 text-right">
-                            <div className="inline-flex items-center justify-end gap-0.5 xl:gap-1">
-                              <button
-                                type="button"
-                                disabled={!debt.is_active || debt.balance <= 0}
-                                onClick={() => setLogPaymentDebt(debt)}
-                                aria-label={`Pay ${formatAccountLabel(debt)}`}
-                                title={
-                                  !debt.is_active
-                                    ? "Reactivate account to log payments"
-                                    : debt.balance <= 0
-                                      ? "Balance is already $0.00"
-                                      : "Log payment"
-                                }
-                                className="inline-flex h-6 items-center gap-0.5 rounded-md bg-emerald-600 px-1.25 py-0.75 text-[11px] font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
-                              >
-                                <DollarSign className="h-3 w-3" />
-                                Pay
-                              </button>
+                            <div className="inline-flex items-center justify-end gap-1">
+                              {canWrite && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={!debt.is_active || debt.balance <= 0}
+                                    onClick={() => setLogPaymentDebt(debt)}
+                                    aria-label={`Pay ${formatAccountLabel(debt)}`}
+                                    title={
+                                      !debt.is_active
+                                        ? "Reactivate account to log payments"
+                                        : debt.balance <= 0
+                                          ? "Balance is already $0.00"
+                                          : "Log payment"
+                                    }
+                                    className="inline-flex min-h-8 min-w-8 items-center justify-center gap-0.5 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+                                  >
+                                    <DollarSign className="h-3 w-3" />
+                                    Pay
+                                  </button>
 
-                              <button
-                                type="button"
-                                onClick={() => setLogChargeDebt(debt)}
-                                aria-label={`Log charge on ${formatAccountLabel(debt)}`}
-                                title="Log interest charge, fee, or adjustment"
-                                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-amber-500/40 bg-amber-50 text-amber-800 transition hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/70"
-                              >
-                                <TrendingUp className="h-3 w-3" />
-                              </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setLogChargeDebt(debt)}
+                                    aria-label={`Log charge on ${formatAccountLabel(debt)}`}
+                                    title="Log interest charge, fee, or adjustment"
+                                    className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-md border border-amber-500/40 bg-amber-50 text-amber-800 transition hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/70"
+                                  >
+                                    <TrendingUp className="h-3 w-3" />
+                                  </button>
 
-                              <button
-                                type="button"
-                                disabled={reconcileActionBlocked}
-                                onClick={() => setReconcileDebt(debt)}
-                                aria-label={`Reconcile ${formatAccountLabel(debt)}`}
-                                title={
-                                  reconcileActionBlocked
-                                    ? "Reload debt accounts before reconciling (estimated charges failed to load)"
-                                    : "Reconcile against statement balance"
-                                }
-                                className="inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-md border border-sky-500/40 bg-sky-50 px-1 py-0.75 text-[11px] font-semibold text-sky-800 transition hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/70"
-                              >
-                                <Scale className="h-3 w-3" />
-                                <span className="hidden xl:inline">Reconcile</span>
-                              </button>
+                                  <button
+                                    type="button"
+                                    disabled={reconcileActionBlocked}
+                                    onClick={() => setReconcileDebt(debt)}
+                                    aria-label={`Reconcile ${formatAccountLabel(debt)}`}
+                                    title={
+                                      reconcileActionBlocked
+                                        ? "Reload debt accounts before reconciling (estimated charges failed to load)"
+                                        : "Reconcile against statement balance"
+                                    }
+                                    className="inline-flex min-h-8 min-w-8 items-center justify-center gap-0.5 rounded-md border border-sky-500/40 bg-sky-50 px-1.5 py-1 text-[11px] font-semibold text-sky-800 transition hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-200 dark:hover:bg-sky-950/70"
+                                  >
+                                    <Scale className="h-3 w-3" />
+                                    <span className="hidden xl:inline">Reconcile</span>
+                                  </button>
 
-                              <button
-                                type="button"
-                                disabled={schedulesActionBlocked}
-                                onClick={() => {
-                                  setScheduleModalTab("payments");
-                                  setScheduleDebt(debt);
-                                }}
-                                aria-label={`Schedule payments or estimated charges for ${formatAccountLabel(debt)}`}
-                                title={
-                                  schedulesActionBlocked
-                                    ? "Reload debt accounts before managing schedules (schedule data failed to load)"
-                                    : hasScheduledPayment
-                                      ? `${scheduledTooltip} — Click to manage`
-                                      : "Schedule recurring payment or estimated charge"
-                                }
-                                className={`inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-md border px-1 py-0.75 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                                  hasScheduledPayment || hasScheduledCharge
-                                    ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:border-emerald-500/30 dark:text-emerald-300"
-                                    : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                                }`}
-                              >
-                                <CalendarClock className="h-3 w-3" />
-                                <span className="hidden xl:inline">Schedule</span>
-                              </button>
+                                  <button
+                                    type="button"
+                                    disabled={schedulesActionBlocked}
+                                    onClick={() => {
+                                      setScheduleModalTab("payments");
+                                      setScheduleDebt(debt);
+                                    }}
+                                    aria-label={`Schedule payments or estimated charges for ${formatAccountLabel(debt)}`}
+                                    title={
+                                      schedulesActionBlocked
+                                        ? "Reload debt accounts before managing schedules (schedule data failed to load)"
+                                        : hasScheduledPayment
+                                          ? `${scheduledTooltip} — Click to manage`
+                                          : "Schedule recurring payment or estimated charge"
+                                    }
+                                    className={`inline-flex min-h-8 min-w-8 items-center justify-center gap-0.5 rounded-md border px-1.5 py-1 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                                      hasScheduledPayment || hasScheduledCharge
+                                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:border-emerald-500/30 dark:text-emerald-300"
+                                        : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                                    }`}
+                                  >
+                                    <CalendarClock className="h-3 w-3" />
+                                    <span className="hidden xl:inline">Schedule</span>
+                                  </button>
+                                </>
+                              )}
 
                               <button
                                 type="button"
                                 onClick={() => void openHistoryModal(debt)}
                                 aria-label={`History for ${formatAccountLabel(debt)}`}
                                 title="Payment & balance history"
-                                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                                className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                               >
                                 <History className="h-3 w-3" />
                               </button>
 
-                              <button
-                                type="button"
-                                onClick={() => openEditModal(debt)}
-                                aria-label={`Edit ${formatAccountLabel(debt)}`}
-                                title="Edit debt, status, or delete"
-                                className="inline-flex h-6 min-w-6 items-center justify-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 px-1 py-0.75 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                              >
-                                <Edit3 className="h-3 w-3" />
-                                <span className="hidden xl:inline">Edit</span>
-                              </button>
+                              {canWrite && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(debt)}
+                                  aria-label={`Edit ${formatAccountLabel(debt)}`}
+                                  title="Edit debt, status, or delete"
+                                  className="inline-flex min-h-8 min-w-8 items-center justify-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                                >
+                                  <Edit3 className="h-3 w-3" />
+                                  <span className="hidden xl:inline">Edit</span>
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1757,7 +1825,11 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
             </div>
 
             {debtModalError && (
-              <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+              >
                 {debtModalError}
               </div>
             )}
@@ -2047,7 +2119,7 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                   <button
                     type="button"
                     disabled={savingDebt || deletingDebt}
-                    onClick={() => void handleDeleteDebt(editingDebt)}
+                    onClick={() => setPendingDeleteDebt(editingDebt)}
                     className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-rose-300 bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60 dark:border-rose-500/40"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -2167,8 +2239,8 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                   Payment &amp; Balance History — {formatAccountLabel(historyDebt)}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Current balance {formatCurrency(historyDebt.balance)} · Edit or delete entries to
-                  reconcile automatically
+                  Current balance {formatCurrency(historyDebt.balance)}
+                  {canWrite ? " · Edit or delete entries to reconcile automatically" : ""}
                 </p>
               </div>
               <button
@@ -2186,7 +2258,11 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
 
             <div className="flex-1 overflow-y-auto p-6">
               {historyModalError && (
-                <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+                <div
+                  role="alert"
+                  aria-live="assertive"
+                  className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+                >
                   {historyModalError}
                 </div>
               )}
@@ -2526,26 +2602,28 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
                               )}
                             </div>
 
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => startEditPayment(payment)}
-                                aria-label="Edit entry"
-                                className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                              >
-                                <Edit3 className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleDeletePayment(payment)}
-                                aria-label="Delete entry"
-                                className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-950/60"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
+                            {canWrite && (
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => startEditPayment(payment)}
+                                  aria-label="Edit entry"
+                                  className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => setPendingDeletePayment(payment)}
+                                  aria-label="Delete entry"
+                                  className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            )}
                           </div>
                         )}
                       </li>
@@ -2557,6 +2635,40 @@ export function DebtsPage({ onNavigate }: DebtsPageProps) {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingDeleteDebt !== null}
+        title="Delete Debt Account"
+        description={
+          pendingDeleteDebt
+            ? `Permanently delete "${formatAccountLabel(pendingDeleteDebt)}" and its payment history? This cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete Debt"
+        busyLabel="Deleting..."
+        tone="danger"
+        busy={deletingDebt}
+        onConfirm={confirmDeleteDebt}
+        onCancel={() => setPendingDeleteDebt(null)}
+      />
+
+      <ConfirmDialog
+        open={pendingDeletePayment !== null}
+        title="Delete History Entry"
+        description={
+          pendingDeletePayment
+            ? pendingDeletePayment.source_asset_id != null
+              ? "Delete this entry and reverse its effect on both the debt balance and linked bank account?"
+              : "Delete this entry and reverse its effect on the balance?"
+            : ""
+        }
+        confirmLabel="Delete Entry"
+        busyLabel="Deleting..."
+        tone="danger"
+        busy={savingPaymentId !== null}
+        onConfirm={confirmDeletePayment}
+        onCancel={() => setPendingDeletePayment(null)}
+      />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Wallet } from "lucide-react";
 import { api } from "./api/client";
 import { Layout, type NavSection } from "./components/Layout";
+import { AuthRoleProvider } from "./contexts/AuthRoleContext";
 import { useTheme } from "./hooks/useTheme";
 import { AuthPage } from "./pages/AuthPage";
 import { BankRegisterPage } from "./pages/BankRegisterPage";
@@ -225,6 +226,7 @@ export default function App() {
   }
 
   return (
+    <AuthRoleProvider role={user.role}>
     <Layout
       user={user}
       activeSection={activeSection}
@@ -262,5 +264,6 @@ export default function App() {
         />
       )}
     </Layout>
+    </AuthRoleProvider>
   );
 }

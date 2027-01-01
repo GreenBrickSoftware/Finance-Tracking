@@ -260,7 +260,7 @@ export function AskAiDrawer({
         </div>
 
         {/* Conversation Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4">
+        <div className="flex-1 overflow-y-auto px-5 py-4" aria-live="polite">
           {messages.length === 0 ? (
             <div
               className={`flex h-full flex-col justify-center space-y-5 ${
@@ -348,7 +348,11 @@ export function AskAiDrawer({
 
         {/* Error Banner */}
         {errorMsg && (
-          <div className="border-t border-rose-200 bg-rose-50 px-5 py-2.5 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/60 dark:text-rose-200">
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="border-t border-rose-200 bg-rose-50 px-5 py-2.5 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/60 dark:text-rose-200"
+          >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-start gap-2">
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />

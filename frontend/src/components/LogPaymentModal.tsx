@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { ArrowRight, Calculator, ChevronDown, ChevronRight, DollarSign, Landmark, X } from "lucide-react";
 import { ApiError, api } from "../api/client";
+import { useModalBehavior } from "../hooks/useModalBehavior";
 import type {
   AssetAccountResponse,
   DebtAccountResponse,
@@ -78,6 +79,8 @@ export function LogPaymentModal({
   const [paymentDate, setPaymentDate] = useState<string>(toIsoDate());
   const [note, setNote] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
+
+  useModalBehavior(true, onClose, submitting);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const parseNonNeg = (raw: string): number => {

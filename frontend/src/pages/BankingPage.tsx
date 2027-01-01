@@ -15,6 +15,9 @@ import {
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
 import { CashflowScheduler } from "../components/CashflowScheduler";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { useCanWrite } from "../contexts/AuthRoleContext";
+import { useModalBehavior } from "../hooks/useModalBehavior";
 import type {
   AssetAccountCreate,
   AssetAccountResponse,
@@ -130,8 +133,13 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
   const [assetModalOpen, setAssetModalOpen] = useState(false);
   const [editingAsset, setEditingAsset] = useState<AssetAccountResponse | null>(null);
   const [assetForm, setAssetForm] = useState<AssetFormState>(EMPTY_ASSET_FORM);
+  const canWrite = useCanWrite();
   const [assetModalError, setAssetModalError] = useState<string | null>(null);
   const [savingAsset, setSavingAsset] = useState(false);
+  const [pendingDeleteAsset, setPendingDeleteAsset] = useState<AssetAccountResponse | null>(null);
+  const [deletingAsset, setDeletingAsset] = useState(false);
+
+  useModalBehavior(assetModalOpen, () => setAssetModalOpen(false), savingAsset);
 
   function openAccountRegister(account: AssetAccountResponse, openAddForm = false) {
     if (!Number.isInteger(account.id) || account.id <= 0) {
@@ -178,6 +186,7 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
   const totals = useMemo(() => computeAssetTotals(assets), [assets]);
 
   function startInlineEdit(account: AssetAccountResponse) {
+    if (!canWrite) return;
     setInlineEditId(account.id);
     setInlineBalance(account.balance.toFixed(2));
   }
@@ -335,23 +344,23 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
     }
   }
 
-  async function handleDeleteAsset(account: AssetAccountResponse) {
+  async function confirmDeleteAsset() {
+    if (!pendingDeleteAsset || !canWrite) return;
+    const account = pendingDeleteAsset;
     const label = formatAccountLabel(account);
-    if (
-      !window.confirm(
-        `Delete "${label}"? Any scheduled cashflows and ledger entries tied to this account will also be deleted.`
-      )
-    ) {
-      return;
-    }
+    setDeletingAsset(true);
     setErrorMsg(null);
     setStatusMsg(null);
     try {
       await api.deleteAsset(account.id);
+      setPendingDeleteAsset(null);
       setStatusMsg(`Deleted "${label}".`);
       await loadAll();
     } catch (err) {
+      setPendingDeleteAsset(null);
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to delete asset account.");
+    } finally {
+      setDeletingAsset(false);
     }
   }
 
@@ -369,23 +378,33 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => openCreateAssetModal("checking")}
-          className="inline-flex items-center gap-1.5 self-start rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
-        >
-          <Plus className="h-4 w-4" />
-          Add Account
-        </button>
+        {canWrite && (
+          <button
+            type="button"
+            onClick={() => openCreateAssetModal("checking")}
+            className="inline-flex items-center gap-1.5 self-start rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+          >
+            <Plus className="h-4 w-4" />
+            Add Account
+          </button>
+        )}
       </div>
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+        >
           {errorMsg}
         </div>
       )}
       {statusMsg && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200"
+        >
           {statusMsg}
         </div>
       )}
@@ -484,14 +503,16 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
                     <span className="text-sm font-bold tabular-nums text-slate-900 dark:text-white">
                       {formatCurrency(groupTotal)}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => openCreateAssetModal(section.type)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Add {ASSET_TYPE_LABELS[section.type]}
-                    </button>
+                    {canWrite && (
+                      <button
+                        type="button"
+                        onClick={() => openCreateAssetModal(section.type)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add {ASSET_TYPE_LABELS[section.type]}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -540,26 +561,28 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
                               </div>
                             </div>
 
-                            <div className="flex shrink-0 items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => openEditAssetModal(acc)}
-                                aria-label={`Edit ${formatAccountLabel(acc)}`}
-                                title="Edit account details"
-                                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                              >
-                                <Edit3 className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteAsset(acc)}
-                                aria-label={`Delete ${formatAccountLabel(acc)}`}
-                                title="Delete account"
-                                className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
+                            {canWrite && (
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditAssetModal(acc)}
+                                  aria-label={`Edit ${formatAccountLabel(acc)}`}
+                                  title="Edit account details"
+                                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingDeleteAsset(acc)}
+                                  aria-label={`Delete ${formatAccountLabel(acc)}`}
+                                  title="Delete account"
+                                  className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            )}
                           </div>
 
                           {/* Quick Inline Balance Editor */}
@@ -619,7 +642,7 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
                                     <X className="h-4 w-4" />
                                   </button>
                                 </form>
-                              ) : (
+                              ) : canWrite ? (
                                 <div className="flex items-center justify-between gap-2">
                                   <button
                                     type="button"
@@ -655,6 +678,18 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
                                     {acc.account_type === "property" ? "Update Value" : "Reconcile"}
                                   </button>
                                 </div>
+                              ) : (
+                                <div className="flex items-center justify-between gap-2">
+                                  <span
+                                    className={`text-2xl font-bold tracking-tight tabular-nums ${
+                                      acc.balance < 0
+                                        ? "text-rose-600 dark:text-rose-400"
+                                        : "text-slate-900 dark:text-white"
+                                    }`}
+                                  >
+                                    {formatCurrency(acc.balance)}
+                                  </span>
+                                </div>
                               )}
                           </div>
 
@@ -681,14 +716,16 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
                                 <BookOpen className="h-3.5 w-3.5" />
                                 Register
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => openAccountRegister(acc, true)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
-                              >
-                                <Plus className="h-3.5 w-3.5" />
-                                Debit / Credit
-                              </button>
+                              {canWrite && (
+                                <button
+                                  type="button"
+                                  onClick={() => openAccountRegister(acc, true)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                  Debit / Credit
+                                </button>
+                              )}
                             </div>
                           </div>
                         </article>
@@ -745,7 +782,11 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
             </div>
 
             {assetModalError && (
-              <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+              >
                 {assetModalError}
               </div>
             )}
@@ -952,6 +993,22 @@ export function BankingPage({ onOpenRegister }: BankingPageProps) {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingDeleteAsset !== null}
+        title="Delete Account"
+        description={
+          pendingDeleteAsset
+            ? `Delete "${formatAccountLabel(pendingDeleteAsset)}"? Any scheduled cashflows and ledger entries tied to this account will also be deleted.`
+            : ""
+        }
+        confirmLabel="Delete Account"
+        busyLabel="Deleting..."
+        tone="danger"
+        busy={deletingAsset}
+        onConfirm={confirmDeleteAsset}
+        onCancel={() => setPendingDeleteAsset(null)}
+      />
     </div>
   );
 }

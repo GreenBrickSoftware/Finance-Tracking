@@ -9,6 +9,7 @@ import { ApiError, api } from "../api/client";
 import type { NavSection } from "../components/Layout";
 import { PayoffSimulator } from "../components/PayoffSimulator";
 import { PlanVsActualPanel } from "../components/PlanVsActualPanel";
+import { useCanWrite } from "../contexts/AuthRoleContext";
 import type {
   DebtAccountResponse,
   DebtSummaryResponse,
@@ -23,6 +24,7 @@ interface PayoffPlanPageProps {
 }
 
 export function PayoffPlanPage({ onNavigate }: PayoffPlanPageProps) {
+  const canWrite = useCanWrite();
   const [tab, setTab] = useState<PayoffPlanTab>("planner");
   const [activeDebts, setActiveDebts] = useState<DebtAccountResponse[]>([]);
   const [summary, setSummary] = useState<DebtSummaryResponse | null>(null);
@@ -159,12 +161,20 @@ export function PayoffPlanPage({ onNavigate }: PayoffPlanPageProps) {
       </div>
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+        >
           {errorMsg}
         </div>
       )}
       {statusMsg && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200"
+        >
           {statusMsg}
         </div>
       )}
@@ -223,7 +233,7 @@ export function PayoffPlanPage({ onNavigate }: PayoffPlanPageProps) {
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             {savedPlan
               ? `${savedPlan.strategy === "avalanche" ? "Avalanche" : "Snowball"} • +${formatCurrency(savedPlan.extra_monthly_payment)}/mo`
-              : "Save a plan below to track progress"}
+              : canWrite ? "Save a plan below to track progress" : "No active plan saved yet"}
           </p>
         </div>
       </section>

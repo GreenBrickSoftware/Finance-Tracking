@@ -24,6 +24,7 @@ import {
   YAxis,
 } from "recharts";
 import { ApiError, api } from "../api/client";
+import { useCanWrite } from "../contexts/AuthRoleContext";
 import type {
   DebtAccountResponse,
   PayoffComparisonResponse,
@@ -133,6 +134,7 @@ export function PayoffSimulator({
   const [comparison, setComparison] = useState<PayoffComparisonResponse | null>(null);
   const [simulatedParamsKey, setSimulatedParamsKey] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const canWrite = useCanWrite();
   const [savingPlan, setSavingPlan] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
@@ -347,6 +349,7 @@ export function PayoffSimulator({
       : extraMonthly;
 
   async function handleSaveActivePlan() {
+    if (!canWrite) return;
     if (validationError) {
       setErrorMsg(validationError);
       return;
@@ -455,26 +458,28 @@ export function PayoffSimulator({
                 Simulating...
               </span>
             )}
-            <button
-              type="button"
-              disabled={
-                savingPlan ||
-                loading ||
-                isSimulationPending ||
-                !!validationError ||
-                !!errorMsg ||
-                !comparison
-              }
-              onClick={() => void handleSaveActivePlan()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
-            >
-              <Save className="h-3.5 w-3.5" />
-              {savingPlan
-                ? "Saving..."
-                : savedPlan
-                  ? "Update Active Plan"
-                  : "Save Active Plan"}
-            </button>
+            {canWrite && (
+              <button
+                type="button"
+                disabled={
+                  savingPlan ||
+                  loading ||
+                  isSimulationPending ||
+                  !!validationError ||
+                  !!errorMsg ||
+                  !comparison
+                }
+                onClick={() => void handleSaveActivePlan()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {savingPlan
+                  ? "Saving..."
+                  : savedPlan
+                    ? "Update Active Plan"
+                    : "Save Active Plan"}
+              </button>
+            )}
           </div>
         </div>
 
@@ -794,7 +799,11 @@ export function PayoffSimulator({
       </section>
 
       {saveSuccessMsg && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
+        >
           <span className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             {saveSuccessMsg}
@@ -810,7 +819,11 @@ export function PayoffSimulator({
       )}
 
       {(validationError || errorMsg) && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+        >
           {validationError ?? errorMsg}
         </div>
       )}

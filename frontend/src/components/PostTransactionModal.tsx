@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
+import { useModalBehavior } from "../hooks/useModalBehavior";
 import type {
   AssetAccountResponse,
   CashflowExecuteRequest,
@@ -104,6 +105,8 @@ export function PostTransactionModal({
   const [escrowAmount, setEscrowAmount] = useState("");
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  useModalBehavior(true, onClose, submitting);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const assetsById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { CalendarClock, Edit3, Plus, Power, Trash2 } from "lucide-react";
 import { ApiError, api } from "../api/client";
+import { useCanWrite } from "../contexts/AuthRoleContext";
+import { ConfirmDialog } from "./ConfirmDialog";
 import type {
   CashflowFrequency,
   DebtAccountResponse,
@@ -48,8 +50,10 @@ export function ScheduledDebtChargesPanel({
 }: ScheduledDebtChargesPanelProps) {
   const [editingCharge, setEditingCharge] = useState<ScheduledDebtChargeResponse | null>(null);
   const [showAddForm, setShowAddForm] = useState<boolean>(existingCharges.length === 0);
+  const canWrite = useCanWrite();
   const [saving, setSaving] = useState(false);
   const [busyChargeId, setBusyChargeId] = useState<number | null>(null);
+  const [pendingDeleteCharge, setPendingDeleteCharge] = useState<ScheduledDebtChargeResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -90,7 +94,7 @@ export function ScheduledDebtChargesPanel({
     }
   }, [debt.due_day, debt.name, editingCharge, existingCharges.length, showAddForm]);
 
-  const formVisible = editingCharge !== null || showAddForm || sortedCharges.length === 0;
+  const formVisible = canWrite && (editingCharge !== null || showAddForm || sortedCharges.length === 0);
 
   function openNewChargeForm() {
     setEditingCharge(null);
@@ -220,14 +224,9 @@ export function ScheduledDebtChargesPanel({
     }
   }
 
-  async function handleDelete(charge: ScheduledDebtChargeResponse) {
-    if (
-      !window.confirm(
-        `Delete scheduled estimated charge "${charge.title}"? Recorded statement history is kept.`
-      )
-    ) {
-      return;
-    }
+  async function confirmDeleteCharge() {
+    if (!pendingDeleteCharge) return;
+    const charge = pendingDeleteCharge;
     setErrorMsg(null);
     setStatusMsg(null);
     setBusyChargeId(charge.id);
@@ -237,10 +236,12 @@ export function ScheduledDebtChargesPanel({
         setEditingCharge(null);
         setShowAddForm(false);
       }
+      setPendingDeleteCharge(null);
       const msg = `Deleted estimated charge "${charge.title}".`;
       await onChanged(msg);
       setStatusMsg(msg);
     } catch (err) {
+      setPendingDeleteCharge(null);
       setErrorMsg(
         err instanceof ApiError ? err.message : "Failed to delete estimated debt charge."
       );
@@ -269,7 +270,7 @@ export function ScheduledDebtChargesPanel({
             <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Scheduled Estimated Charges ({sortedCharges.length})
             </h3>
-            {!showAddForm && (
+            {canWrite && !showAddForm && (
               <button
                 type="button"
                 disabled={saving || busyChargeId !== null}
@@ -361,46 +362,48 @@ export function ScheduledDebtChargesPanel({
                         ~{formatCurrency(charge.estimated_amount)}
                       </span>
 
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={saving || isBusy}
-                          onClick={() => startEditCharge(charge)}
-                          aria-label={`Edit ${charge.title}`}
-                          title="Edit estimated charge"
-                          className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                        </button>
+                      {canWrite && (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={saving || isBusy}
+                            onClick={() => startEditCharge(charge)}
+                            aria-label={`Edit ${charge.title}`}
+                            title="Edit estimated charge"
+                            className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </button>
 
-                        <button
-                          type="button"
-                          disabled={saving || isBusy}
-                          onClick={() => void handleToggleActive(charge)}
-                          aria-label={
-                            charge.is_active ? `Pause ${charge.title}` : `Resume ${charge.title}`
-                          }
-                          title={charge.is_active ? "Pause schedule" : "Resume schedule"}
-                          className={`rounded-lg border p-1.5 transition disabled:opacity-50 ${
-                            charge.is_active
-                              ? "border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-                              : "border-violet-500/30 bg-violet-500/10 text-violet-700 hover:bg-violet-500/20 dark:text-violet-300"
-                          }`}
-                        >
-                          <Power className="h-3.5 w-3.5" />
-                        </button>
+                          <button
+                            type="button"
+                            disabled={saving || isBusy}
+                            onClick={() => void handleToggleActive(charge)}
+                            aria-label={
+                              charge.is_active ? `Pause ${charge.title}` : `Resume ${charge.title}`
+                            }
+                            title={charge.is_active ? "Pause schedule" : "Resume schedule"}
+                            className={`rounded-lg border p-1.5 transition disabled:opacity-50 ${
+                              charge.is_active
+                                ? "border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                                : "border-violet-500/30 bg-violet-500/10 text-violet-700 hover:bg-violet-500/20 dark:text-violet-300"
+                            }`}
+                          >
+                            <Power className="h-3.5 w-3.5" />
+                          </button>
 
-                        <button
-                          type="button"
-                          disabled={saving || isBusy}
-                          onClick={() => void handleDelete(charge)}
-                          aria-label={`Delete ${charge.title}`}
-                          title="Delete estimated charge"
-                          className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/30 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/60"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                          <button
+                            type="button"
+                            disabled={saving || isBusy}
+                            onClick={() => setPendingDeleteCharge(charge)}
+                            aria-label={`Delete ${charge.title}`}
+                            title="Delete estimated charge"
+                            className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/30 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </li>
@@ -590,16 +593,39 @@ export function ScheduledDebtChargesPanel({
           </div>
         </form>
       ) : (
-        <div className="flex justify-end border-t border-slate-200 pt-4 dark:border-slate-800">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-          >
-            Done
-          </button>
-        </div>
+        <>
+          {!canWrite && sortedCharges.length === 0 && (
+            <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">
+              No scheduled estimated charges configured for this debt.
+            </p>
+          )}
+          <div className="flex justify-end border-t border-slate-200 pt-4 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              Done
+            </button>
+          </div>
+        </>
       )}
+
+      <ConfirmDialog
+        open={pendingDeleteCharge !== null}
+        title="Delete Estimated Charge"
+        description={
+          pendingDeleteCharge
+            ? `Delete scheduled estimated charge "${pendingDeleteCharge.title}"? Recorded statement history is kept.`
+            : ""
+        }
+        confirmLabel="Delete Charge"
+        busyLabel="Deleting..."
+        tone="danger"
+        busy={busyChargeId !== null}
+        onConfirm={confirmDeleteCharge}
+        onCancel={() => setPendingDeleteCharge(null)}
+      />
     </div>
   );
 }

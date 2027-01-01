@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
+import { useModalBehavior } from "../hooks/useModalBehavior";
 import type {
   AssetAccountResponse,
   CashflowLedgerResponse,
@@ -88,6 +89,8 @@ export function EditLedgerEntryModal({
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [hadInitialBreakdown, setHadInitialBreakdown] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  useModalBehavior(true, onClose, saving);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const debtsById = useMemo(() => new Map(debts.map((d) => [d.id, d])), [debts]);

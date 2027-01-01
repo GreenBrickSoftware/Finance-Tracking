@@ -21,6 +21,8 @@ import {
   YAxis,
 } from "recharts";
 import { ApiError, api } from "../api/client";
+import { useCanWrite } from "../contexts/AuthRoleContext";
+import { ConfirmDialog } from "./ConfirmDialog";
 import type {
   PayoffPlanComparisonResponse,
   PayoffPlanResponse,
@@ -125,8 +127,10 @@ export function PlanVsActualPanel({
   refreshKey = 0,
 }: PlanVsActualPanelProps) {
   const [comparison, setComparison] = useState<PayoffPlanComparisonResponse | null>(null);
+  const canWrite = useCanWrite();
   const [loading, setLoading] = useState<boolean>(false);
   const [clearing, setClearing] = useState<boolean>(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -185,17 +189,17 @@ export function PlanVsActualPanel({
     }));
   }, [comparison]);
 
-  async function handleClearPlan() {
-    if (!window.confirm("Clear your active saved payoff plan? Your debts and payment history will not be deleted.")) {
-      return;
-    }
+  async function confirmClearPlan() {
+    if (!canWrite) return;
     setClearing(true);
     setErrorMsg(null);
     try {
       await api.deletePayoffPlan();
+      setConfirmClearOpen(false);
       setComparison(null);
       onPlanCleared();
     } catch (err) {
+      setConfirmClearOpen(false);
       setErrorMsg(err instanceof ApiError ? err.message : "Failed to clear active payoff plan.");
     } finally {
       setClearing(false);
@@ -261,21 +265,27 @@ export function PlanVsActualPanel({
               <Calculator className="h-3.5 w-3.5" />
               Adjust Plan
             </button>
-            <button
-              type="button"
-              disabled={clearing}
-              onClick={() => void handleClearPlan()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/80"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              {clearing ? "Clearing..." : "Clear Plan"}
-            </button>
+            {canWrite && (
+              <button
+                type="button"
+                disabled={clearing}
+                onClick={() => setConfirmClearOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 dark:border-rose-500/30 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/80"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {clearing ? "Clearing..." : "Clear Plan"}
+              </button>
+            )}
           </div>
         </div>
       </section>
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+        >
           {errorMsg}
         </div>
       )}
@@ -530,6 +540,18 @@ export function PlanVsActualPanel({
           </section>
         </>
       )}
+
+      <ConfirmDialog
+        open={confirmClearOpen}
+        title="Clear Active Payoff Plan"
+        description="Clear your active saved payoff plan? Your debts and payment history will not be deleted."
+        confirmLabel="Clear Plan"
+        busyLabel="Clearing..."
+        tone="danger"
+        busy={clearing}
+        onConfirm={confirmClearPlan}
+        onCancel={() => setConfirmClearOpen(false)}
+      />
     </div>
   );
 }

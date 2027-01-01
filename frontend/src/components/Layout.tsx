@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import {
   BarChart3,
   Bell,
@@ -110,8 +110,24 @@ export function Layout({
     setAskAiOpen(true);
   }
 
+  function handleSkipToMain(e: MouseEvent<HTMLAnchorElement>) {
+    e.preventDefault();
+    const main = document.getElementById("main-content");
+    if (main) {
+      main.focus({ preventScroll: true });
+      main.scrollIntoView({ block: "start" });
+    }
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
+      <a
+        href="#main-content"
+        onClick={handleSkipToMain}
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[70] focus:rounded-xl focus:bg-emerald-600 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-emerald-400 dark:focus:bg-emerald-500 dark:focus:text-slate-950"
+      >
+        Skip to main content
+      </a>
       {/* Desktop Sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200 bg-white dark:border-slate-800/80 dark:bg-slate-900/95 lg:flex">
         <div className="flex h-16 items-center justify-between gap-2 border-b border-slate-200 px-4 dark:border-slate-800">
@@ -324,7 +340,11 @@ export function Layout({
 
       {/* Main Content */}
       <div className="lg:pl-64">
-        <main className="mx-auto max-w-7xl px-4 py-6 pb-24 sm:px-6 lg:px-8 lg:py-8 lg:pb-10">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto max-w-7xl px-4 py-6 pb-24 focus:outline-none sm:px-6 lg:px-8 lg:py-8 lg:pb-10"
+        >
           {user.role === "read_only" && (
             <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
               You have <strong>Read Only</strong> access to this workspace. You can view dashboards,

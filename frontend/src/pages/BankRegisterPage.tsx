@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
 import { EditLedgerEntryModal } from "../components/EditLedgerEntryModal";
+import { useCanWrite } from "../contexts/AuthRoleContext";
+import { useModalBehavior } from "../hooks/useModalBehavior";
 import { ImportTransactionsCsvModal } from "../components/ImportTransactionsCsvModal";
 import type {
   AssetAccountResponse,
@@ -120,8 +122,24 @@ export function BankRegisterPage({
   const [reverseDate, setReverseDate] = useState(todayIso);
   const [reverseError, setReverseError] = useState<string | null>(null);
   const [reversing, setReversing] = useState(false);
+  const canWrite = useCanWrite();
   const [deleteTarget, setDeleteTarget] = useState<BankAccountTransactionResponse | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  useModalBehavior(
+    reverseTarget !== null,
+    () => {
+      setReverseTarget(null);
+      setReverseError(null);
+    },
+    reversing
+  );
+
+  useModalBehavior(
+    deleteTarget !== null,
+    () => setDeleteTarget(null),
+    deleting
+  );
 
   const assetsById = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const debtsById = useMemo(() => new Map(debts.map((d) => [d.id, d])), [debts]);
@@ -899,6 +917,7 @@ export function BankRegisterPage({
             )}
           </div>
 
+          {canWrite && (
           <div className="flex flex-wrap items-center gap-3">
             {reconcilingBalance ? (
               <form onSubmit={handleSaveReconcile} className="flex items-center gap-2">
@@ -985,6 +1004,7 @@ export function BankRegisterPage({
               </div>
             )}
           </div>
+          )}
         </div>
 
         {/* KPI Strip */}
@@ -1038,18 +1058,26 @@ export function BankRegisterPage({
       </section>
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+        >
           {errorMsg}
         </div>
       )}
       {statusMsg && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200"
+        >
           {statusMsg}
         </div>
       )}
 
       {/* Top-of-Register Quick Entry Form */}
-      {showAddForm && (
+      {canWrite && showAddForm && (
         <form
           onSubmit={handleAddTransaction}
           className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900"
@@ -1073,7 +1101,11 @@ export function BankRegisterPage({
           </div>
 
           {formError && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+            <div
+              role="alert"
+              aria-live="assertive"
+              className="rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+            >
               {formError}
             </div>
           )}
@@ -1728,53 +1760,55 @@ export function BankRegisterPage({
                         </td>
 
                         <td className="whitespace-nowrap px-5 py-3.5 text-right">
-                          <div className="inline-flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              disabled={isEditOrReverseDisabled}
-                              onClick={() => setEditingEntry(toLedgerEntry(tx))}
-                              aria-label={`Edit ${tx.description}`}
-                              title={
-                                tx.is_reversed
-                                  ? "Cannot edit a reversed entry"
-                                  : isReversalEntry
-                                    ? "Cannot edit a reversal entry"
-                                    : "Edit transaction"
-                              }
-                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isEditOrReverseDisabled}
-                              onClick={() => {
-                                setReverseTarget(tx);
-                                setReverseDate(toIsoDate());
-                                setReverseError(null);
-                              }}
-                              aria-label={`Reverse ${tx.description}`}
-                              title={
-                                tx.is_reversed
-                                  ? "Already reversed"
-                                  : isReversalEntry
-                                    ? "Cannot reverse a reversal entry"
-                                    : "Reverse transaction"
-                              }
-                              className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-1.5 text-amber-700 transition hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-40 dark:text-amber-300"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(tx)}
-                              aria-label={`Delete ${tx.description}`}
-                              title="Delete transaction"
-                              className="rounded-lg border border-rose-200 p-1.5 text-rose-600 transition hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-950/60"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                          {canWrite && (
+                            <div className="inline-flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                disabled={isEditOrReverseDisabled}
+                                onClick={() => setEditingEntry(toLedgerEntry(tx))}
+                                aria-label={`Edit ${tx.description}`}
+                                title={
+                                  tx.is_reversed
+                                    ? "Cannot edit a reversed entry"
+                                    : isReversalEntry
+                                      ? "Cannot edit a reversal entry"
+                                      : "Edit transaction"
+                                }
+                                className="rounded-lg border border-slate-200 p-1.5 text-slate-600 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isEditOrReverseDisabled}
+                                onClick={() => {
+                                  setReverseTarget(tx);
+                                  setReverseDate(toIsoDate());
+                                  setReverseError(null);
+                                }}
+                                aria-label={`Reverse ${tx.description}`}
+                                title={
+                                  tx.is_reversed
+                                    ? "Already reversed"
+                                    : isReversalEntry
+                                      ? "Cannot reverse a reversal entry"
+                                      : "Reverse transaction"
+                                }
+                                className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-1.5 text-amber-700 transition hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-40 dark:text-amber-300"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(tx)}
+                                aria-label={`Delete ${tx.description}`}
+                                title="Delete transaction"
+                                className="rounded-lg border border-rose-200 p-1.5 text-rose-600 transition hover:bg-rose-50 dark:border-rose-500/30 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );
@@ -1969,38 +2003,40 @@ export function BankRegisterPage({
                       </div>
                     </div>
 
-                    <div className="flex justify-end gap-1.5">
-                      <button
-                        type="button"
-                        disabled={isEditOrReverseDisabled}
-                        onClick={() => setEditingEntry(toLedgerEntry(tx))}
-                        aria-label={`Edit ${tx.description}`}
-                        className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isEditOrReverseDisabled}
-                        onClick={() => {
-                          setReverseTarget(tx);
-                          setReverseDate(toIsoDate());
-                          setReverseError(null);
-                        }}
-                        aria-label={`Reverse ${tx.description}`}
-                        className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-700 disabled:opacity-40 dark:text-amber-300"
-                      >
-                        Reverse
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(tx)}
-                        aria-label={`Delete ${tx.description}`}
-                        className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 dark:border-rose-500/30 dark:text-rose-400"
-                      >
-                        Delete
-                      </button>
-                    </div>
+                    {canWrite && (
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isEditOrReverseDisabled}
+                          onClick={() => setEditingEntry(toLedgerEntry(tx))}
+                          aria-label={`Edit ${tx.description}`}
+                          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isEditOrReverseDisabled}
+                          onClick={() => {
+                            setReverseTarget(tx);
+                            setReverseDate(toIsoDate());
+                            setReverseError(null);
+                          }}
+                          aria-label={`Reverse ${tx.description}`}
+                          className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-700 disabled:opacity-40 dark:text-amber-300"
+                        >
+                          Reverse
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(tx)}
+                          aria-label={`Delete ${tx.description}`}
+                          className="rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 dark:border-rose-500/30 dark:text-rose-400"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -2054,7 +2090,7 @@ export function BankRegisterPage({
                   No transactions recorded yet for {formatAccountLabel(account)}. Record a debit or
                   credit above, or post a scheduled cashflow to populate this register.
                 </p>
-                {!showAddForm && (
+                {canWrite && !showAddForm && (
                   <button
                     type="button"
                     onClick={() => setShowAddForm(true)}
@@ -2156,7 +2192,11 @@ export function BankRegisterPage({
             </div>
 
             {reverseError && (
-              <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="mb-4 rounded-xl border border-rose-500/40 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+              >
                 {reverseError}
               </div>
             )}

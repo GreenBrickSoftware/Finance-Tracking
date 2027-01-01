@@ -7,6 +7,7 @@ import {
   CreditCard,
   Play,
 } from "lucide-react";
+import { useCanWrite } from "../contexts/AuthRoleContext";
 import type {
   AssetAccountResponse,
   DebtAccountResponse,
@@ -34,6 +35,7 @@ export function UpcomingObligations({
   onPostCashflow,
   onLogDebtPayment,
 }: UpcomingObligationsProps) {
+  const canWrite = useCanWrite();
   return (
     <section className="flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-6">
       <div className="mb-4 flex items-center justify-between gap-2">
@@ -180,24 +182,25 @@ export function UpcomingObligations({
                     {formatCurrency(item.amount)}
                   </span>
 
-                  {item.source === "scheduled_cashflow" && item.scheduled_cashflow_id != null ? (
-                    <button
-                      type="button"
-                      onClick={() => onPostCashflow(item)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
-                    >
-                      <Play className="h-3 w-3" />
-                      Post Now
-                    </button>
-                  ) : debt ? (
-                    <button
-                      type="button"
-                      onClick={() => onLogDebtPayment(debt)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-700 transition hover:bg-amber-500/20 dark:text-amber-300"
-                    >
-                      Log Pay
-                    </button>
-                  ) : null}
+                  {canWrite &&
+                    (item.source === "scheduled_cashflow" && item.scheduled_cashflow_id != null ? (
+                      <button
+                        type="button"
+                        onClick={() => onPostCashflow(item)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
+                      >
+                        <Play className="h-3 w-3" />
+                        Post Now
+                      </button>
+                    ) : debt ? (
+                      <button
+                        type="button"
+                        onClick={() => onLogDebtPayment(debt)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-700 transition hover:bg-amber-500/20 dark:text-amber-300"
+                      >
+                        Log Pay
+                      </button>
+                    ) : null)}
                 </div>
               </li>
             );

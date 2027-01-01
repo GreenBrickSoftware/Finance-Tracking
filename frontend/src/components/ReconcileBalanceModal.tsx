@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Calculator, CalendarClock, ChevronDown, ChevronUp, Info, Scale, X } from "lucide-react";
 import { ApiError, api } from "../api/client";
+import { useModalBehavior } from "../hooks/useModalBehavior";
 import type {
   DebtAccountResponse,
   DebtReconcileResponse,
@@ -112,6 +113,8 @@ export function ReconcileBalanceModal({
   );
   const [perScheduleSpend, setPerScheduleSpend] = useState<Record<number, string>>({});
   const [submitting, setSubmitting] = useState(false);
+
+  useModalBehavior(true, onClose, submitting);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const selectedSchedules = useMemo(

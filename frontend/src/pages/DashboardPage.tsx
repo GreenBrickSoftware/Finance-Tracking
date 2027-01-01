@@ -17,6 +17,7 @@ import {
   type PostTransactionCandidate,
 } from "../components/PostTransactionModal";
 import { UpcomingObligations } from "../components/UpcomingObligations";
+import { useCanWrite } from "../contexts/AuthRoleContext";
 import type {
   AssetAccountResponse,
   CashflowForecastResponse,
@@ -39,6 +40,7 @@ interface DashboardPageProps {
 }
 
 export function DashboardPage({ onNavigate }: DashboardPageProps) {
+  const canWrite = useCanWrite();
   const [summary, setSummary] = useState<DashboardSummaryResponse | null>(null);
   const [assets, setAssets] = useState<AssetAccountResponse[]>([]);
   const [debts, setDebts] = useState<DebtAccountResponse[]>([]);
@@ -158,7 +160,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
   }
 
   function handleOpenPostCashflowModal(item: UpcomingObligationItem) {
-    if (item.scheduled_cashflow_id == null) return;
+    if (!canWrite || item.scheduled_cashflow_id == null) return;
     setErrorMsg(null);
     setStatusMsg(null);
     const matched = cashflows.find((cf) => cf.id === item.scheduled_cashflow_id);
@@ -208,12 +210,20 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
       </div>
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200">
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="rounded-xl border border-rose-500/40 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-950/60 dark:text-rose-200"
+        >
           {errorMsg}
         </div>
       )}
       {statusMsg && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200">
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-xl border border-emerald-500/40 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200"
+        >
           {statusMsg}
         </div>
       )}
@@ -312,7 +322,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
                   {formatCurrency(homeEquity)}
                 </span>
               </span>
-            ) : (
+            ) : canWrite ? (
               <button
                 type="button"
                 onClick={() => onNavigate("banking")}
@@ -321,6 +331,8 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
                 Add Home / Property ({propertyAccounts.length})
                 <ArrowRight className="h-3 w-3" />
               </button>
+            ) : (
+              <span>No property accounts tracked ({propertyAccounts.length})</span>
             )}
           </div>
         </div>
@@ -380,11 +392,11 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
           assetsById={assetsById}
           debtsById={debtsById}
           onPostCashflow={handleOpenPostCashflowModal}
-          onLogDebtPayment={(debt) => setPaymentModalDebt(debt)}
+          onLogDebtPayment={(debt) => { if (canWrite) setPaymentModalDebt(debt); }}
         />
       </div>
 
-      {postModalCashflow && (
+      {canWrite && postModalCashflow && (
         <PostTransactionModal
           cashflow={postModalCashflow}
           assets={assets}
@@ -403,7 +415,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
         />
       )}
 
-      {paymentModalDebt && (
+      {canWrite && paymentModalDebt && (
         <LogPaymentModal
           debt={paymentModalDebt}
           assets={assets}

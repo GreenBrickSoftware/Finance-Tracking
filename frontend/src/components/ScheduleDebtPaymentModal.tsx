@@ -10,6 +10,9 @@ import {
   X,
 } from "lucide-react";
 import { ApiError, api } from "../api/client";
+import { useCanWrite } from "../contexts/AuthRoleContext";
+import { useModalBehavior } from "../hooks/useModalBehavior";
+import { ConfirmDialog } from "./ConfirmDialog";
 import type { NavSection } from "./Layout";
 import { ScheduledDebtChargesPanel } from "./ScheduledDebtChargesPanel";
 import type {
@@ -87,8 +90,10 @@ export function ScheduleDebtPaymentModal({
   const [showAddForm, setShowAddForm] = useState<boolean>(
     !schedulesLoadError && existingSchedules.length === 0
   );
+  const canWrite = useCanWrite();
   const [saving, setSaving] = useState(false);
   const [busyScheduleId, setBusyScheduleId] = useState<number | null>(null);
+  const [pendingDeleteSchedule, setPendingDeleteSchedule] = useState<ScheduledCashflowResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [modalStatusMsg, setModalStatusMsg] = useState<string | null>(null);
 
@@ -171,19 +176,16 @@ export function ScheduleDebtPaymentModal({
     showAddForm,
   ]);
 
-  // Allow Escape key to close the modal when idle.
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && !saving && busyScheduleId === null) {
-        onClose();
-      }
-    }
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [busyScheduleId, onClose, saving]);
+  useModalBehavior(
+    true,
+    onClose,
+    saving || busyScheduleId !== null || pendingDeleteSchedule !== null
+  );
 
   const formVisible =
-    !schedulesLoadError && (editingSchedule !== null || showAddForm || sortedSchedules.length === 0);
+    canWrite &&
+    !schedulesLoadError &&
+    (editingSchedule !== null || showAddForm || sortedSchedules.length === 0);
   const hasAnySelectableAccount = selectableAssets.length > 0;
 
   function openNewScheduleForm() {
@@ -347,14 +349,9 @@ export function ScheduleDebtPaymentModal({
     }
   }
 
-  async function handleDeleteSchedule(schedule: ScheduledCashflowResponse) {
-    if (
-      !window.confirm(
-        `Delete scheduled payment "${schedule.title}"? Past ledger entries are kept.`
-      )
-    ) {
-      return;
-    }
+  async function confirmDeleteSchedule() {
+    if (!pendingDeleteSchedule) return;
+    const schedule = pendingDeleteSchedule;
     setErrorMsg(null);
     setModalStatusMsg(null);
     setBusyScheduleId(schedule.id);
@@ -364,10 +361,12 @@ export function ScheduleDebtPaymentModal({
         setEditingSchedule(null);
         setShowAddForm(false);
       }
+      setPendingDeleteSchedule(null);
       const msg = `Deleted scheduled payment "${schedule.title}".`;
       await onChanged(msg);
       setModalStatusMsg(msg);
     } catch (err) {
+      setPendingDeleteSchedule(null);
       setErrorMsg(
         err instanceof ApiError ? err.message : "Failed to delete scheduled payment."
       );
@@ -535,7 +534,7 @@ export function ScheduleDebtPaymentModal({
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Existing Schedules ({sortedSchedules.length})
               </h3>
-              {!showAddForm && (
+              {canWrite && !showAddForm && (
                 <button
                   type="button"
                   disabled={saving || busyScheduleId !== null}
@@ -624,48 +623,50 @@ export function ScheduleDebtPaymentModal({
                           {formatCurrency(schedule.amount)}
                         </span>
 
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={saving || isBusy}
-                            onClick={() => startEditSchedule(schedule)}
-                            aria-label={`Edit ${schedule.title}`}
-                            title="Edit schedule"
-                            className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
+                        {canWrite && (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={saving || isBusy}
+                              onClick={() => startEditSchedule(schedule)}
+                              aria-label={`Edit ${schedule.title}`}
+                              title="Edit schedule"
+                              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </button>
 
-                          <button
-                            type="button"
-                            disabled={saving || isBusy}
-                            onClick={() => void handleToggleActive(schedule)}
-                            aria-label={
-                              schedule.is_active
-                                ? `Pause ${schedule.title}`
-                                : `Resume ${schedule.title}`
-                            }
-                            title={schedule.is_active ? "Pause schedule" : "Resume schedule"}
-                            className={`rounded-lg border p-1.5 transition disabled:opacity-50 ${
-                              schedule.is_active
-                                ? "border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-                                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
-                            }`}
-                          >
-                            <Power className="h-3.5 w-3.5" />
-                          </button>
+                            <button
+                              type="button"
+                              disabled={saving || isBusy}
+                              onClick={() => void handleToggleActive(schedule)}
+                              aria-label={
+                                schedule.is_active
+                                  ? `Pause ${schedule.title}`
+                                  : `Resume ${schedule.title}`
+                              }
+                              title={schedule.is_active ? "Pause schedule" : "Resume schedule"}
+                              className={`rounded-lg border p-1.5 transition disabled:opacity-50 ${
+                                schedule.is_active
+                                  ? "border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                              }`}
+                            >
+                              <Power className="h-3.5 w-3.5" />
+                            </button>
 
-                          <button
-                            type="button"
-                            disabled={saving || isBusy}
-                            onClick={() => void handleDeleteSchedule(schedule)}
-                            aria-label={`Delete ${schedule.title}`}
-                            title="Delete schedule"
-                            className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/30 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/60"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                            <button
+                              type="button"
+                              disabled={saving || isBusy}
+                              onClick={() => setPendingDeleteSchedule(schedule)}
+                              aria-label={`Delete ${schedule.title}`}
+                              title="Delete schedule"
+                              className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 transition hover:bg-rose-50 disabled:opacity-50 dark:border-rose-500/30 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </li>
@@ -921,19 +922,42 @@ export function ScheduleDebtPaymentModal({
             </div>
           </form>
         ) : (
-          <div className="flex justify-end border-t border-slate-200 pt-4 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              Done
-            </button>
-          </div>
+          <>
+            {!canWrite && sortedSchedules.length === 0 && !schedulesLoadError && (
+              <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">
+                No scheduled payments configured for this debt.
+              </p>
+            )}
+            <div className="flex justify-end border-t border-slate-200 pt-4 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                Done
+              </button>
+            </div>
+          </>
         )}
           </>
         )}
       </div>
+
+      <ConfirmDialog
+        open={pendingDeleteSchedule !== null}
+        title="Delete Scheduled Payment"
+        description={
+          pendingDeleteSchedule
+            ? `Delete scheduled payment "${pendingDeleteSchedule.title}"? Past ledger entries are kept.`
+            : ""
+        }
+        confirmLabel="Delete Schedule"
+        busyLabel="Deleting..."
+        tone="danger"
+        busy={busyScheduleId !== null}
+        onConfirm={confirmDeleteSchedule}
+        onCancel={() => setPendingDeleteSchedule(null)}
+      />
     </div>
   );
 }
