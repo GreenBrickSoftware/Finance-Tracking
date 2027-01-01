@@ -4,6 +4,15 @@ All notable changes to the **GreenBrickSoftware Debt & Cashflow Tracker** (`Fina
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2027-01-01
+
+### Added
+
+- **Claude & Gemini AI Assistant Support:**
+  - Added **Claude** (`https://api.anthropic.com/v1`, placeholder `claude-sonnet-4-20250514`) and **Gemini** (`https://generativelanguage.googleapis.com/v1beta/openai`, placeholder `gemini-2.5-flash`) quick presets in **Settings → AI Assistant**.
+  - Added outbound payload compatibility in `assistant_service.py`: omits the OpenAI `user` field for `api.anthropic.com` and `generativelanguage.googleapis.com` (both reject it with `400`) and sets `max_tokens: 2048` for Anthropic while keeping OpenClaw's `finance-tracking:<role>:<username>` session key and Gemini's thinking budget unchanged.
+  - Added unit tests covering Gemini, Claude, and OpenClaw payload serialization in `backend/tests/test_api_tokens_and_assistant.py`.
+
 ## [1.3.2] - 2027-01-01
 
 ### Changed
