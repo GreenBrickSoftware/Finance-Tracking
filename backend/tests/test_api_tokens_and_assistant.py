@@ -29,6 +29,8 @@ from app.schemas import ApiTokenScope
 from app.services.assistant_service import (
     AssistantServiceError,
     _NoRedirectHandler,
+    _supports_openai_user_field,
+    ask_assistant,
     build_financial_context_snapshot,
     sanitize_assistant_error,
     validate_assistant_target,
@@ -1253,3 +1255,79 @@ def test_api_token_last_used_at_write_throttling(
     row3 = db_session.get(ApiToken, token_id)
     assert row3 is not None and row3.last_used_at is not None
     assert row3.last_used_at.replace(tzinfo=timezone.utc) > stale_ts
+
+
+def test_ai_assistant_provider_payload_compatibility_for_gemini_claude_and_openclaw() -> None:
+    assert _supports_openai_user_field(
+        "https://generativelanguage.googleapis.com/v1beta/openai"
+    ) is False
+    assert _supports_openai_user_field("https://api.anthropic.com/v1") is False
+    assert _supports_openai_user_field("http://openclaw:18789/v1") is True
+
+    captured_bodies: list[dict[str, Any]] = []
+
+    def fake_urlopen(req: Any, timeout: float = 0) -> Any:
+        captured_bodies.append(json.loads(req.data.decode("utf-8")))
+        return _mock_urlopen_json(
+            {"choices": [{"message": {"role": "assistant", "content": "OK"}}]}
+        )
+
+    session_user = "finance-tracking:owner:alice"
+    snapshot: dict[str, Any] = {"as_of": "2027-01-01", "summary": {}}
+
+    with (
+        patch(
+            "app.services.assistant_service.socket.getaddrinfo",
+            side_effect=_fake_public_getaddrinfo,
+        ),
+        patch(
+            "app.services.assistant_service._NO_REDIRECT_OPENER.open",
+            side_effect=fake_urlopen,
+        ),
+    ):
+        # 1. Google Gemini omits "user" and does not force "max_tokens".
+        ask_assistant(
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+            model="gemini-2.5-flash",
+            provider_name="Google Gemini",
+            api_key="test-gemini-key",
+            snapshot=snapshot,
+            question="Summarize balances",
+            session_user=session_user,
+        )
+
+        # 2. Anthropic Claude omits "user" and includes "max_tokens".
+        ask_assistant(
+            base_url="https://api.anthropic.com/v1",
+            model="claude-sonnet-4-20250514",
+            provider_name="Anthropic Claude",
+            api_key="sk-ant-test-key-1234",
+            snapshot=snapshot,
+            question="Summarize balances",
+            session_user=session_user,
+        )
+
+        # 3. OpenClaw keeps "user" unchanged and does not force "max_tokens".
+        ask_assistant(
+            base_url="http://openclaw:18789/v1",
+            model="openclaw/default",
+            provider_name="OpenClaw",
+            api_key="sk-openclaw-test-1234",
+            snapshot=snapshot,
+            question="Summarize balances",
+            session_user=session_user,
+            allow_private_hosts=True,
+        )
+
+    assert len(captured_bodies) == 3
+
+    gemini_payload, claude_payload, openclaw_payload = captured_bodies
+
+    assert "user" not in gemini_payload
+    assert "max_tokens" not in gemini_payload
+
+    assert "user" not in claude_payload
+    assert claude_payload["max_tokens"] == 2048
+
+    assert openclaw_payload["user"] == session_user
+    assert "max_tokens" not in openclaw_payload

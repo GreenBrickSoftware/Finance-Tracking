@@ -50,6 +50,12 @@ _ALWAYS_BLOCKED_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, .
 _ALWAYS_BLOCKED_IPS: frozenset[ipaddress.IPv4Address | ipaddress.IPv6Address] = frozenset({
     ipaddress.ip_address("fd00:ec2::254"),
 })
+_NO_OPENAI_USER_FIELD_HOSTS: frozenset[str] = frozenset({
+    "generativelanguage.googleapis.com",
+    "api.anthropic.com",
+})
+_ANTHROPIC_HOST = "api.anthropic.com"
+_ANTHROPIC_DEFAULT_MAX_TOKENS = 2048
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -390,6 +396,15 @@ def _build_system_prompt(
     return prompt
 
 
+def _parse_hostname(base_url: str) -> str:
+    return (urlsplit(base_url.strip()).hostname or "").lower().rstrip(".")
+
+
+def _supports_openai_user_field(base_url: str) -> bool:
+    """Return False for providers whose OpenAI-compatible endpoint rejects the `user` field."""
+    return _parse_hostname(base_url) not in _NO_OPENAI_USER_FIELD_HOSTS
+
+
 def _extract_answer_text(payload: Any) -> str:
     if not isinstance(payload, dict):
         raise ValueError("Response root is not a JSON object")
@@ -486,8 +501,13 @@ def ask_assistant(
         "temperature": 0.2,
     }
     cleaned_session_user = (session_user or "").strip()
-    if cleaned_session_user:
+    if cleaned_session_user and _supports_openai_user_field(normalized_base):
         request_payload["user"] = cleaned_session_user
+    if (
+        _parse_hostname(normalized_base) == _ANTHROPIC_HOST
+        and "max_tokens" not in request_payload
+    ):
+        request_payload["max_tokens"] = _ANTHROPIC_DEFAULT_MAX_TOKENS
 
     request_body = json.dumps(request_payload).encode("utf-8")
 
