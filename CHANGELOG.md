@@ -4,6 +4,12 @@ All notable changes to the **GreenBrickSoftware Debt & Cashflow Tracker** (`Fina
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2] - 2027-01-01
+
+### Changed
+
+- **Single-Container Compose Layout:** Removed the one-shot `init-data-perms` container and its `depends_on` block from `docker-compose.yml`, `docker-compose.prod.yml`, and `docker-compose.dev.yml` so Dockhand/Docker deployments show a single healthy container. Non-root `USER app` (`10001:10001`) in `Dockerfile` remains unchanged; fresh volumes inherit `10001:10001` automatically, and a one-line comment notes the one-time `chown -R 10001:10001 /data` command for any pre-v1.3.0 root-owned volumes.
+
 ## [1.3.1] - 2026-12-31
 
 ### Added
