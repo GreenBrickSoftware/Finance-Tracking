@@ -1,19 +1,8 @@
 services:
-  init-data-perms:
-    image: ghcr.io/greenbricksoftware/finance-tracking:dev
-    user: "0:0"
-    entrypoint: ["chown", "-R", "10001:10001", "/data"]
-    restart: "no"
-    volumes:
-      - finance_tracking_dev_data:/data
-
   finance-tracking-dev:
     image: ghcr.io/greenbricksoftware/finance-tracking:dev
     container_name: finance-tracking-dev
     restart: unless-stopped
-    depends_on:
-      init-data-perms:
-        condition: service_completed_successfully
     ports:
       - "172.16.8.185:8018:8000"
     environment:
@@ -22,6 +11,7 @@ services:
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
       EMAIL_SCHEDULER_ENABLED: ${EMAIL_SCHEDULER_ENABLED:-false}
     volumes:
+      # Upgrading from pre-v1.3.0 root-owned volumes requires a one-time: chown -R 10001:10001 /data
       - finance_tracking_dev_data:/data
     healthcheck:
       test: ["CMD", "python", "/app/scripts/healthcheck.py"]
