@@ -39,6 +39,18 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     modelPlaceholder: "gpt-4o-mini",
   },
   {
+    label: "Claude",
+    provider_name: "Anthropic Claude",
+    base_url: "https://api.anthropic.com/v1",
+    modelPlaceholder: "claude-sonnet-4-20250514",
+  },
+  {
+    label: "Gemini",
+    provider_name: "Google Gemini",
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+    modelPlaceholder: "gemini-2.5-flash",
+  },
+  {
     label: "Ollama (Local)",
     provider_name: "Ollama",
     base_url: "http://ollama:11434/v1",
@@ -266,8 +278,8 @@ export function AiAssistantSettingsSection({
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Connect any OpenAI-compatible endpoint (OpenClaw, OpenAI, Ollama, OpenRouter, or
-              LiteLLM) to enable the read-only “Ask AI” drawer. Owner only.
+              Connect any OpenAI-compatible endpoint (OpenClaw, OpenAI, Claude, Gemini, Ollama,
+              OpenRouter, or LiteLLM) to enable the read-only “Ask AI” drawer. Owner only.
             </p>
           </div>
         </div>
